@@ -1,0 +1,165 @@
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { failure, safeText } from './store.mjs';
+import { readAutoloopOutput, readAutoloopWorkflowNodes } from './autoloop-output.mjs';
+
+export const autoloopBase = 'http://127.0.0.1:3350';
+export const autoloopHome = fileURLToPath(new URL('../runtime/', import.meta.url));
+export const autoloopCommit = '8e60f0474da01535b037ea5f4634004b3cf64ef4';
+export const autoloopWorker = 'agent-workbench-local';
+export const emptyRules = () => ({ timezone: 'Asia/Shanghai', sources: { local: { name: '工作台' } }, agents: {}, rules: [] });
+const parser = () => import('../vendor/agent-autoloop/protocol/rules.ts');
+export const studioTarget = (kind, id) => 'agent-workbench-' + kind + '-' + id;
+const studioBinding = target => {
+  const match = /^agent-workbench-(agent|workflow)-(.+)$/.exec(target);
+  return match ? { botKind: match[1], botId: match[2] } : {};
+};
+
+export function readAutoloopJson(home, file) {
+  try { return JSON.parse(readFileSync(path.join(home, file), 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
+}
+
+export function writeAutoloopJson(home, file, value) {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const target = path.join(home, file), temporary = path.join(home, '.' + file + '.' + randomUUID());
+  writeFileSync(temporary, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  try { renameSync(temporary, target); }
+  finally { try { unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; } }
+}
+
+export async function validateAutoloopRules(rules, now = Date.now()) {
+  let parseRules;
+  try { ({ parseRules } = await parser()); }
+  catch { throw failure(503, 'Autoloop 固定版本源码未就绪'); }
+  try { parseRules(JSON.stringify(rules), now, 'Asia/Shanghai'); }
+  catch (error) { throw failure(400, safeText(error.message)); }
+}
+
+export function createAutoloop({ home = autoloopHome, request = fetch, base = autoloopBase } = {}) {
+  const readRules = () => readAutoloopJson(home, 'rules.json') ?? emptyRules();
+  const outputCache = new Map();
+
+  function output(run, kind) {
+    const key = `${run.id}/${run.finishedAt}`;
+    if (outputCache.has(key)) return outputCache.get(key);
+    const found = readAutoloopOutput(home, run, kind);
+    if (found) {
+      if (outputCache.size >= 120) outputCache.delete(outputCache.keys().next().value);
+      outputCache.set(key, found);
+    }
+    return found;
+  }
+
+  async function call(route, payload, source = false) {
+    let config;
+    try { config = readAutoloopJson(home, 'config.json'); }
+    catch { throw failure(503, 'Autoloop 本机配置无法读取'); }
+    if (!config) throw failure(503, 'Autoloop 尚未初始化');
+    const token = source ? config.source?.key : config.owner;
+    if (config.url !== base || typeof token !== 'string' || !token)
+      throw failure(503, 'Autoloop 本机连接配置不匹配');
+    let res, data;
+    try {
+      res = await request(base + route, {
+        method: payload === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(3500),
+        headers: { Authorization: 'Bearer ' + token, ...(payload !== undefined && { 'Content-Type': 'application/json' }) },
+        ...(payload !== undefined && { body: JSON.stringify(payload) })
+      });
+      data = await res.json();
+    } catch {
+      throw failure(503, payload === undefined ? 'Autoloop 当前未连通' : 'Autoloop 未返回回执，请先核对原规则、事件或轮次状态。');
+    }
+    if (!res.ok) throw failure(res.status >= 400 && res.status < 500 ? res.status : 502,
+      res.status === 401 || res.status === 403 ? 'Autoloop 本机身份校验失败' : safeText(data?.error ?? 'Autoloop 请求失败'));
+    return data;
+  }
+
+  function definitions() {
+    const file = readRules();
+    return {
+      timezone: file.timezone ?? 'Asia/Shanghai', sources: Object.keys(file.sources), channels: Object.keys(file.channels ?? {}),
+      rules: file.rules.map(rule => ({ ...rule, ...studioBinding(rule.to) }))
+    };
+  }
+
+  async function status() {
+    let configuration;
+    try { configuration = definitions(); }
+    catch { configuration = null; }
+    try { return { online: true, configuration, state: await call('/v1/state') }; }
+    catch (error) { return { online: false, configuration, note: error.message }; }
+  }
+
+  let saving = Promise.resolve();
+  function serialize(change) {
+    const saved = saving.then(change);
+    saving = saved.catch(() => {});
+    return saved;
+  }
+
+  function saveRule({ rule, kind, bot, executable, workflowCommand, cwd }) {
+    return serialize(async () => {
+      const file = readRules(), to = studioTarget(kind, bot.id);
+      const existing = file.rules.find(candidate => candidate.name === rule.name);
+      if (existing && existing.to !== to) throw failure(409, '已有同名规则，绑定到其他 Bot 或本地配置');
+      file.agents[to] = kind === 'workflow'
+        ? { name: bot.name, worker: autoloopWorker, use: 'command', command: workflowCommand, access: 'read', maxActive: 1, timeout: 25 }
+        : { name: bot.name, worker: autoloopWorker, use: bot.cli, access: 'read',
+          ...(bot.cli === 'codex' && { model: 'gpt-6.2-sol' }), program: executable, maxActive: 1 };
+      const entry = { ...rule, to, cwd, ...((rule.prompt || bot.description) ? { prompt: rule.prompt || bot.description } : {}) };
+      if (entry.prompt === '') delete entry.prompt;
+      file.rules = existing ? file.rules.map(candidate => candidate === existing ? entry : candidate) : [...file.rules, entry];
+      await validateAutoloopRules(file);
+      writeAutoloopJson(home, 'rules.json', file);
+      return { name: entry.name, ...studioBinding(to), when: entry.when };
+    });
+  }
+
+  function removeBotRules(kind, id) {
+    return serialize(async () => {
+      const to = studioTarget(kind, id), file = readRules();
+      const names = file.rules.filter(rule => rule.to === to).map(rule => rule.name);
+      if (!names.length && !Object.hasOwn(file.agents, to)) return [];
+      const snapshot = await status();
+      const active = rules => rules.some(line => names.includes(line.name) && (line.totals?.running || line.totals?.unknown));
+      if (snapshot.online) {
+        const lines = snapshot.state.lines;
+        if (active(lines)) throw failure(409, '该 Bot 仍有执行中或结果未知的自动化轮次');
+        for (const line of lines.filter(line => names.includes(line.name) && !line.paused))
+          await call('/v1/rules/' + encodeURIComponent(line.name) + '/pause', { reason: '移除 Bot 的绑定规则' });
+        if (active((await call('/v1/state')).lines)) throw failure(409, '规则已暂停，请先核对正在执行的轮次');
+      } else {
+        const reachable = await request(base + '/healthz', { redirect: 'error', signal: AbortSignal.timeout(1200) }).catch(error => {
+          if (error.cause?.code === 'ECONNREFUSED') return false;
+          throw failure(503, '无法判断 Autoloop 的运行状态');
+        });
+        if (reachable) throw failure(503, 'Autoloop 仍在运行，请先恢复本机连接');
+      }
+      if (JSON.stringify(readRules()) !== JSON.stringify(file)) throw failure(409, '规则文件刚刚被更新，请重新读取');
+      file.rules = file.rules.filter(rule => rule.to !== to);
+      if (file.elsewhere) file.elsewhere = file.elsewhere.filter(rule => rule.to !== to);
+      delete file.agents[to];
+      await validateAutoloopRules(file);
+      writeAutoloopJson(home, 'rules.json', file);
+      if (snapshot.online) {
+        for (let tries = 0; tries < 25; tries++) {
+          const current = await call('/v1/state');
+          if (current.lines.every(line => !names.includes(line.name))) {
+            for (const paused of current.pauses ?? []) if (names.includes(paused.name))
+              await call('/v1/rules/' + encodeURIComponent(paused.name) + '/resume', {});
+            return names;
+          }
+          await delay(160);
+        }
+        throw failure(503, '规则已从文件移除，正在等待 Autoloop 确认卸载');
+      }
+      return names;
+    });
+  }
+
+  return { status, saveRule, removeBotRules, call, definitions, output, workflowNodes: run => readAutoloopWorkflowNodes(home, run) };
+}

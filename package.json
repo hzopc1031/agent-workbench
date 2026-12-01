@@ -1,0 +1,14 @@
+{
+  "name": "agent-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "autoloop": "node scripts/start-autoloop.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
