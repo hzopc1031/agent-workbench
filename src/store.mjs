@@ -407,6 +407,8 @@ export function openStore(file, { readOnly = false } = {}) {
       .map(studioAgentRow);
     const saved = q('SELECT definition FROM workflow_graphs WHERE workflow_id=?').get(workflow.id);
     const graph = saved ? JSON.parse(saved.definition) : linearWorkflow(globals.map(agent => agent.id));
+    // The shared editor titles a node by node.name; local nodes carry their name on localAgent.
+    for (const node of graph.nodes) if (node.scope === 'local' && !node.name && node.localAgent?.name) node.name = String(node.localAgent.name).slice(0, 100);
     const byId = new Map(globals.map(agent => [agent.id, agent]));
     const definitions = new Map();
     for (const node of graph.nodes) {

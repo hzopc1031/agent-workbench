@@ -123,3 +123,14 @@ test('Codex helpers take a model name, an invocation callback or both as options
   assert.deepEqual(codexOptions(undefined), {});
   assert.deepEqual(codexOptions(''), {});
 });
+
+test('local nodes without a node name are titled by their local Agent name when read back', async t => {
+  const request = await fixture(t);
+  const bare = (id, name) => ({ ...local(id, name), name: '' });
+  const created = await request('/api/studio/workflows', { name: '无名节点', description: '', graph: {
+    nodes: [bare('a', '采集'), bare('b', '写稿')], edges: [{ from: 'a', to: 'b', bindings: [{ output: 'output', input: 'input' }] }] } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const desk = await request('/api/desk');
+  const flow = desk.data.studio.workflows.find(item => item.id === created.data.id);
+  assert.deepEqual(flow.graph.nodes.map(node => node.name), ['采集', '写稿']);
+});
