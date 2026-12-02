@@ -535,4 +535,12 @@ test('Antigravity (AGY) CLI and per-agent model selection persist across restart
   const persisted = desk.studio.agents.find(a => a.id === updated.data.id);
   assert.equal(persisted.cli, 'agy');
   assert.equal(persisted.model, 'claude-opus-5-5-high');
+  assert.ok(Array.isArray(desk.conversations));
+  const conv = desk.conversations.find(item => item.bot_id === updated.data.id);
+  assert.ok(conv);
+  assert.equal(conv.bot_name, 'AGY 助手');
+  assert.equal(conv.model, 'claude-opus-5-5-high');
+  assert.equal(conv.turns, 1);
+  assert.equal(conv.last_prompt, '你好');
+  assert.equal(conv.last_output, 'ran:agy:claude-opus-5-5-high');
 });

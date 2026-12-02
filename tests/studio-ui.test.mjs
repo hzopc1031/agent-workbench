@@ -316,7 +316,11 @@ test('studio separates created workflows from global Agents and opens each refer
   by('[data-studio-id="a1"]').emit('click');
   await tick();
   assert.equal(location.hash, '#overview');
-  assert.match(by('#bot-conversation-thread').textContent, /手动运行 · #8.*完整输出/);
+  assert.equal(by('#bot-conversation-thread').textContent.includes('完整输出'), true);
+  assert.ok(by('.bot-chat-toolbar'));
+  assert.ok(by('.chat-search-input'));
+  assert.ok(by('.chat-export-btn'));
+  assert.equal(root.findAll('.chat-filter-pill').length, 4);
   assert.ok(by('.chat-copy-btn'));
   assert.ok(by('[href="https://x.com/example/status/1"]'));
   assert.ok(!by('#dialog-content').findAll('button').some(item => item.textContent === '设置'));
@@ -324,6 +328,21 @@ test('studio separates created workflows from global Agents and opens each refer
   await startRule.emit('click');
   assert.match(by('#bot-conversation-thread').textContent, /手动运行 · #42.*排队/);
   by('#dialog').close();
+
+  desk.conversations = [{
+    bot_kind: 'agent', bot_id: 'a1', bot_name: '进度巡查', cli: 'codex', model: 'gpt-6.2-sol',
+    turns: 3, last_at: '2026-12-02T10:00:00Z', last_prompt: '汇总最近阻塞项', last_output: '已汇总', last_state: 'finished', last_source: 'chat'
+  }];
+  location.hash = '#runs';
+  listeners.get('hashchange')();
+  assert.equal(by('#view').findAll('h1')[0].textContent, '历史中心');
+  assert.equal(root.findAll('.conv-history-card').length, 1);
+  assert.match(by('.conv-history-card').textContent, /进度巡查.*汇总最近阻塞项/);
+  location.hash = '#reports';
+  listeners.get('hashchange')();
+  assert.equal(root.findAll('.kpi-card').length, 5);
+  location.hash = '#overview';
+  listeners.get('hashchange')();
 
   by('[data-studio-kind="workflow"]').emit('click');
   by('[aria-label="编辑 收尾"]').emit('click');

@@ -431,6 +431,39 @@ export function openStore(file, { readOnly = false } = {}) {
       FROM studio_chat_automation WHERE bot_kind=? AND bot_id=? ORDER BY at DESC,rowid DESC LIMIT 50`).all(kind, botId);
   }
 
+  function recentConversations() {
+    const activeAgents = new Map(studioAgents().filter(a => !a.builtin).map(a => [a.id, a]));
+    const activeWorkflows = new Map(q('SELECT * FROM studio_workflows').all().map(w => [w.id, w]));
+    const map = new Map();
+    const touch = (kind, id, at, prompt, output, state, source) => {
+      const bot = kind === 'agent' ? activeAgents.get(id) : activeWorkflows.get(id);
+      if (!bot) return;
+      const key = kind + '/' + id;
+      const current = map.get(key) ?? {
+        bot_kind: kind, bot_id: id, bot_name: bot.name,
+        cli: kind === 'agent' ? bot.cli : 'workflow',
+        model: kind === 'agent' ? (bot.model ?? '') : '',
+        turns: 0, last_at: '', last_prompt: '', last_output: '', last_state: '', last_source: ''
+      };
+      current.turns += 1;
+      if (!current.last_at || (at && at > current.last_at)) {
+        current.last_at = at || '';
+        current.last_prompt = (prompt || '').slice(0, 160);
+        current.last_output = (output || '').slice(0, 220);
+        current.last_state = state || '';
+        current.last_source = source || '';
+      }
+      map.set(key, current);
+    };
+    for (const row of q('SELECT bot_kind, bot_id, prompt, output, state, updated_at FROM studio_chat_turns ORDER BY updated_at DESC LIMIT 200').all())
+      touch(row.bot_kind, row.bot_id, row.updated_at, row.prompt, row.output, row.state, 'chat');
+    for (const row of q('SELECT agent_id, prompt, output, state, updated_at FROM studio_agent_runs ORDER BY updated_at DESC LIMIT 100').all())
+      touch('agent', row.agent_id, row.updated_at, row.prompt, row.output, row.state, 'manual');
+    for (const row of q('SELECT bot_kind, bot_id, label, text, error, state, at FROM studio_chat_automation ORDER BY at DESC LIMIT 200').all())
+      touch(row.bot_kind, row.bot_id, row.at, row.label, row.text || row.error, row.state, 'auto');
+    return [...map.values()].sort((a, b) => b.last_at.localeCompare(a.last_at)).slice(0, 40);
+  }
+
   function makeStudioRun(id, agent, prompt, projectId) {
     return tx(() => {
       const prior = q('SELECT * FROM studio_agent_runs WHERE id=?').get(id);
@@ -554,7 +587,7 @@ export function openStore(file, { readOnly = false } = {}) {
     makeDispatch, readDispatch, setTarget, recoverDispatches,
     studioAgent, studioWorkflow, saveEggWorkflow, setStudioPin, latestStudioRun, makeStudioRun, finishStudioRun, recoverStudioRuns,
     assertBotDeletable, deleteStudioBot,
-    chatTurns, createChatTurn, finishChatTurn, recoverChatTurns, saveChatAutomation, chatAutomations,
+    chatTurns, createChatTurn, finishChatTurn, recoverChatTurns, saveChatAutomation, chatAutomations, recentConversations,
     saveWorkflowNodes: (workflowId, runId, nodes) => q(`INSERT INTO workflow_run_nodes VALUES (?,?,?,?)
       ON CONFLICT(workflow_id,run_id) DO UPDATE SET nodes=excluded.nodes,updated_at=excluded.updated_at
       WHERE nodes<>excluded.nodes`).run(workflowId, runId, JSON.stringify(nodes), now()),

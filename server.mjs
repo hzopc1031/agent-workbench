@@ -124,7 +124,8 @@ export async function application({
   }
   const data = () => ({
     projects: store.projects(), sources: store.sources(), tasks: store.tasks(), reports: store.reportGroups(),
-    queries: store.queryHistory(), dispatches: store.dispatchHistory(), studio: { ...store.studio(), botRules: botRules(), canChatBots: true, canEditWorkflowGraph: true },
+    queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(),
+    studio: { ...store.studio(), botRules: botRules(), canChatBots: true, canEditWorkflowGraph: true },
     egg: eggSettings(), autoloop: true
   });
 
