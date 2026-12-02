@@ -1,0 +1,251 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Egg Bot 项目规则",
+  "description": "Egg Bot 每轮必须遵守的规则。启用的条目原样放进它的上下文；程序能机械判断的条目在保存前或保存时用同一份文件校验。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "rules"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/rule"
+      }
+    }
+  },
+  "definitions": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "scope",
+        "condition",
+        "requirement",
+        "onViolation",
+        "rationale",
+        "enabled"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+)+$"
+        },
+        "scope": {
+          "enum": [
+            "plan.schedule",
+            "workflow.binding",
+            "plan.context"
+          ],
+          "description": "plan.schedule：方案里的定时字段，创建前校验。workflow.binding：工作流图的连线，每次保存时校验。plan.context：只作为必须遵守的条目交给 Egg Bot，程序不机械判断。"
+        },
+        "condition": {
+          "$ref": "#/definitions/condition"
+        },
+        "requirement": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/evidenceQuote"
+            },
+            {
+              "$ref": "#/definitions/inputSourceBinding"
+            },
+            {
+              "$ref": "#/definitions/consultContext"
+            },
+            {
+              "$ref": "#/definitions/agentToAgentFullOutput"
+            },
+            {
+              "$ref": "#/definitions/toolInputContract"
+            },
+            {
+              "$ref": "#/definitions/toolOutputFields"
+            }
+          ]
+        },
+        "onViolation": {
+          "enum": [
+            "clarify",
+            "reject",
+            "warn"
+          ],
+          "description": "clarify：创建前由服务端把问题回给用户，什么也不保存；reject：返回 422 拒绝；warn：照常保存并在结果里带警告。保存图时无法提问，clarify 与 reject 同样拒绝，warn 不拦。"
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "operator"
+      ],
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "description": "点号路径，数组用 [] 表示任一元素。plan.schedule 取自方案，workflow.binding 取自 { nodes: [{ name, execution }], edges }。"
+        },
+        "operator": {
+          "enum": [
+            "present",
+            "absent",
+            "equals"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "evidenceQuote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "field",
+        "sources",
+        "quotePattern"
+      ],
+      "properties": {
+        "type": {
+          "const": "evidence-quote"
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "description": "方案字段。方案须在 evidence 中为该字段给出 {field, quote}。"
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "prompt",
+              "history"
+            ]
+          },
+          "description": "quote 必须逐字出自用户本轮原话（prompt）或同一话题此前的用户原话（history）。"
+        },
+        "quotePattern": {
+          "type": "string",
+          "minLength": 1,
+          "description": "正则（忽略大小写）。quote 自身必须匹配，用来说明它确实给出了内容。"
+        }
+      }
+    },
+    "inputSourceBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "inputSource",
+        "from"
+      ],
+      "properties": {
+        "type": {
+          "const": "input-source-binding"
+        },
+        "inputSource": {
+          "type": "string",
+          "minLength": 1,
+          "description": "工具清单里输入字段声明的 source 值。"
+        },
+        "from": {
+          "const": "tool-node",
+          "description": "这类输入只能绑定执行配置里选了工具的节点的输出。"
+        }
+      }
+    },
+    "consultContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "sources"
+      ],
+      "properties": {
+        "type": {
+          "const": "consult-context"
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "动手前必须读的上下文字段名。"
+        }
+      }
+    },
+    "agentToAgentFullOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "binding"
+      ],
+      "properties": {
+        "type": {
+          "const": "agent-to-agent-full-output"
+        },
+        "binding": {
+          "const": "output",
+          "description": "Agent 到 Agent 的连线必须绑定完整产物 output，不得使用命名字段。"
+        }
+      }
+    },
+    "toolInputContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "from"
+      ],
+      "properties": {
+        "type": {
+          "const": "tool-input-contract"
+        },
+        "from": {
+          "const": "inputSpecs",
+          "description": "交给工具的字段必须与该工具 inputSpecs 的名称和类型一致；仅当字段被工具节点消费时，上游 Agent 才定义命名输出。"
+        }
+      }
+    },
+    "toolOutputFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "from"
+      ],
+      "properties": {
+        "type": {
+          "const": "tool-output-fields"
+        },
+        "from": {
+          "const": "outputSpecs",
+          "description": "上游是工具、下游是 Agent 时，连线必须绑定该工具 outputSpecs 里声明的字段，不得绑定完整产物 output。"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "$schema": "./egg-rules.schema.json",
+  "version": 1,
+  "rules": [
+    {
+      "id": "schedule.frequency-evidence",
+      "scope": "plan.schedule",
+      "condition": {
+        "field": "cron",
+        "operator": "present"
+      },
+      "requirement": {
+        "type": "evidence-quote",
+        "field": "cron",
+        "sources": [
+          "prompt",
+          "history"
+        ],
+        "quotePattern": "每\\s*(天|日|周|月|小时|分钟|隔)|\\d+\\s*(点|时|分钟|小时|天|号)|整点|工作日|星期|周[一二三四五六日末]|every|daily|hourly|weekly|monthly|\\d+\\s*(am|pm|min|hour|day)|cron"
+      },
+      "onViolation": "clarify",
+      "rationale": "定时的频率决定运行次数和成本，必须出自用户明确的说法，不得由生成方补默认值。",
+      "enabled": true
+    },
+    {
+      "id": "binding.tool-sourced-input",
+      "scope": "workflow.binding",
+      "condition": {
+        "field": "nodes[].execution.toolId",
+        "operator": "present"
+      },
+      "requirement": {
+        "type": "input-source-binding",
+        "inputSource": "tool",
+        "from": "tool-node"
+      },
+      "onViolation": "reject",
+      "rationale": "source 为 tool 的输入会决定写入位置，运行时只接受工具节点的输出，保存时按同一规则拒绝。",
+      "enabled": true
+    },
+    {
+      "id": "context.consult-before-wiring",
+      "scope": "plan.context",
+      "condition": {
+        "field": "kind",
+        "operator": "present"
+      },
+      "requirement": {
+        "type": "consult-context",
+        "sources": [
+          "availableWorkflows",
+          "availableAgents",
+          "availableTools",
+          "availablePlugins",
+          "automationRules"
+        ]
+      },
+      "onViolation": "clarify",
+      "rationale": "接线、复用和定时都以现有项目的实际资料为准，资料不足以判断时回到用户确认。",
+      "enabled": true
+    },
+    {
+      "id": "outputs.agent-to-agent-full-output",
+      "scope": "workflow.binding",
+      "condition": {
+        "field": "nodes[]",
+        "operator": "present"
+      },
+      "requirement": {
+        "type": "agent-to-agent-full-output",
+        "binding": "output"
+      },
+      "onViolation": "reject",
+      "rationale": "下游是 Agent 时完整产物已经足够，再定义或绑定命名字段会让模型另写一份可能与原文不一致的副本。",
+      "enabled": true
+    },
+    {
+      "id": "outputs.tool-input-contract",
+      "scope": "workflow.binding",
+      "condition": {
+        "field": "nodes[]",
+        "operator": "present"
+      },
+      "requirement": {
+        "type": "tool-input-contract",
+        "from": "inputSpecs"
+      },
+      "onViolation": "reject",
+      "rationale": "下游是工具时，上游必须按该工具 inputSpecs 的名称、类型和格式说明提供字段，保存时按同一合同校验。",
+      "enabled": true
+    },
+    {
+      "id": "outputs.tool-output-fields",
+      "scope": "workflow.binding",
+      "condition": {
+        "field": "nodes[].execution.toolId",
+        "operator": "present"
+      },
+      "requirement": {
+        "type": "tool-output-fields",
+        "from": "outputSpecs"
+      },
+      "onViolation": "reject",
+      "rationale": "工具节点的完整产物 output 只是工具返回的简短说明，实际内容在它声明的输出字段里。下游 Agent 要按该工具 outputSpecs 绑定承载内容的字段，否则内容不会传下去。",
+      "enabled": true
+    }
+  ]
+}
