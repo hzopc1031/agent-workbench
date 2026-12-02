@@ -1,0 +1,54 @@
+// These contracts are shared by the Agent editor, Egg Bot and the executor.
+// Built-in tools live here; tool plugins come from .local/tool-plugins.json
+// (see src/tool-plugins.mjs and scripts/tool-plugin.mjs).
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { loadToolPlugins } from './tool-plugins.mjs';
+
+export const builtinTools = [{
+  id: 'maitian.x-draft', name: '麦田 · 保存 X 草稿',
+  description: '将完整的纯文字定稿交给麦田。执行 CLI 按稿件主旨选择现有栏目，麦田在 Peanut（@PeanutPair）保存普通 X 草稿并读回。适用于已完成的 AI 稿件。',
+  inputs: ['manuscript'], outputs: ['postId', 'preparationId', 'state'],
+  inputSpecs: [{ name: 'manuscript', type: 'string', required: true, source: 'any', description: '完整的纯文字定稿' }],
+  outputSpecs: ['postId', 'preparationId', 'state'].map(name => ({ name, type: 'string', required: true, description: '' }))
+}];
+
+// Full entries, including the plugin manifest, for the executor.
+export function studioToolEntries() {
+  const { tools } = loadToolPlugins();
+  const seen = new Set(builtinTools.map(tool => tool.id));
+  return [...builtinTools, ...tools.filter(tool => !seen.has(tool.id) && seen.add(tool.id))];
+}
+
+// Public contracts for the editor, Egg Bot and the API.
+export function studioTools() {
+  return studioToolEntries().map(({ spec, loaded, digest, ...tool }) => tool);
+}
+
+// What each registered plugin says about itself (manifest description plus a short README excerpt),
+// so Egg Bot can understand a project from its own documents instead of from rules built into the prompt.
+export function studioPluginGuides() {
+  const seen = new Set(), guides = [];
+  for (const { loaded } of loadToolPlugins().tools) {
+    const { manifest, packageRoot } = loaded;
+    if (seen.has(manifest.id)) continue;
+    seen.add(manifest.id);
+    const readme = manifest.package.files.find(file => /^readme(\.\w+)?$/i.test(file.split(/[\\/]/).pop()));
+    let excerpt = '';
+    if (readme) try { excerpt = readFileSync(path.resolve(packageRoot, readme), 'utf8').slice(0, 1500); } catch { /* optional */ }
+    guides.push({ pluginId: manifest.id, name: manifest.name, version: manifest.version,
+      description: String(manifest.description ?? '').slice(0, 600), ...(excerpt && { readmeExcerpt: excerpt }) });
+  }
+  return guides;
+}
+
+export function toolPluginStatus() {
+  const { plugins, errors } = loadToolPlugins();
+  return { plugins, errors };
+}
+
+export function studioTool(id) {
+  const tool = studioToolEntries().find(item => item.id === id);
+  if (!tool) throw Error('工作台没有登记此执行工具：' + id);
+  return tool;
+}
