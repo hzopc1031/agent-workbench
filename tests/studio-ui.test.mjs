@@ -749,9 +749,18 @@ test('studio separates created workflows from global Agents and opens each refer
   by('#dialog').close();
   by('[data-studio-id="w1"]').emit('click');
   await tick();
+  assert.ok(by('.wf-palette'));
+  assert.ok(by('.wf-edges'));
+  assert.ok(by('.wf-minimap'));
+  assert.ok(by('.wf-outline'));
   assert.ok(by('.wf-dock'));
   assert.ok(by('.wf-dock').findAll('button').some(b => b.textContent === '自动排版'));
+  assert.ok(by('.wf-dock').findAll('button').some(b => b.textContent === '撤销'));
   by('#workflow-dialog').close();
+  location.hash = '#cli';
+  listeners.get('hashchange')();
+  assert.ok(by('.cli-grid'));
+  assert.ok(root.findAll('.cli-card').length >= 2);
   location.hash = '#runs';
   listeners.get('hashchange')();
   assert.equal(by('#view').findAll('h1')[0].textContent, '历史中心');
