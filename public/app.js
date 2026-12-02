@@ -2487,6 +2487,31 @@ function guidePage() {
   ];
 }
 
+let currentTheme = 'light';
+function safeStorage() {
+  if (typeof window === 'undefined' || !document?.documentElement) return null;
+  try { return window.localStorage; } catch { return null; }
+}
+function applyTheme(theme) {
+  currentTheme = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement?.setAttribute?.('data-theme', currentTheme);
+  const toggle = $('#theme-toggle');
+  if (toggle) {
+    toggle.textContent = currentTheme === 'dark' ? '☀' : '☾';
+    toggle.setAttribute('aria-label', currentTheme === 'dark' ? '切换到浅色模式' : '切换到深色模式');
+    toggle.setAttribute('title', currentTheme === 'dark' ? '切换到浅色模式' : '切换到深色模式');
+  }
+  try { safeStorage()?.setItem('agent-workbench-theme', currentTheme); } catch { /* ignore */ }
+}
+function toggleTheme() {
+  applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
+}
+try {
+  const savedTheme = safeStorage()?.getItem('agent-workbench-theme');
+  if (savedTheme === 'dark' || savedTheme === 'light') applyTheme(savedTheme);
+} catch { /* ignore */ }
+$('#theme-toggle')?.addEventListener('click', toggleTheme);
+
 function render() {
   const { page, id } = route();
   for (const item of document.querySelectorAll('[data-nav]')) {
