@@ -53,6 +53,10 @@ Agent 和工作流统一叫 Bot。Bot 的「定时规则」显示绑定规则和
 `agent` 可为 `codex`、`dsh`、`grok`，`kind` 可为 `stage`、`blocked`、`decision`、`finished`。可选 `taskId` 关联本地任务。重试保留原 `eventId`。需要人工答复时用 `decision`，之后执行 `node scripts/report.mjs answer <agent> <eventId>` 读回答复。相同轮次的阶段更新会合并显示，但完整时间线可读。
 
 
+## 协作与提交规则
+
+本仓库只有这一份代码：任何改动测试通过后立即提交并推送到 `main`；推前先 fetch/rebase，有冲突就停下报告；禁止强推和改写已推送历史。详见 [docs/COLLABORATION.md](docs/COLLABORATION.md)，其中也记录了 2026-12-02 两份副本分叉的原因和处理方式。
+
 ## 本机配置与测试
 
 先在本机配置所需的 Codex CLI 或 DSH CLI。工作台可单独指定各 CLI 安装目录。通过 `DSH_HOME` 可指定 DSH 数据目录，默认读取当前用户目录下的 `.dsh`。
