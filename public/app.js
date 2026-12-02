@@ -1,7 +1,7 @@
 const $ = selector => document.querySelector(selector);
 const view = $('#view'), dialog = $('#dialog'), message = $('#message');
 const workflowDialog = $('#workflow-dialog'), workflowContent = $('#workflow-content');
-const pages = new Set(['overview', 'reports', 'directories', 'runs', 'dispatch', 'cli', 'autoloop', 'plugins']);
+const pages = new Set(['overview', 'reports', 'directories', 'runs', 'dispatch', 'cli', 'autoloop', 'plugins', 'guide']);
 const agentName = { codex: 'Codex', dsh: 'DSH', grok: 'Grok' };
 const statuses = { pending: '待处理', running: '进行中', blocked: '阻塞', review: '待确认', done: '已完成' };
 const kinds = { stage: '阶段进展', blocked: '阻塞', decision: '待决定', finished: '结束汇报' };
@@ -2427,6 +2427,66 @@ function dispatchDialog() {
   }));
 }
 
+function guidePage() {
+  const stepCard = (num, title, desc, href, linkLabel) => node('article', { class: 'guide-step' },
+    node('span', { class: 'guide-step-num' }, num),
+    node('div', { class: 'stack' },
+      node('h3', {}, title),
+      text(desc),
+      href && node('div', {}, node('a', { href, class: 'guide-link' }, linkLabel + ' →'))));
+
+  const featureCard = (tag, title, desc, href, linkLabel) => node('article', { class: 'guide-card' },
+    badge(tag, 'dim'),
+    node('h3', {}, title),
+    text(desc),
+    href && node('a', { href, class: 'guide-link' }, linkLabel + ' →'));
+
+  const engineRow = (name, desc, tip) => row(
+    flex(node('h3', {}, name), badge(tip, 'dim')),
+    text(desc));
+
+  const faqItem = (q, a) => node('details', { class: 'guide-faq' },
+    node('summary', {}, q),
+    text(a, 'detail preline muted'));
+
+  return [
+    heading('使用指南', '快速上手 Agent 工作台：Egg Bot 编排、工作流画布、局部/全局节点、插件管理、多引擎配置与 Autoloop 自动化',
+      node('a', { href: '#overview', class: 'button primary' }, '前往工作室')),
+
+    panel('四步快速上手',
+      node('div', { class: 'guide-steps' },
+        stepCard('01', '确认 CLI 执行引擎', '前往「CLI 设置」检查 Codex CLI、Antigravity (AGY) 或 DSH CLI 是否显示可用。填启动文件目录可手动指定路径，留空自动按 PATH 查找。', '#cli', '打开 CLI 设置'),
+        stepCard('02', '用 Egg Bot 或手动建 Bot', '在「工作室」打开 Egg Bot，直接描述想要的结果（如定时汇总、多步内容流程），它会查已有 Bot、工具和本机技能后自动生成；也可右上角「新建 Bot」手动创建。', '#overview', '前往工作室'),
+        stepCard('03', '画布编排与字段连线', '点工作流卡片进入画布，点「添加节点」创建局部 Agent、引用全局 Agent 或添加工具节点；拖出连线绑定完整产物或工具输入/输出字段，点顶部「运行」直接执行。', '#overview', '管理工作流'),
+        stepCard('04', '插件扩展与定时自动化', '在「插件」页通过本机 plugin.json 预览权限后登记工具插件；在「自动化」或 Bot 定时规则中配置北京时间 Cron / 事件触发与人工答复卡片。', '#plugins', '查看插件管理'))),
+
+    panel('核心功能模块',
+      node('div', { class: 'guide-grid' },
+        featureCard('工作室', '全局 Agent、工作流与置顶', '工作室混排展示全部全局 Agent、工作流和 Egg Bot，支持按类型筛选、关键词搜索、排序和「置顶到工作室首行」。点 Agent 卡片进入独立对话，点工作流卡片进入画布。', '#overview', '进入工作室'),
+        featureCard('Egg Bot', '多轮对话与项目规则约束', '支持连续多轮追问（回答、新建、修改 Agent、给原工作流追加步骤、将局部节点共享为全局）、点「从这里继续」接回历史某轮或开「新话题」。受 config/egg-rules.json 规则约束：定时需有用户原话依据，工具连线须满足字段契约。', '#overview', '打开 Egg Bot'),
+        featureCard('工作流画布', 'DAG 局部节点、字段绑定与质量门', '画布内支持自定义局部 Agent（可随时勾选「保存为全局 Agent」复用）、全局引用与工具节点。Agent 间传完整产物 output，工具节点按 inputSpecs/outputSpecs 精确绑定字段；支持质量门（nothing 状态跳过下游且整轮不算失败）及逐轮回看 CLI 原始调用。', '#overview', '打开工作流'),
+        featureCard('插件管理', '本机插件预览、登记与审计', '集中管理内置工具（如「麦田 · 保存 X 草稿」）与第三方本机工具插件。登记前预览读写/联网/子进程权限与包摘要，停用或删除前自动展示受影响的工作流清单，详情页留存最近 20 条调用日志与耗时。', '#plugins', '管理插件'),
+        featureCard('自动化', 'Autoloop 定时与事件中台', '支持 5 段式 Cron（北京时间）与事件触发；支持立即运行、暂停/自动恢复、补跑事件、终止轮次、查看执行事实与 CLI 调用参数，以及人工答复待决定卡片。修改 Agent 引擎或模型后自动同步绑定规则。', '#autoloop', '打开自动化'),
+        featureCard('收件箱与工具', '汇报时间线、统一询问与下发', '「汇报」自动折叠同轮阶段进展，支持展开完整时间线和在线答复待决定汇报；工作室顶部提供只读「统一询问」、「目录规划下发」（支持确认通知 Codex 原会话）与「管理工作目录」。', '#reports', '打开汇报'))),
+
+    panel('执行引擎与容错机制',
+      node('div', { class: 'list' },
+        engineRow('Codex CLI', '支持按 Agent 或 Egg Bot 选择模型（自动读取本机可用模型列表），支持原生会话续接（resume）、只读沙箱执行以及本机项目会话采集与原会话通知。', '默认引擎'),
+        engineRow('Antigravity (AGY)', '使用 Google Antigravity 订阅账号，自动发现订阅内可用模型（Gemini / Claude 等），支持原生多轮续会话（--conversation）与只读模式，无需额外配置 API Key。', 'Google 订阅'),
+        engineRow('DSH CLI', '支持 DeepSeek Harness 命令行执行与日志采集；通过 DSH_HOME 指定数据目录（默认 ~/.dsh）。若 Egg Bot 返回格式异常，服务端会自动纠偏重试一次。', 'DeepSeek'),
+        engineRow('会话自动容错', '当 Codex / AGY 的旧会话 ID 失效、过期或切换模型后无法续接时，服务端会自动回退为新会话并注入 SQLite 中最近 5 轮成功问答作为上下文，避免对话中断。', '高可用'))),
+
+    panel('常用配置与常见问题（FAQ）',
+      node('div', { class: 'stack' },
+        faqItem('局部 Agent 和全局 Agent 有什么区别？', '• 局部 Agent：定义只属于当前工作流画布，不会出现在工作室总列表，适合某条流程专属的中间步骤（如特定写稿规范）；在节点「编辑」中勾选「保存为全局 Agent」并保存工作流即可提升为全局复用。\n• 全局 Agent：显示在工作室列表，可独立对话、单独绑定定时规则，也可被多张工作流画布重复引用，且每个画布节点按各自节点编号保留独立运行历史。'),
+        faqItem('工作流连线的字段绑定规则是什么？', '• 下游是普通 Agent（无 toolId）：连线必须绑定完整产物 output，上游无需为此定义命名输出字段。\n• 下游是工具节点：上游须按该工具 inputSpecs 声明的字段名、类型与格式要求定义输出字段并逐项连线。\n• 上游是工具节点、下游是 Agent：连线应绑定工具 outputSpecs 声明的具体字段（可绑多项），不要绑完整产物 output。'),
+        faqItem('什么是工作流「质量门」（nothing 状态）？', '当上游 Agent 判定本轮没有符合条件的新内容需要继续处理时，可返回 nothing 状态：该节点视为正常结束，依赖它的下游节点标注「已跳过：上游判定本轮不继续」，整轮不记为失败（Autoloop 读作「无新结果」）。真实故障仍应使用 blocked 状态。'),
+        faqItem('常用 Cron 定时表达式示例（北京时间）', '• 每小时整点：0 * * * *\n• 每隔 30 分钟：*/30 * * * *\n• 每天上午 09:00：0 9 * * *\n• 工作日（周一至周五）18:30：30 18 * * 1-5\n• 每周一上午 10:00：0 10 * * 1\n提示：若通过 Egg Bot 创建定时任务，请在描述中明确写出频率（如「每天早上 9 点」），规则校验要求定时有明确原话依据。'),
+        faqItem('如何登记或更新一个本机工具插件？', '1. 进入左侧「插件」页面，点击「登记插件」；\n2. 输入本机已存在的 plugin.json 绝对路径，先点「预览」核对工具清单、输入输出字段、声明权限（读/写/联网/子进程）和包摘要；\n3. 确认无误后提交登记（写入前自动备份原登记表）。若插件文件有改动，可在插件详情点「重新登记」更新摘要。'),
+        faqItem('如何让外部 Agent 主动向工作台上报进展？', '打开「工作室 → 管理工作目录」进入对应目录，复制地址栏 #directories/ 后的目录 ID 作为 projectId，准备 UTF-8 JSON 后执行：\nnode scripts/report.mjs submit report.json\n支持 kind：stage（阶段进展）、blocked（阻塞）、decision（待决定）、finished（结束汇报）。若为 decision，随后可执行 node scripts/report.mjs answer <agent> <eventId> 读回人工答复。')))
+  ];
+}
+
 function render() {
   const { page, id } = route();
   for (const item of document.querySelectorAll('[data-nav]')) {
@@ -2448,7 +2508,7 @@ function render() {
   $('#sync').textContent = model.syncing ? '同步中…' : '同步来源';
   if (!model.loaded) return view.replaceChildren(empty(model.loadError || '正在读取本机工作台…'));
   const content = { overview, reports: inbox, directories: () => directoriesPage(id), runs: runsPage,
-    dispatch: dispatchPage, cli: cliSettingsPage, autoloop: autoloopPage, plugins: pluginsPage }[page]();
+    dispatch: dispatchPage, cli: cliSettingsPage, autoloop: autoloopPage, plugins: pluginsPage, guide: guidePage }[page]();
   view.replaceChildren(...content.filter(Boolean));
   if (workflowDialog.open && !model.editingGraph) renderWorkflow();
 }

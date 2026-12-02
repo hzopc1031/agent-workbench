@@ -584,3 +584,22 @@ dialog:has(:is(#bot-conversation-thread, #workflow-node-thread, #workflow-run-lo
 .more > summary::-webkit-details-marker { display: none; }
 .more > summary::before { content: '▸'; color: var(--muted); font-size: 11px; }
 .more[open] > summary::before { content: '▾'; }
+
+/* Usage Guide (#guide) */
+.guide-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.guide-step { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start;
+  padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #f9fafc; }
+.guide-step-num { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+  border-radius: 8px; background: var(--accent-soft); color: var(--accent-dark); font-size: 12px; font-weight: 700; }
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.guide-card { display: grid; align-content: start; gap: 8px; padding: 14px 16px; border: 1px solid var(--line);
+  border-radius: 12px; background: #f9fafc; }
+.guide-card > .badge { width: fit-content; }
+.guide-link { display: inline-flex; align-items: center; width: fit-content; font-size: 13px; font-weight: 600;
+  color: var(--accent-dark); text-decoration: none; }
+.guide-link:hover { text-decoration: underline; }
+.guide-faq { padding: 11px 14px; border: 1px solid var(--line); border-radius: 10px; background: #f9fafc; }
+.guide-faq[open] { background: #fff; }
+.guide-faq > summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+#view > .panel + .panel { margin-top: 14px; }
+a.button { text-decoration: none; }

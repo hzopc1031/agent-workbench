@@ -724,4 +724,11 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.ok(by('#workflow-node-thread'));
   assert.ok(!by('#dialog-content').findAll('button').some(b=>b.textContent==='打开 Agent 会话'));
   by('#dialog').close(); by('#workflow-dialog').close();
+
+  location.hash = '#guide';
+  listeners.get('hashchange')();
+  assert.equal(by('#view').findAll('h1')[0].textContent, '使用指南');
+  assert.match(by('#view').textContent, /Antigravity \(AGY\)/);
+  assert.match(by('#view').textContent, /插件管理/);
+  assert.match(by('#view').textContent, /质量门/);
 });
