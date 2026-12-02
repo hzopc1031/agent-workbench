@@ -6,7 +6,8 @@ async function request(path, payload) {
   const options = payload ? {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
   } : {};
-  const response = await fetch(new URL(path, origin), { ...options, signal: AbortSignal.timeout(75000) });
+  const timeout = !payload ? 15000 : payload.cli === 'dsh' ? 255000 : 315000;
+  const response = await fetch(new URL(path, origin), { ...options, signal: AbortSignal.timeout(timeout) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? '工作台请求失败');
   return result;

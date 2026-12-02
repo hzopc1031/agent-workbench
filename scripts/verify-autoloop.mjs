@@ -62,10 +62,11 @@ try {
   assert.equal(cron.automation?.when.cron, '* * * * *');
   const second = await request('/api/studio/agents', { name: '复核验收', cli: 'dsh', provider: 'dsh', description: '复述上一步结果里的验收标识。' });
   const flow = await request('/api/studio/workflows', { name: '多步验收', agentIds: [cron.project.id, second.id] });
-  await request('/api/autoloop/rules', { botKind: 'workflow', botId: flow.id, rule: { name: '验收工作流', when: { cron: '0 9 * * *' },
-    prompt: '返回 AGENT_WORKBENCH_AUTOMATION_WORKFLOW_TEXT。只输出验收标识。' } });
+  // Allow the worker to load the rule before the real clock tick. It recurs an hour later.
+  const minute = new Date(Math.ceil((Date.now() + 12000) / 60000) * 60000).getUTCMinutes();
+  await request('/api/autoloop/rules', { botKind: 'workflow', botId: flow.id, rule: { name: '验收工作流', when: { cron: minute + ' * * * *' },
+    prompt: '按保存的工作流执行两个节点。' } });
   await waitFor('规则加载', snapshot => snapshot.lines.some(line => line.name === '验收工作流'), 12000);
-  await action('rule', 'run', '验收工作流');
   await action('rule', 'pause', '验收事件');
   const event = { id: 'agent-workbench-verification', type: 'verification.event', confirmed: true };
   const held = await request('/api/autoloop/event', event);
@@ -77,8 +78,14 @@ try {
   const card = await waitFor('待决定卡片', snapshot => snapshot.cards.find(item => item.title === '验收是否继续'), 20000);
   await action('card', 'answer', card.id, { choice: 0 });
   const answered = await waitFor('答复后续跑', snapshot => snapshot.runs.find(run => run.summary.includes('AGENT_WORKBENCH_AUTOMATION_ANSWERED')), 25000);
-  const workflow = await waitFor('工作流真实 CLI', snapshot => snapshot.runs.find(run => run.rule === '验收工作流' && run.state === 'done'));
-  assert.match(workflow.summary, /AGENT_WORKBENCH_AUTOMATION_WORKFLOW_TEXT/);
+  const workflow = await waitFor('真实定时工作流', snapshot => snapshot.runs.find(run =>
+    run.rule === '验收工作流' && run.state === 'done' && !run.manual), 240000);
+  assert.match(workflow.summary, /AGENT_WORKBENCH_AUTOMATION_CRON_TEXT/);
+  // Capture worker logs through the same run-history route the canvas opens.
+  await request('/api/studio/workflow-nodes?id=' + flow.id);
+  const stages = (await request('/api/studio/workflow-nodes?id=' + flow.id + '&run=autoloop/' + workflow.id)).nodes;
+  assert.deepEqual(stages.map(stage => stage.state), ['finished','finished']);
+  assert.ok(stages[1].input.includes(stages[0].output));
   const scheduled = await waitFor('真实定时触发', snapshot => snapshot.runs.find(run => run.rule === cron.automation.name && run.state === 'done' && !run.manual));
   assert.match(scheduled.summary, /AGENT_WORKBENCH_AUTOMATION_CRON_TEXT/);
   const facts = await request('/api/autoloop/run?id=' + scheduled.id);

@@ -6,8 +6,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { application } from '../server.mjs';
 import { createAutoloop, writeAutoloopJson } from '../src/autoloop.mjs';
+import { failure, openStore } from '../src/store.mjs';
 import { runStudioWorkflow } from '../src/studio-runner.mjs';
-import { workflowEventPrefix } from '../src/workflow-graph.mjs';
+import { agentProfile, agentResult } from '../src/studio-agent.mjs';
+import { validateWorkflowGraph, workflowEventPrefix } from '../src/workflow-graph.mjs';
+import { readSkillGuides, skillCatalog } from '../src/studio-skills.mjs';
+import { requestDshPlan } from '../src/egg-bot.mjs';
 
 const at = '2026-11-21T11:48:00.000Z';
 async function fixture(t, config = {}) {
@@ -23,7 +27,7 @@ async function fixture(t, config = {}) {
     ...(agent === 'codex' ? { projects: [{ cwd: dir, name: '演示项目', links: [{ id: 'thread-fixture', title: '示例会话', at }] }] } : {})
   });
   async function start() {
-    const app = await application({ port: 0, workspace: dir, dbFile, getSource, ...config });
+    const app = await application({ port: 0, workspace: dir, dbFile, getSource, autoloop: createAutoloop({ home: dir }), ...config });
     server = app.server;
     const base = await app.listen();
     return async (url, data, headers = {}) => {
@@ -40,6 +44,196 @@ async function fixture(t, config = {}) {
     return start();
   } };
 }
+
+test('a legacy scheduled Agent keeps its own preset in both the studio and the graph after rule removal', async t => {
+  const rules = [];
+  const autoloop = { definitions: () => ({ rules }), status: async () => ({ online: false }) };
+  const received = [];
+  const app = await fixture(t, { autoloop, conversationText: async turn => {
+    received.push([turn.preset, turn.inputs, agentProfile(turn.bot, turn.rules, turn.workspace).task]);
+    return { text: '本轮数据' };
+  } });
+  const bot = (await app.request('/api/studio/agents', { name: '采集', description: '简短说明', provider: 'codex' })).data;
+  const flow = (await app.request('/api/studio/workflows', { name: '复用', agentIds: [bot.id] })).data;
+  const preset = '调用已有的只读工具采集，保留原文链接。';
+  rules.push({ botId: bot.id, botKind: 'agent', name: '每小时', prompt: preset, cwd: app.dir });
+  const request = await app.restart();
+  rules.length = 0;
+  const desk = (await request('/api/desk')).data.studio;
+  const ref = desk.workflows.find(item => item.id === flow.id).agentNodes[0];
+  assert.equal(ref.id, bot.id);
+  assert.equal(ref.execution.task, preset);
+  assert.equal(ref.presetContext.cwd, app.dir);
+  const result = await request('/api/studio/conversation', { kind: 'agent', botId: bot.id, id: randomUUID(), preset: true });
+  assert.equal(result.data.state, 'finished');
+  assert.deepEqual(received, [[true, {}, preset]]);
+  const conflicts = ['任务甲','任务乙'].map(prompt => ({ botKind: 'agent', botId: bot.id, prompt }));
+  assert.equal(agentProfile(bot, conflicts).task, bot.description);
+});
+
+test('DAG field bindings preserve complete typed data and a file reference across branches and joins', async () => {
+  const agent = (id, inputs = [], outputs = []) => ({ id, name: id, cli: 'codex', execution: { task: '独立任务 ' + id, inputs, outputs } });
+  const agents = [agent('collect', [], ['主题', '计数']), agent('review', ['素材']), agent('merge', ['校验','计数'])];
+  const graph = { nodes: agents.map(a => ({ id: a.id, agentId: a.id })), edges: [
+    { from:'collect', to:'review', bindings:[{ output:'主题', input:'素材' }] },
+    { from:'collect', to:'merge', bindings:[{ output:'计数', input:'计数' }] },
+    { from:'review', to:'merge', bindings:[{ output:'output', input:'校验' }] }
+  ] };
+  const record = { title:'第一手资料', content:'文'.repeat(20000), file: { path:'output/素材.md' }, flag:false };
+  const calls = [], states = new Map();
+  const result = await runStudioWorkflow({ workflow:{ description:'这个说明不要进入节点任务', agentNodes:agents, graph },
+    directoryFor: () => null, onNode: row => states.set(row.id, row), execute: async ({ agent, input, outputs }) => {
+      const task = JSON.parse(input.split('\n').at(-1)).task;
+      assert.ok(!task.includes('这个说明不要进入节点任务'));
+      const items = task.includes('本轮上游输入（资料）：\n') ? JSON.parse(task.split('本轮上游输入（资料）：\n')[1]) : [];
+      calls.push([agent.id, items.map(i => [i.nodeId,i.input,i.value])]);
+      const receipt = agent.id === 'collect' ? { output:'采集完成', fields:{ 主题:record, 计数:0 } }
+        : agent.id === 'review' ? { output:{ verified:true, file:record.file } } : { output:'已汇合' };
+      return agentResult(JSON.stringify({ status:'completed', ...receipt }), outputs);
+    } });
+  assert.equal(result.failed, false);
+  assert.deepEqual(calls, [['collect',[]],['review',[['collect','素材',record]]],
+    ['merge',[['collect','计数',0],['review','校验',{verified:true,file:record.file}]]]]);
+  assert.equal(states.get('collect').fields.主题.content.length, 20000);
+  const invalid = structuredClone(graph);
+  invalid.edges[2].bindings[0].input = '计数';
+  assert.throws(() => validateWorkflowGraph(invalid, String), /重复绑定/);
+});
+
+test('missing inputs, malformed receipts and blocked agents stop dependent work while independent roots run', async t => {
+  const nodes = ['root','writer','other'].map(id => ({id, agentId:id}));
+  const graph = {nodes, edges:[{from:'root',to:'writer',bindings:[{output:'output',input:'素材'}]}]};
+  for (const receipt of ['等待候选或原文', '{"status":"blocked","output":"公开来源无法核对"}',
+    '{"status":"completed","output":""}']) {
+    const calls = [], stages = new Map();
+    const result = await runStudioWorkflow({ workflow:{graph,agentNodes:nodes.map(n => ({id:n.id, name:n.id, cli:'codex'}))},
+      directoryFor: () => '', onNode: node => stages.set(node.id,node), execute: async ({agent, outputs}) => {
+        calls.push(agent.id);
+        return agent.id === 'root' ? agentResult(receipt, outputs) : '独立分支完成';
+      } });
+    assert.deepEqual(calls, ['root','other']);
+    assert.equal(result.failed,true);
+    assert.equal(stages.get('root').state,'failed');
+    assert.equal(stages.get('writer').state,'skipped');
+    assert.equal(stages.get('other').state,'finished');
+    assert.ok(stages.get('root').startedAt && stages.get('root').finishedAt);
+    assert.ok(stages.get('writer').startedAt && stages.get('writer').finishedAt);
+    assert.ok(stages.get('other').startedAt && stages.get('other').finishedAt);
+  }
+  const turns = [];
+  const app = await fixture(t, {conversationText: async turn => {turns.push(turn); return {text:'稿件'};}});
+  const bot = (await app.request('/api/studio/agents', { name:'写稿', provider:'codex',
+    execution:{task:'依据给定素材生成稿件',inputs:['素材'],outputs:[]} })).data;
+  const payload = {kind:'agent',botId:bot.id,id:randomUUID(),preset:true};
+  assert.equal((await app.request('/api/studio/conversation', payload)).status,400);
+  assert.equal((await app.request('/api/studio/conversation', {...payload, inputs:{素材:'原始材料'}})).data.state,'finished');
+  const sources = [{ title: '材料', scores: [0, false] }];
+  assert.equal((await app.request('/api/studio/conversation', {
+    ...payload, id: randomUUID(), inputs: { 素材: sources }
+  })).data.state, 'finished');
+  assert.equal((await app.request('/api/studio/conversation', {
+    ...payload, id: randomUUID(), prompt: '直接给的材料', inputs: { 素材: '' }
+  })).data.state, 'finished');
+  assert.deepEqual(turns.map(turn => turn.inputs), [{素材:'原始材料'}, {素材:sources}, {素材:'直接给的材料'}]);
+  assert.deepEqual(agentResult('{"status":"completed","output":null,"fields":{"文件":{"path":"本轮.md"}}}').value,
+    { 文件: { path: '本轮.md' } });
+});
+
+test('Egg Bot persists a generated fork and join with data mappings to global Agent references', async t => {
+  const app = await fixture(t, {eggPlan: async ({availableAgents}) => ({
+    kind:'workflow',name:'两路素材',description:'交叉核验材料',
+    steps:[{id:availableAgents[0].id,upstream:[]},{id:availableAgents[0].id,upstream:[]},
+      {name:'综合',description:'用两份材料写稿',provider:'codex', inputs:['甲','乙'],
+       upstream:[{step:1,output:'output',input:'甲'},{step:2,output:'output',input:'乙'}]}]
+  })});
+  const agent = (await app.request('/api/studio/agents',{name:'供稿',provider:'codex'})).data;
+  const answer = await app.request('/api/studio/egg',{prompt:'建两路取材的工作流'});
+  assert.equal(answer.status,201);
+  const flow = (await (await app.restart())('/api/desk')).data.studio.workflows[0];
+  assert.deepEqual(flow.graph.nodes.slice(0,2).map(item=>item.agentId),[agent.id,agent.id]);
+  assert.deepEqual(flow.graph.edges, [
+    {from:'step-1',to:'step-3',bindings:[{output:'output',input:'甲'}]},
+    {from:'step-2',to:'step-3',bindings:[{output:'output',input:'乙'}]}]);
+  assert.deepEqual(flow.agentNodes.find(item=>item.name==='综合').execution.inputs,['甲','乙']);
+});
+
+test('Egg discovers local skills including multiline descriptions, without loading executable content', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'studio-catalog-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  await mkdir(path.join(dir,'weekly-review'));
+  await writeFile(path.join(dir,'weekly-review','SKILL.md'),'---\nname: weekly-review\ndescription: >-\n  整理工作记录。\n  按日期汇总。\n---\n正文内容');
+  assert.deepEqual(await skillCatalog(dir),[]);
+  await writeFile(path.join(dir,'README.md'),'[周报](weekly-review/SKILL.md) 收集周一到周日\n其他条目');
+  const catalog = await skillCatalog(dir);
+  assert.deepEqual(catalog,[{name:'weekly-review',description:'整理工作记录。 按日期汇总。'}]);
+  const [guide, missing] = await readSkillGuides(['weekly-review', 'weekly-review', '../other'], catalog, dir);
+  assert.match(guide.text,/正文内容/);
+  assert.equal(guide.indexNotes,'[周报](weekly-review/SKILL.md) 收集周一到周日');
+  assert.equal(missing.available,false);
+  await rename(path.join(dir,'weekly-review','SKILL.md'),path.join(dir,'weekly-review','archived.md'));
+  assert.equal((await readSkillGuides(['weekly-review'],catalog,dir))[0].available,false);
+});
+
+test('Egg discovers tools and extends the original workflow in place, rolling back invalid bindings and stale edits', async t => {
+  let pending;
+  const app = await fixture(t, { eggPlan:async ({ prompt, availableWorkflows, availableTools, availableAgents }) => {
+    const flow = availableWorkflows[0], tool = availableTools[0];
+    if (prompt === '并发修改') await pending();
+    const existing = availableAgents.find(agent => agent.execution.toolId === tool.id);
+    return {kind:'append',workflowId:flow.id,afterNodeId:flow.graph.nodes.at(-1).id,
+      steps:[{ id: existing?.id, scope:'global', name:'投递', description:'交付原稿', provider:'codex', toolId:tool.id,
+        upstream:[{step:0,output:prompt === '错误输入' ? '错' : tool.inputs[0],input:prompt === '错误输入' ? '错' : tool.inputs[0]}] }]};
+  } });
+  const request = app.request;
+  const writer = (await request('/api/studio/agents',{name:'供稿',provider:'codex'})).data;
+  const flow = (await request('/api/studio/workflows',{name:'原工作流',agentIds:[writer.id]})).data;
+  const submit = prompt => request('/api/studio/egg', { prompt });
+  assert.equal((await submit('错误输入')).status,422);
+  assert.equal((await request('/api/studio/contract')).data.availableAgents.length,1);
+  pending = async () => assert.equal((await request('/api/studio/workflows',
+    {id:flow.id,name:'新名字',description:'同时更新',graph:flow.graph,revision:flow.updated_at})).status,200);
+  assert.equal((await submit('并发修改')).status,409);
+  const updated = (await submit('追加交稿')).data;
+  assert.equal(updated.change,'append');
+  assert.equal(updated.project.id,flow.id);
+  assert.deepEqual(updated.project.graph.nodes[0],{...flow.graph.nodes[0],instructions:''});
+  const saved = (await (await app.restart())('/api/studio/contract')).data;
+  assert.equal(saved.availableWorkflows.length,1);
+  assert.equal(saved.availableAgents.length,2);
+  const graph = saved.availableWorkflows[0].graph;
+  assert.deepEqual(graph.edges[0],{from:graph.nodes[0].id,to:graph.nodes[1].id,bindings:[{output:'manuscript',input:'manuscript'}]});
+  assert.deepEqual(saved.availableAgents.find(a => a.name==='投递').execution.outputs,saved.availableTools[0].outputs);
+});
+
+test('rechecking a failed draft verifies only the recorded manuscript and retains the initial receipt after restart', async t => {
+  const id = randomUUID(), postId = randomUUID(), payload = JSON.stringify({ tool:'maitian.x-draft', inputs:{manuscript:'这篇定稿'} });
+  const error = '麦田草稿状态 unknown，请核对原回执\n麦田稿件：' + postId;
+  let verified = 0, ran = 0;
+  const app = await fixture(t, {
+    conversationText: async ({onNode}) => {
+      ran++;
+      onNode({id:'step-1',name:'投递',state:'failed',input:payload,output:error});
+      return {failed:true,text:error};
+    },
+    verifyReceipt: async draft => {
+      assert.deepEqual(draft,{manuscript:'这篇定稿',postId}); verified++;
+      return {text:'原稿已核实',fields:{postId,preparationId:'p1',state:'draft_saved'}};
+    }
+  });
+  const agent = (await app.request('/api/studio/agents',{name:'投递',provider:'codex'})).data;
+  const flow = (await app.request('/api/studio/workflows',{name:'成稿交付',agentIds:[agent.id]})).data;
+  await app.request('/api/studio/workflow-run',{botId:flow.id,id,revision:flow.updated_at});
+  const target = {botId:flow.id,runId:id+'/bot',nodeId:'step-1'};
+  const historyUrl = '/api/studio/workflow-node-history?' + new URLSearchParams({id:flow.id,node:'step-1'});
+  assert.equal((await app.request(historyUrl)).data.entries[0].node.canVerifyReceipt,true);
+  assert.equal((await app.request('/api/studio/workflow-node-receipt',{...target,nodeId:'missing'})).status,409);
+  const checked = await app.request('/api/studio/workflow-node-receipt',target);
+  assert.equal(checked.data.node.priorOutput,error);
+  const request = await app.restart();
+  assert.equal((await request('/api/studio/workflow-node-receipt',target)).data.node.output,'原稿已核实');
+  const entry = (await request(historyUrl)).data.entries[0];
+  assert.deepEqual([entry.state,entry.node.state,ran,verified],['finished','finished',1,1]);
+});
 
 test('read-only query keeps unknown coverage and restores project planning after restart', async t => {
   const app = await fixture(t);
@@ -166,16 +360,20 @@ test('existing Egg Bot references and pins for either project type survive resta
   const flowPin = (await request('/api/studio/pin', { kind: 'workflow', id: flow.id, pinned: true })).data;
   assert.ok(flowPin.pinned_at);
 
-  await request('/api/studio/agents', { id: egg.id, name: egg.name, provider: 'dsh' });
+  await request('/api/studio/agents', { id: egg.id, name: egg.name, provider: 'dsh',
+    description:'告诉 Egg Bot 你想做什么。它会查找工作室里的 Agent、工作流、工具和本机技能，创建 Bot，也能给已有工作流接上新步骤。' });
   const after = await app.restart();
   let { studio } = (await after('/api/desk')).data;
   assert.equal(studio.agents.length, 1);
   assert.equal(studio.agents[0].provider, 'dsh');
+  assert.equal(studio.agents[0].description,egg.description);
   assert.equal(studio.agents[0].pinned_at, first.pinned_at);
   assert.equal(studio.workflows[0].pinned_at, flowPin.pinned_at);
   const clear = (await after('/api/studio/pin', { ...pin, pinned: false })).data;
   assert.equal(clear.pinned_at, null);
+  await after('/api/studio/agents',{id:egg.id,name:egg.name,provider:'dsh',description:'自定义介绍'});
   ({ studio } = (await (await app.restart())('/api/desk')).data);
+  assert.equal(studio.agents[0].description,'自定义介绍');
   assert.equal(studio.agents[0].pinned_at, null);
   assert.equal(studio.workflows[0].pinned_at, flowPin.pinned_at);
 });
@@ -190,8 +388,8 @@ test('Egg Bot creates local projects and saves generated workflow nodes atomical
       const existing = availableAgents.find(agent => agent.name === first.name);
       return {
         kind: 'workflow', name: '研发周报', description: '整理进展和阻塞',
-        steps: [{ id: prompt === '无效引用' ? 'unknown' : existing.id },
-          { name: prompt === '重名工作流' ? '应当回滚' : '阻塞汇总', description: '汇总阻塞', provider: 'dsh' }]
+        steps: [{ id: prompt === '无效引用' ? 'unknown' : existing.id, instructions: '从输入中提取项目进展及阻塞。' },
+          { name: prompt === '重名工作流' ? '应当回滚' : '阻塞汇总', description: '汇总阻塞', instructions: '按上一步的阻塞清单写周报。', provider: 'dsh' }]
       };
     }
   });
@@ -204,7 +402,8 @@ test('Egg Bot creates local projects and saves generated workflow nodes atomical
   const contract = (await app.request('/api/studio/contract')).data;
   assert.equal(contract.creation.generation.endpoint, '/api/studio/egg');
   assert.equal(contract.creation.limits.references, 20);
-  assert.deepEqual(contract.availableAgents, [{ id: agent.data.project.id, name: first.name, provider: 'codex' }]);
+  assert.deepEqual(contract.availableAgents, [{ id: agent.data.project.id, ...first, cli: 'codex', updated_at: agent.data.project.updated_at,
+    execution: { task: first.description, inputs: [], outputs: [] } }]);
   assert.equal((await create('新建 Agent')).status, 409);
   assert.equal((await create('无效引用')).status, 422);
   const workflow = await create('新建工作流');
@@ -215,8 +414,273 @@ test('Egg Bot creates local projects and saves generated workflow nodes atomical
   const after = await app.restart();
   const { studio } = (await after('/api/desk')).data;
   assert.equal(studio.workflows.length, 1);
-  assert.deepEqual(studio.agents.map(node => node.name).sort(), ['Egg Bot', '进度巡查', '阻塞汇总'].sort());
+  assert.deepEqual(studio.agents.map(node => node.name).sort(), ['Egg Bot', '进度巡查'].sort());
+  assert.equal(studio.workflows[0].agentNodes[1].scope, 'local');
   assert.equal(studio.workflows[0].agentNodes[1].id, workflow.data.project.agentNodes[1].id);
+  assert.deepEqual(studio.workflows[0].graph.nodes.map(node => node.instructions),
+    ['从输入中提取项目进展及阻塞。', '按上一步的阻塞清单写周报。']);
+});
+
+test('local Agent definitions belong to their own canvas and can share a display name across workflows', async t => {
+  const app = await fixture(t);
+  const globals = '/api/studio/agents', flows = '/api/studio/workflows';
+  const global = (await app.request(globals, { name:'编辑', provider:'codex' })).data;
+  const graph = task => ({ nodes: [{ id:'write',scope:'local',localAgent:{name:'编辑',cli:'dsh',execution:{task}}},
+    { id:'send',agentId:global.id }], edges:[{from:'write',to:'send',bindings:[{output:'output',input:'稿件'}]}] });
+  const first = (await app.request(flows,{name:'甲',graph:graph('只写甲')})).data;
+  const second = (await app.request(flows,{name:'乙',graph:graph('只写乙')})).data;
+  const read = await app.restart(), snapshot = (await read('/api/desk')).data.studio;
+  assert.ok(snapshot.canUseLocalAgents);
+  assert.deepEqual(snapshot.agents.map(a=>a.name).sort(),['Egg Bot','编辑']);
+  assert.equal(snapshot.agents.find(a=>a.id===global.id).reference_count,2);
+  assert.equal((await read('/api/studio/run?id='+first.agentNodes[0].id)).status,404);
+  assert.equal((await read(flows,{name:'冒用',graph:{nodes:[{id:'x',agentId:first.agentNodes[0].id}],edges:[]}})).status,400);
+  assert.equal((await read(flows,{id:first.id,name:first.name,agentIds:[global.id]})).status,409);
+  assert.equal((await read(flows,{id:first.id,name:first.name,graph:first.graph,revision:first.updated_at,shareNodes:['write']})).status,409);
+  assert.equal(snapshot.workflows.find(f=>f.id===second.id).agentNodes[0].execution.task,'只写乙');
+  assert.equal(snapshot.workflows.find(f=>f.id===first.id).agentNodes[0].cli,'dsh');
+  const renamed=structuredClone(first.graph);renamed.nodes[0].localAgent.name='新编辑';
+  const promote=await read(flows,{id:first.id,name:first.name,graph:renamed,revision:first.updated_at,shareNodes:['write']});
+  assert.equal(promote.status,200);
+  assert.equal(promote.data.graph.nodes[0].id,'write');
+  assert.equal(promote.data.agentNodes[0].scope,'global');
+  assert.deepEqual(promote.data.graph.edges,first.graph.edges);
+  assert.equal(promote.data.agentNodes[0].execution.task,'只写甲');
+  assert.equal((await read(flows,{name:'丙',agentIds:[promote.data.agentNodes[0].id]})).status,201);
+  assert.equal((await read('/api/studio/delete',{kind:'workflow',id:second.id,confirmed:true})).status,200);
+  assert.equal((await read('/api/studio/contract')).data.availableAgents.length,2);
+});
+
+test('moving an exclusive old Agent into a canvas preserves node history and refuses shared or scheduled Agents', async t => {
+  const rules=[];
+  const app=await fixture(t,{autoloop:{definitions:()=>({rules}),status:async()=>({online:false})}});
+  const paths='/api/studio/workflows', create=async name=>(await app.request('/api/studio/agents',{name,provider:'codex'})).data;
+  const writer=await create('写稿'),delivery=await create('投递');
+  const flow=(await app.request(paths,{name:'原图',agentIds:[writer.id,delivery.id]})).data;
+  await app.request(paths,{name:'另一图',agentIds:[delivery.id]});
+  const move = (agentId,nodeId,revision=flow.updated_at) => app.request(paths+'/localize',{workflowId:flow.id,nodeId,agentId,revision});
+  assert.equal((await move(delivery.id,'step-2')).status,409);
+  rules.push({botKind:'agent',botId:writer.id});assert.equal((await move(writer.id,'step-1')).status,409);rules.pop();
+  assert.equal((await move(writer.id,'step-1',at)).status,409);
+  const db=openStore(path.join(app.dir,'test.sqlite'));
+  db.saveWorkflowNodes(flow.id,'old/bot',[{id:'step-1',name:'写稿',state:'finished',input:'原材料',output:'原稿'}]);
+  db.close();
+  const result=await move(writer.id,'step-1');assert.equal(result.status,200);
+  assert.equal(result.data.graph.nodes[0].id,'step-1');
+  assert.equal(result.data.graph.nodes[0].localAgent.name,'写稿');
+  assert.deepEqual(result.data.graph.edges,flow.graph.edges);
+  assert.equal(result.data.graph.nodes[1].agentId,delivery.id);
+  const pending=path.join(app.dir,'test.sqlite.pending-agent-move.json');
+  await writeFile(pending,JSON.stringify({workflowId:flow.id,nodeId:'step-1',agentId:writer.id,revision:flow.updated_at}),{flag:'wx'});
+  const request=await app.restart();
+  assert.deepEqual((await request('/api/desk')).data.studio.agents.map(a=>a.name).sort(),['Egg Bot','投递']);
+  await assert.rejects(readFile(pending),{code:'ENOENT'});
+  assert.equal((await request('/api/desk')).data.studio.workflows.find(w=>w.id===flow.id).updated_at,result.data.updated_at);
+  const entry=(await request('/api/studio/workflow-node-history?id='+flow.id+'&node=step-1')).data.entries[0];
+  assert.equal(entry.node.output,'原稿');
+});
+
+test('Egg can make a previously local Agent reusable on an explicit follow-up',async t=>{
+  const app=await fixture(t,{eggPlan:async ({availableWorkflows})=>availableWorkflows.length ?
+    {kind:'share',workflowId:availableWorkflows[0].id,afterNodeId:'step-1'} :
+    {kind:'workflow',name:'算账',description:'核对金额',steps:[{name:'汇总',description:'合计',provider:'',outputs:['output']}]}});
+  const id=randomUUID(), url='/api/studio/egg';
+  const first=(await app.request(url,{id,prompt:'建算账工作流'})).data;
+  assert.equal(first.project.agentNodes[0].scope,'local');
+  assert.deepEqual(first.project.agentNodes[0].execution.outputs,[]);
+  assert.equal(first.project.agentNodes[0].provider,'codex');
+  const shared=await app.request(url,{id:randomUUID(),replyTo:id,prompt:'将刚才的汇总节点保存为全局 Agent'});
+  assert.equal(shared.data.project.id,first.project.id);
+  assert.equal(shared.data.project.graph.nodes[0].id,'step-1');
+  assert.equal(shared.data.project.agentNodes[0].scope,'global');
+  assert.equal((await app.request('/api/studio/contract')).data.availableAgents[0].name,'汇总');
+});
+
+test('Egg creation requests, clarifications, errors and receipts survive restart and project deletion', async t => {
+  const calls = [], ready = Promise.withResolvers(), resume = Promise.withResolvers();
+  const app = await fixture(t, { eggPlan: async input => {
+    calls.push(input);
+    if (input.prompt === '创建两步工作流') return { kind: 'clarify', clarification: '两步分别要输出什么？' };
+    if (input.prompt === '生成出错') throw failure(503, '隔离 CLI 执行失败');
+    ready.resolve(); await resume.promise;
+    return { kind: 'workflow', name: '材料编辑', description: '从材料整理要点和标题',
+      steps: ['摘录正文中的要点', '据上一步的要点写标题'].map((instructions, index) =>
+        ({ id: input.availableAgents[0].id, name: ['提取', '拟题'][index], instructions })) };
+  } });
+  const endpoint = '/api/studio/egg', log = endpoint + '/history', send = input => app.request(endpoint, input);
+  await app.request('/api/studio/agents', { name: '文字编辑', description: '处理文字', provider: 'codex' });
+  const first = { id: randomUUID(), prompt: '创建两步工作流' };
+  assert.equal((await send(first)).status, 422);
+  const followup = { id: randomUUID(), prompt: '先摘录要点，再写标题', replyTo: first.id };
+  const creation = send(followup);
+  await ready.promise;
+  assert.equal((await send(followup)).status, 409);
+  assert.equal((await app.request(log)).data.entries[0].state, 'running');
+  resume.resolve();
+  const { status, data } = await creation;
+  assert.equal(status, 201);
+  assert.deepEqual(calls[1].history, [{ user: first.prompt, egg: '两步分别要输出什么？' }]);
+  assert.equal(data.project.agentNodes.length, 1);
+  assert.deepEqual(data.project.graph.nodes.map(node => node.name), ['提取', '拟题']);
+  assert.deepEqual(data.project.graph.nodes.map(node => node.instructions), ['摘录正文中的要点', '据上一步的要点写标题']);
+  assert.deepEqual((await send(followup)).data, data);
+  assert.equal((await send({ ...followup, prompt: '另一个目标' })).status, 409);
+  assert.equal((await send({ id: randomUUID(), prompt: '生成出错' })).status, 503);
+  assert.equal((await send({ id: randomUUID(), prompt: '生成出错', replyTo: randomUUID() })).status, 400);
+  assert.equal(calls.length, 3);
+  assert.equal((await app.request('/api/studio/delete', { confirmed: true, kind: 'workflow', id: data.project.id })).status, 200);
+  const read = await app.restart(), { entries, next } = (await read(log)).data;
+  assert.equal(next, null);
+  assert.deepEqual(entries.map(entry => [entry.prompt, entry.state]), [['生成出错', 'failed'], [followup.prompt, 'created'], [first.prompt, 'clarify']]);
+  assert.equal(entries[0].reply, '隔离 CLI 执行失败');
+  assert.equal(entries[1].reply_to, first.id);
+  assert.equal(entries[1].result.project.graph.nodes[1].instructions, '据上一步的要点写标题');
+  assert.equal(entries[2].reply, '两步分别要输出什么？');
+  assert.deepEqual((await read(endpoint, followup)).data, data);
+  assert.equal((await read('/api/desk')).data.studio.workflows.length, 0);
+});
+
+test('DSH may reformat one malformed plan before saving, without retrying CLI or tool failures', async () => {
+  const calls = [];
+  const plan = await requestDshPlan(async correction => {
+    calls.push(correction);
+    return correction ? '{"kind":"answer","message":"收到"}' : '收到';
+  });
+  assert.equal(calls.length,2); assert.equal(plan.message,'收到');
+  let failures = 0;
+  await assert.rejects(requestDshPlan(async () => { failures++; throw Error('工具请求被拒绝'); }),/工具请求被拒绝/);
+  assert.equal(failures,1);
+  await assert.rejects(requestDshPlan(async () => '仍非 JSON'),SyntaxError);
+});
+
+test('Egg consults current skill documentation, continues after answering or creating, and revises the same Agent', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'egg-guides-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  const skill = 'warehouse-shifts';
+  await mkdir(path.join(dir,skill));
+  await writeFile(path.join(dir,'README.md'),'[交班](' + skill + '/SKILL.md)');
+  const app = await fixture(t,{skillsDirectory:dir,eggPlan: async input => {
+    if (input.prompt === '怎么交班') {
+      assert.equal(input.history.length,0);
+      assert.ok(input.availableSkills.some(item=>item.name === skill));
+      if (input.canInspect) return {kind:'inspect',readSkills:[skill,'unavailable']};
+      assert.match(input.skillGuides[0].text,/清点备件数量/);
+      assert.equal(input.skillGuides[1].available,false);
+      return {kind:'answer',message:'清点备件数量。'};
+    }
+    if (input.prompt === '给我建好') {
+      assert.deepEqual(input.history,[{user:'怎么交班',egg:'清点备件数量。'}]);
+      return {kind:'agent',name:'交班助手',description:'整理交班记录',provider:'dsh',cli:'dsh',task:'清点备件数量',inputs:['交班记录'],outputs:['清单']};
+    }
+    if (input.prompt === '再标出缺货') {
+      const project = input.history.at(-1).project;
+      assert.equal(project.id,input.availableAgents[0].id);
+      return {kind:'revise',agentId:project.id,task:'清点备件数量，标出缺货。'};
+    }
+    if (input.prompt === '重复请求技能') return {kind:'inspect',readSkills:[skill]};
+    assert.equal(input.history.length,0);
+    return {kind:'answer',message:'独立的问题。'};
+  }});
+  const send = input => app.request('/api/studio/egg',input);
+  // Install the documentation after the server has started.
+  await writeFile(path.join(dir,skill,'SKILL.md'),'---\ndescription: 仓库交班\n---\n清点备件数量');
+  const first = {id:randomUUID(),prompt:'怎么交班'};
+  const answer = await send(first);
+  assert.equal(answer.status,200);
+  assert.deepEqual(answer.data,{kind:'answer',cli:'codex',message:'清点备件数量。',reviewedSkills:[skill]});
+  assert.deepEqual((await send(first)).data,answer.data);
+  assert.equal((await app.request('/api/desk')).data.studio.agents.length,1);
+  const next = {id:randomUUID(),replyTo:first.id,prompt:'给我建好'};
+  const agent = (await send(next)).data.project;
+  await app.request('/api/studio/workflows',{name:'交接',description:'',agentIds:[agent.id]});
+  const revised = await send({id:randomUUID(),replyTo:next.id,prompt:'再标出缺货'});
+  assert.equal(revised.status,200); assert.equal(revised.data.change,'revise');
+  assert.equal(revised.data.project.id,agent.id);
+  assert.deepEqual(revised.data.project.execution,{...agent.execution,task:'清点备件数量，标出缺货。'});
+  assert.equal((await app.request('/api/desk')).data.studio.workflows[0].agentNodes[0].execution.task,revised.data.project.execution.task);
+  assert.equal((await send({id:randomUUID(),prompt:'重复请求技能'})).status,422);
+  assert.equal((await send({id:randomUUID(),prompt:'另一个话题'})).status,200);
+  const read = await app.restart();
+  const entries = (await read('/api/studio/egg/history')).data.entries;
+  assert.equal(entries.filter(entry=>entry.id === first.id).length,1);
+  assert.equal(entries.find(entry=>entry.id === first.id).state,'answered');
+  assert.deepEqual((await read('/api/studio/egg',first)).data,answer.data);
+});
+
+test('a later Egg follow-up finds its earlier Bot and preserves a concurrent edit', async t => {
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  let target;
+  const app = await fixture(t,{skillsDirectory:path.join(tmpdir(),'no-egg-catalog'),eggPlan: async input => {
+    if (input.prompt === '建好') return {kind:'agent',name:'库存',description:'核对库存',provider:'codex'};
+    if (input.prompt === '再改它') {
+      assert.equal(input.history.length,8);
+      assert.deepEqual(input.earlierProjects,[{kind:'agent',id:target.id,name:target.name}]);
+      started.resolve(); await resume.promise;
+      return {kind:'revise',agentId:target.id,task:'陈旧方案'};
+    }
+    return {kind:'answer',message:'收到'};
+  }});
+  let replyTo;
+  async function say(prompt) {
+    const id = randomUUID(), parent = replyTo; replyTo = id;
+    return app.request('/api/studio/egg',{id,replyTo:parent,prompt});
+  }
+  await say('我想了解库存');
+  target = (await say('建好')).data.project;
+  for (let i=0;i<9;i++) assert.equal((await say('咨询 '+i)).status,200);
+  const editing = say('再改它');
+  await started.promise;
+  await app.request('/api/studio/agents',{...target,execution:{...target.execution,task:'用户刚改好的说明'}});
+  resume.resolve();
+  assert.equal((await editing).status,409);
+  const saved = (await app.request('/api/desk')).data.studio.agents.find(agent=>agent.id === target.id);
+  assert.equal(saved.execution.task,'用户刚改好的说明');
+});
+
+test('Egg history pages reach the first request and keep interrupted creation attempts visible', async t => {
+  const app = await fixture(t, { eggPlan: async () => ({ kind: 'clarify', clarification: '请补充材料' }) });
+  const pathName = '/api/studio/egg/history';
+  const first = { id: randomUUID(), prompt: '第一条' };
+  await app.request('/api/studio/egg', first);
+  for (let index = 0; index < 20; index++) await app.request('/api/studio/egg', { prompt: '历史 ' + index });
+  const { entries, next } = (await app.request(pathName)).data;
+  assert.equal(entries.length, 20);
+  await app.request('/api/studio/egg', { prompt: '分页期间的新消息' });
+  const previous = (await app.request(pathName + '?before=' + next)).data;
+  assert.equal(previous.next, null);
+  assert.deepEqual(previous.entries.map(entry => entry.id), [first.id]);
+  assert.equal((await app.request(pathName + '?before=x')).status, 400);
+  const store = openStore(path.join(app.dir, 'test.sqlite'));
+  const interrupted = { id: randomUUID(), cli: 'codex', prompt: '待创建项目' };
+  store.startEggTurn(interrupted);
+  const binding = { id: randomUUID(), cli: 'codex', prompt: '保存定时项目' };
+  store.startEggTurn(binding);
+  const saved = store.saveEggProject(binding.id, 'codex', 'agent',
+    { name: '已保存的项目', description: '测试恢复', provider: 'codex' }, true);
+  store.close();
+  const read = await app.restart();
+  const [recovered, turn] = (await read(pathName)).data.entries;
+  assert.equal(recovered.state, 'created');
+  assert.match(recovered.result.automationError, /核对绑定结果/);
+  assert.equal((await read('/api/studio/egg', binding)).data.project.id, saved.project.id);
+  assert.equal(turn.state, 'interrupted');
+  assert.equal(turn.result, null);
+  assert.equal((await read('/api/studio/egg', interrupted)).status, 409);
+});
+
+test('older workflow nodes execute their referenced role and consume this run’s upstream output', async () => {
+  const calls = [];
+  const workflow = { agentNodes: [
+    { id: 'collect', name: '筛选素材', description: '从所给原文提取要点', cli: 'codex' },
+    { id: 'write', name: '生成标题', description: '用要点写一个标题', cli: 'codex' }
+  ] };
+  const run = await runStudioWorkflow({ workflow, prompt: '用给定素材生成标题', directoryFor: () => '',
+    execute: async ({ prompt }) => { calls.push(prompt); return calls.length === 1 ? '上一步返回的要点' : '最终标题'; } });
+  assert.match(calls[0], /本节点任务：\n从所给原文提取要点/);
+  assert.doesNotMatch(calls[0], /用要点写一个标题/);
+  assert.match(calls[1], /本节点任务：\n用要点写一个标题/);
+  assert.match(calls[1], /上一步返回的要点/);
+  assert.match(run.text, /最终标题/);
 });
 
 test('Egg Bot keeps the selected generation CLI across restart and uses it for each new project', async t => {
@@ -339,13 +803,15 @@ test('Egg Bot binds schedules to Agent and workflow Bots and deletes their rules
   } });
   const app = await fixture(t, { autoloop,
     listEggClis: () => [{ id: 'codex', label: 'Codex CLI', available: true, executable: process.execPath }],
-    eggPlan: async ({ prompt, availableAgents }) => prompt === 'workflow'
-      ? { kind: 'workflow', name: '日报', description: '整理日报', steps: [{ id: availableAgents[0].id }], cron: '0 9 * * *' }
-      : { kind: 'agent', name: '每小时巡查', description: '只读核对', provider: 'codex', cron: '0 * * * *' }
+    eggPlan: async ({ prompt, availableAgents }) => prompt.startsWith('workflow')
+      ? { kind: 'workflow', name: '日报', description: '整理日报', steps: [{ id: availableAgents[0].id }], cron: '0 9 * * *',
+        evidence: [{ field: 'cron', quote: '每天 9 点' }] }
+      : { kind: 'agent', name: '每小时巡查', description: '只读核对', provider: 'codex', cron: '0 * * * *',
+        evidence: [{ field: 'cron', quote: '每小时' }] }
   });
   const request = app.request;
-  const { data: agent } = await request('/api/studio/egg', { prompt: 'agent' });
-  const { data: workflow } = await request('/api/studio/egg', { prompt: 'workflow' });
+  const { data: agent } = await request('/api/studio/egg', { prompt: 'agent 每小时' });
+  const { data: workflow } = await request('/api/studio/egg', { prompt: 'workflow 每天 9 点' });
   assert.equal(agent.automation.botId, agent.project.id);
   assert.equal(workflow.automation.botId, workflow.project.id);
   assert.equal(autoloop.definitions().rules.length, 2);
@@ -370,10 +836,67 @@ test('Egg Bot binds schedules to Agent and workflow Bots and deletes their rules
   assert.equal(studio.workflows.length, 0);
 });
 
+test('the canvas runs the saved workflow once and persists each node exchange', async t => {
+  const executions = [];
+  let release;
+  const canFinish = new Promise(resolve => { release = resolve; });
+  const { request } = await fixture(t, { conversationText: async options => {
+    executions.push(options);
+    return runStudioWorkflow({ workflow: options.bot, prompt: options.prompt, directoryFor: options.directoryFor, onNode: options.onNode,
+      execute: async ({ prompt }) => {
+        if (prompt.includes('起点任务')) { await canFinish; return '起点结果'; }
+        assert.match(prompt, /起点结果/);
+        return '终点结果';
+      }
+    });
+  } });
+  const agent = (await request('/api/studio/agents', { name: '验收 Agent', provider: 'codex' })).data;
+  const graph = { nodes: [
+    { id: 'first', agentId: agent.id, instructions: '起点任务', x: 20, y: 20 },
+    { id: 'last', agentId: agent.id, instructions: '终点任务', x: 260, y: 20 }
+  ], edges: [{ from: 'first', to: 'last' }] };
+  const workflow = (await request('/api/studio/workflows', { name: '固定流程', description: '已保存的流程说明', graph })).data;
+  const payload = { botId: workflow.id, id: randomUUID(), revision: workflow.updated_at };
+  const runPath = '/api/studio/workflow-run';
+  const path = '/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id, run: payload.id + '/bot' });
+  assert.equal((await request(runPath, { ...payload, revision: at })).status, 409);
+  assert.equal(executions.length, 0);
+  try {
+    const first = await request(runPath, { ...payload, prompt: '不要传给节点' });
+    assert.deepEqual(first, { status: 202, data: { id: payload.id, state: 'running' } });
+    assert.deepEqual((await request(runPath, payload)).data, first.data);
+    assert.equal((await request(runPath, { ...payload, id: randomUUID() })).status, 409);
+    const mid = (await request(path)).data.nodes;
+    assert.deepEqual(mid.map(node => node.state), ['running', 'waiting']);
+    assert.ok(mid[0].startedAt && !mid[0].finishedAt);
+    assert.ok(!mid[1].startedAt && !mid[1].finishedAt);
+  } finally { release(); }
+  const finished = await request(runPath, payload);
+  assert.equal(finished.status, 202);
+  assert.equal(finished.data.state, 'finished');
+  assert.equal(executions.length, 1);
+  const [{ workflowRun, prompt, history, automation, sessionId }] = executions;
+  assert.deepEqual({ workflowRun, prompt, history, automation, sessionId },
+    { workflowRun: true, prompt: '已保存的流程说明', history: [], automation: undefined, sessionId: null });
+  const { nodes } = (await request(path)).data;
+  assert.deepEqual(nodes.map(node => node.output), ['起点结果', '终点结果']);
+  for (const node of nodes) {
+    assert.ok(node.startedAt && node.finishedAt);
+    assert.ok(Date.parse(node.finishedAt) >= Date.parse(node.startedAt));
+  }
+  assert.ok(Date.parse(nodes[1].startedAt) >= Date.parse(nodes[0].finishedAt));
+  const { runs } = (await request('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id }))).data;
+  assert.equal(runs[0].id, payload.id + '/bot');
+  assert.ok(runs[0].startedAt && runs[0].finishedAt);
+  assert.match(nodes[1].input, /终点任务.*起点结果/s);
+  assert.doesNotMatch(nodes[1].input, /已保存的流程说明|不要传给节点/);
+});
+
 test('workflow graphs preserve reusable nodes, execute dependencies, and retain manual and scheduled node output', async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'workflow-stages-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const calls = [];
+  const independentOutput = '独立输出'.repeat(4200);
   const base = 'http://127.0.0.1:3350';
   writeAutoloopJson(home, 'config.json', { url: base, owner: 'fixture-owner' });
   let nativeRun, offline = false;
@@ -391,7 +914,7 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
       if (input.includes('汇合节点的指令')) return '汇合结果';
       if (input.includes('分支A的指令')) return 'A输出';
       if (input.includes('分支B的指令')) return 'B输出';
-      if (input.includes('独立节点的指令')) return '独立输出';
+      if (input.includes('独立节点的指令')) return independentOutput;
       return '起点输出';
     }
   }) });
@@ -412,11 +935,13 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
   assert.equal((await request('/api/studio/workflows', { ...settings, revision: at, graph })).status, 409);
 
   const run = randomUUID(), endpoint = '/api/studio/workflow-nodes?id=' + legacy.id + '&run=';
+  const historyEndpoint = '/api/studio/workflow-nodes?id=' + legacy.id;
   const thread = '/api/studio/conversation?kind=workflow&id=' + legacy.id;
   runningCheck = async () => {
     const { nodes } = (await request(endpoint + run + '/bot')).data;
     assert.equal(nodes.length, 5);
     assert.equal(nodes[0].state, 'running');
+    assert.match(nodes[0].input, /起点指令/);
     assert(nodes.slice(1).every(node => node.state === 'waiting'));
   };
   assert.equal((await request('/api/studio/conversation', { kind: 'workflow', botId: legacy.id, id: run, prompt: '开始' })).data.state, 'finished');
@@ -426,7 +951,12 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
   assert.match(calls[3], /B输出/);
   assert.doesNotMatch(calls[4], /起点输出|A输出|B输出/);
   assert.equal((await request(thread)).data.messages.find(message => message.id === run + '/bot').hasNodes, true);
-  assert.deepEqual((await request(endpoint + run + '/bot')).data.nodes.map(node => node.output), ['起点输出', 'A输出', 'B输出', '汇合结果', '独立输出']);
+  assert.deepEqual((await request(endpoint + run + '/bot')).data.nodes.map(node => node.output),
+    ['起点输出', 'A输出', 'B输出', '汇合结果', independentOutput]);
+  const onlyMerge = (await request(endpoint + run + '/bot&node=merge')).data.nodes;
+  assert.equal(onlyMerge.length, 1);
+  assert.equal(JSON.parse(onlyMerge[0].input.split('\n')[1]).task, calls[3]);
+  assert.deepEqual((await request(historyEndpoint)).data.runs.map(item => item.id), [run + '/bot']);
 
   failBranch = true;
   const failed = randomUUID();
@@ -436,9 +966,12 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
 
   const nativeLog = path.join(home, 'worker', 'runs', '54-1');
   await mkdir(nativeLog, { recursive: true });
+  const longOutput = '定时节点输出'.repeat(4000);
   await writeFile(path.join(nativeLog, 'stderr-1.log'), [
-    { id: 'start', name: '起点', state: 'running', output: '' }, { id: 'start', name: '起点', state: 'finished', output: '定时节点输出' },
-  ].map(item => workflowEventPrefix + JSON.stringify(item)).join('\n'));
+    ...[{ id: 'start', name: '起点', state: 'running', input: '定时真实输入', output: '' },
+      { id: 'start', name: '起点', state: 'finished', output: longOutput }].map(item => workflowEventPrefix + JSON.stringify(item)),
+    ...Array(70).fill('其余诊断行'.repeat(8200)),
+  ].join('\n'));
   await writeFile(path.join(nativeLog, 'stdout-1.log'), '定时轮次汇总');
   nativeRun = { id: 54, agent: 'agent-workbench-workflow-' + legacy.id, state: 'done', manual: false, createdAt: at, finishedAt: at };
   assert.equal((await request(thread)).data.messages.find(message => message.id === 'autoloop/54').hasNodes, true);
@@ -446,7 +979,23 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
   const after = await app.restart();
   const persisted = (await after('/api/desk')).data.studio.workflows.find(flow => flow.id === legacy.id);
   assert.deepEqual(persisted.graph, graph);
-  assert.equal((await after(endpoint + 'autoloop/54')).data.nodes[0].output, '定时节点输出');
+  const captured = (await after(endpoint + 'autoloop/54')).data.nodes[0];
+  assert.equal(captured.output, longOutput);
+  assert.equal(captured.input, '定时真实输入');
+  assert.equal((await after(historyEndpoint)).data.runs.length, 3);
+  const nodeEndpoint = '/api/studio/workflow-node-history?' + new URLSearchParams({ id: legacy.id, node: 'start' });
+  const history = (await after(nodeEndpoint)).data;
+  assert.deepEqual(history.entries.map(entry => entry.id), [failed + '/bot', run + '/bot', 'autoloop/54']);
+  assert.equal(history.entries[2].node.input, '定时真实输入');
+  assert(history.entries.every(entry => entry.node.id === 'start'));
+  assert.equal((await after(nodeEndpoint + '&cursor=invalid')).status, 400);
+  for (let index = 0; index < 12; index++) await after('/api/studio/conversation',
+    { kind: 'workflow', botId: legacy.id, id: randomUUID(), prompt: '分页 ' + index });
+  const newest = (await after(nodeEndpoint)).data;
+  assert.equal(newest.entries.length, 12);
+  const older = (await after(nodeEndpoint + '&cursor=' + encodeURIComponent(newest.next))).data;
+  assert.deepEqual(older.entries.map(entry => entry.id), history.entries.map(entry => entry.id));
+  assert.equal(older.next, null);
 });
 
 test('Bot conversations retain both rule-triggered runs, accept a new prompt, and resume the same Codex session', async t => {

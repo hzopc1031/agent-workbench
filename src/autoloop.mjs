@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { failure, safeText } from './store.mjs';
 import { readAutoloopOutput, readAutoloopWorkflowNodes } from './autoloop-output.mjs';
+import { readAutoloopCliInvocation } from './cli-invocation.mjs';
 
 export const autoloopBase = 'http://127.0.0.1:3350';
 export const autoloopHome = fileURLToPath(new URL('../runtime/', import.meta.url));
@@ -13,10 +14,15 @@ export const autoloopWorker = 'agent-workbench-local';
 export const emptyRules = () => ({ timezone: 'Asia/Shanghai', sources: { local: { name: '工作台' } }, agents: {}, rules: [] });
 const parser = () => import('../vendor/agent-autoloop/protocol/rules.ts');
 export const studioTarget = (kind, id) => 'agent-workbench-' + kind + '-' + id;
+// Installations created before the rename keep their targets (yiwen-<kind>-<id>) and worker (yiwen-local).
+export const legacyStudioTarget = (kind, id) => 'yiwen-' + kind + '-' + id;
+export const studioTargetPattern = /^(?:agent-workbench|yiwen)-(agent|workflow)-(.+)$/;
 const studioBinding = target => {
-  const match = /^agent-workbench-(agent|workflow)-(.+)$/.exec(target);
+  const match = studioTargetPattern.exec(target);
   return match ? { botKind: match[1], botId: match[2] } : {};
 };
+const targetIn = (file, kind, id) => Object.hasOwn(file.agents ?? {}, legacyStudioTarget(kind, id))
+  || (file.rules ?? []).some(rule => rule.to === legacyStudioTarget(kind, id)) ? legacyStudioTarget(kind, id) : studioTarget(kind, id);
 
 export function readAutoloopJson(home, file) {
   try { return JSON.parse(readFileSync(path.join(home, file), 'utf8')); }
@@ -101,26 +107,31 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
     return saved;
   }
 
+  // The worker name comes from the running hub's config, so older installations keep their worker.
+  const workerName = () => readAutoloopJson(home, 'config.json')?.worker?.name || autoloopWorker;
+
   function buildAgentEntry({ kind, bot, executable, workflowCommand }) {
+    const worker = workerName();
     const codexModel = bot.model || process.env.CODEX_MODEL || 'gpt-6.2-sol';
     const agyModel = bot.model || process.env.AGY_MODEL || '';
-    return kind === 'workflow'
-      ? { name: bot.name, worker: autoloopWorker, use: 'command', command: workflowCommand, access: 'read', maxActive: 1, timeout: 25 }
+    return kind === 'workflow' || workflowCommand
+      ? { name: bot.name, worker, use: 'command', command: workflowCommand, access: 'read', maxActive: 1, timeout: 25 }
       : bot.cli === 'agy'
-        ? { name: bot.name, worker: autoloopWorker, use: 'command',
+        ? { name: bot.name, worker, use: 'command',
           command: [executable, '--print', '{prompt}', '--mode', 'plan', '--disable-slash-commands', ...(agyModel ? ['--model', agyModel] : [])],
           access: 'read', maxActive: 1, timeout: 25 }
-        : { name: bot.name, worker: autoloopWorker, use: bot.cli, access: 'read',
+        : { name: bot.name, worker, use: bot.cli, access: 'read',
           ...(bot.cli === 'codex' && { model: codexModel }), program: executable, maxActive: 1 };
   }
 
   function saveRule({ rule, kind, bot, executable, workflowCommand, cwd }) {
     return serialize(async () => {
-      const file = readRules(), to = studioTarget(kind, bot.id);
+      const file = readRules(), to = targetIn(file, kind, bot.id);
       const existing = file.rules.find(candidate => candidate.name === rule.name);
       if (existing && existing.to !== to) throw failure(409, '已有同名规则，绑定到其他 Bot 或本地配置');
       file.agents[to] = buildAgentEntry({ kind, bot, executable, workflowCommand });
-      const entry = { ...rule, to, cwd, ...((rule.prompt || bot.description) ? { prompt: rule.prompt || bot.description } : {}) };
+      const task = rule.prompt || bot.execution?.task || bot.description;
+      const entry = { ...rule, to, cwd, ...(task ? { prompt: task } : {}) };
       if (entry.prompt === '') delete entry.prompt;
       file.rules = existing ? file.rules.map(candidate => candidate === existing ? entry : candidate) : [...file.rules, entry];
       await validateAutoloopRules(file);
@@ -131,11 +142,14 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
 
   function syncBotAgent({ kind, bot, executable, workflowCommand }) {
     return serialize(async () => {
-      const file = readRules(), to = studioTarget(kind, bot.id);
+      const file = readRules(), to = targetIn(file, kind, bot.id);
       if (!Object.hasOwn(file.agents, to)) return false;
-      if (kind === 'agent' && !executable) return false;
+      if (kind === 'agent' && !executable && !workflowCommand) return false;
       if (kind === 'workflow' && !workflowCommand) return false;
-      const next = buildAgentEntry({ kind, bot, executable, workflowCommand });
+      const current = file.agents[to];
+      // Tool agents run through run-bot-workflow.mjs; keep that command unless the caller supplies a new one.
+      const runner = current.use === 'command' && (current.command ?? []).some(part => String(part).includes('run-bot-workflow')) ? current.command : undefined;
+      const next = buildAgentEntry({ kind, bot, executable, workflowCommand: workflowCommand ?? runner });
       if (JSON.stringify(file.agents[to]) === JSON.stringify(next)) return false;
       file.agents[to] = next;
       await validateAutoloopRules(file);
@@ -146,7 +160,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
 
   function removeBotRules(kind, id) {
     return serialize(async () => {
-      const to = studioTarget(kind, id), file = readRules();
+      const file = readRules(), to = targetIn(file, kind, id);
       const names = file.rules.filter(rule => rule.to === to).map(rule => rule.name);
       if (!names.length && !Object.hasOwn(file.agents, to)) return [];
       const snapshot = await status();
@@ -186,5 +200,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
     });
   }
 
-  return { status, saveRule, syncBotAgent, removeBotRules, call, definitions, output, workflowNodes: run => readAutoloopWorkflowNodes(home, run) };
+  return { status, saveRule, syncBotAgent, removeBotRules, call, definitions, output,
+    workflowNodes: run => readAutoloopWorkflowNodes(home, run),
+    cliInvocation: runId => readAutoloopCliInvocation(home, runId) };
 }
