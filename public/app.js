@@ -1,3 +1,5 @@
+import { openWorkflowStudio } from './workflow-studio.js';
+
 const $ = selector => document.querySelector(selector);
 const view = $('#view'), dialog = $('#dialog'), message = $('#message');
 const workflowDialog = $('#workflow-dialog'), workflowContent = $('#workflow-content');
@@ -683,171 +685,12 @@ function editStudioWorkflow(workflow, fromCard = false) {
 }
 
 function openWorkflowGraph(workflow) {
-  if (dialog.open) dialog.close();
-  const agents = studioData().agents.filter(agent => !agent.builtin);
-  const byId = new Map(agents.map(agent => [agent.id, agent]));
-  const graph = structuredClone(workflow?.graph ?? { nodes: [], edges: [] });
-  const nodes = graph.nodes;
-  let selected = nodes[0]?.id, pointer;
-  const name = input('name', { required: true, maxlength: 100 });
-  const description = node('textarea', { name: 'description', maxlength: 600, rows: 2 });
-  name.value = workflow?.name ?? '';
-  description.value = workflow?.description ?? '';
-  const palette = select([['', '选择 Agent'], ...agents.map(agent => [agent.id, agent.name])], '', { 'aria-label': '要添加的 Agent' });
-  const error = node('p', { class: 'form-error', role: 'alert', hidden: true });
-  const inspector = node('section', { class: 'graph-inspector stack', 'aria-label': '选中节点' });
-  const plane = node('div', { class: 'graph-plane' });
-  const links = node('canvas', { class: 'graph-links', 'aria-hidden': 'true' });
-  const cards = node('div', { class: 'graph-nodes' });
-  plane.append(links, cards);
-  const nodeName = item => item.name || byId.get(item.agentId)?.name || '原 Agent';
-  const tilePosition = (tile, item) => { tile.style.left = item.x + 'px'; tile.style.top = item.y + 'px'; };
-  function draw() {
-    links.width = Math.max(780, ...nodes.map(item => item.x + 230));
-    links.height = Math.max(350, ...nodes.map(item => item.y + 135));
-    const line = links.getContext('2d');
-    line.strokeStyle = '#5b73e8'; line.fillStyle = '#5b73e8'; line.lineWidth = 2;
-    const items = new Map(nodes.map(item => [item.id, item]));
-    for (const { from, to } of graph.edges) {
-      const source = items.get(from), target = items.get(to);
-      const x = source.x + 184, y = source.y + 32, tx = target.x, ty = target.y + 32;
-      const bend = Math.max(40, Math.abs(tx - x) / 2);
-      line.beginPath(); line.moveTo(x, y); line.bezierCurveTo(x + bend, y, tx - bend, ty, tx, ty); line.stroke();
-      line.beginPath(); line.moveTo(tx, ty); line.lineTo(tx - 8, ty - 4.5); line.lineTo(tx - 8, ty + 4.5); line.fill();
-    }
-  }
-  function move(item, tile, x, y) {
-    item.x = Math.max(0, Math.min(4000, Math.round(x)));
-    item.y = Math.max(0, Math.min(4000, Math.round(y)));
-    tilePosition(tile, item); draw();
-  }
-  function autoLayout() {
-    if (!nodes.length) return;
-    const incoming = new Map(nodes.map(item => [item.id, []]));
-    for (const edge of graph.edges) incoming.get(edge.to)?.push(edge.from);
-    const depth = new Map();
-    const resolveDepth = (id, visiting = new Set()) => {
-      if (depth.has(id)) return depth.get(id);
-      if (visiting.has(id)) return 0;
-      visiting.add(id);
-      const parents = incoming.get(id) ?? [];
-      const level = parents.length ? Math.max(...parents.map(parent => resolveDepth(parent, visiting) + 1)) : 0;
-      depth.set(id, level);
-      return level;
-    };
-    const columns = new Map();
-    for (const item of nodes) {
-      const col = resolveDepth(item.id);
-      if (!columns.has(col)) columns.set(col, []);
-      columns.get(col).push(item);
-    }
-    for (const [col, group] of columns.entries()) {
-      group.forEach((item, rowIndex) => {
-        item.x = 32 + col * 244;
-        item.y = 32 + rowIndex * 116;
-      });
-    }
-    renderGraph();
-  }
-  function renderGraph() {
-    if (!nodes.length) {
-      cards.replaceChildren(node('div', { class: 'graph-empty' },
-        node('strong', {}, agents.length ? '画布还没有节点' : '还没有可添加的全局 Agent'),
-        text(agents.length ? '从上方选择一个 Agent 并点击「添加节点」，即可拖拽和连线编排。' : '请先在工作室新建至少一个全局 Agent，再回到画布编排工作流。')));
-      draw();
-      inspector.replaceChildren(text('添加并选择节点后可配置任务与上游连线。'));
-      return;
-    }
-    cards.replaceChildren(...nodes.map(item => {
-      const ref = byId.get(item.agentId);
-      const tile = node('article', { class: 'graph-node' + (item.id === selected ? ' is-selected' : '') });
-      const handle = node('button', { type: 'button', class: 'graph-handle', 'aria-label': '移动 ' + nodeName(item),
-        title: '拖动，或用方向键移动', onpointerdown: event => {
-          if (event.button !== 0) return;
-          pointer = { id: event.pointerId, x: event.clientX - item.x, y: event.clientY - item.y };
-          handle.setPointerCapture(event.pointerId);
-        }, onpointermove: event => {
-          if (pointer?.id === event.pointerId) move(item, tile, event.clientX - pointer.x, event.clientY - pointer.y);
-        }, onlostpointercapture: () => { pointer = null; }, onkeydown: event => {
-          const delta = { ArrowUp: [0, -20], ArrowDown: [0, 20], ArrowLeft: [-20, 0], ArrowRight: [20, 0] }[event.key];
-          if (delta) { event.preventDefault(); move(item, tile, item.x + delta[0], item.y + delta[1]); }
-        } }, '⋮⋮');
-      const metaLabel = [ref ? eggCliLabel(ref.cli).replace(' CLI', '').replace('Antigravity (AGY)', 'AGY') : '',
-        item.instructions ? '已设任务' : ''].filter(Boolean).join(' · ');
-      const mainButton = node('button', { type: 'button', class: 'graph-node-name', 'data-graph-id': item.id,
-        'aria-pressed': String(item.id === selected), onclick: () => {
-          selected = item.id; renderGraph(); cards.querySelector('[data-graph-id="' + item.id + '"]')?.focus();
-        } }, node('span', { class: 'graph-node-title' }, nodeName(item)),
-        metaLabel && node('span', { class: 'graph-node-sub' }, metaLabel));
-      tile.append(mainButton, handle);
-      tilePosition(tile, item);
-      return tile;
-    }));
-    draw();
-    const item = nodes.find(item => item.id === selected);
-    if (!item) { inspector.replaceChildren(text('添加并选择节点后可连线。')); return; }
-    const nickname = input('node-name', { maxlength: 100, placeholder: byId.get(item.agentId)?.name ?? '' });
-    nickname.value = item.name;
-    nickname.addEventListener('input', () => {
-      item.name = nickname.value.trim();
-      const tileLabel = cards.querySelector('[data-graph-id="' + item.id + '"] .graph-node-title')
-        ?? cards.querySelector('[data-graph-id="' + item.id + '"]');
-      if (tileLabel) tileLabel.textContent = nodeName(item);
-    });
-    const instructions = node('textarea', { name: 'node-instructions', rows: 3, maxlength: 500 });
-    instructions.value = item.instructions ?? '';
-    instructions.addEventListener('input', () => { item.instructions = instructions.value.trim(); });
-    const incoming = graph.edges.filter(edge => edge.to === item.id);
-    const options = nodes.filter(other => other.id !== item.id && !incoming.some(edge => edge.from === other.id));
-    const predecessor = select([['', '选择上游节点'], ...options.map(other => [other.id, nodeName(other)])], '', { 'aria-label': '上游节点' });
-    const controls = [node('h3', {}, nodeName(item)), field('节点名称', nickname), field('节点任务', instructions),
-      node('h4', {}, '上游连线'), ...incoming.map(edge => node('div', { class: 'actions' },
-        node('span', {}, nodeName(nodes.find(other => other.id === edge.from))),
-        linkButton('移除连线', () => { graph.edges = graph.edges.filter(link => link !== edge); renderGraph(); }))),
-      options.length > 0 && node('div', { class: 'actions graph-add' }, predecessor,
-        button('连接', () => {
-          if (!predecessor.value) return;
-          const from = predecessor.value, reachable = new Set([item.id]), queue = [item.id];
-          for (const id of queue) for (const edge of graph.edges) if (edge.from === id && !reachable.has(edge.to)) {
-            reachable.add(edge.to); queue.push(edge.to);
-          }
-          if (reachable.has(from)) { error.textContent = '这条连线会形成循环。'; error.hidden = false; return; }
-          error.hidden = true; graph.edges.push({ from, to: item.id }); renderGraph();
-        })),
-      linkButton('删除节点', () => {
-        nodes.splice(nodes.indexOf(item), 1); graph.edges = graph.edges.filter(edge => edge.from !== item.id && edge.to !== item.id);
-        selected = nodes[0]?.id; renderGraph();
-      })];
-    inspector.replaceChildren(...controls.filter(Boolean));
-  }
-  const save = node('button', { type: 'submit', class: 'button primary' }, '保存工作流');
-  const form = node('form', { class: 'graph-form', onsubmit: async event => {
-    event.preventDefault(); save.disabled = true; error.hidden = true;
-    try {
-      await api('/api/studio/workflows', { name: name.value.trim(), description: description.value.trim(), graph,
-        ...(workflow ? { id: workflow.id, revision: workflow.updated_at } : {}) });
-      model.studioKind = 'workflow'; model.studioSearch = '';
-      workflowDialog.close(); await load(); render(); notify('工作流已保存');
-    } catch (cause) { error.textContent = cause.message; error.hidden = false; }
-    finally { save.disabled = false; }
-  } }, node('div', { class: 'workflow-top' }, node('h2', { id: 'workflow-title' }, workflow?.name ?? '新建工作流'),
-    node('div', { class: 'workflow-actions' }, workflow && model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
-      workflow && node('button', { type: 'button', class: 'button danger-outline', onclick: () => confirmDeleteBot('workflow', workflow) }, '删除'),
-      save, button('关闭', () => workflowDialog.close()))),
-  node('div', { class: 'graph-editor' }, node('section', { class: 'graph-workspace', 'aria-label': '工作流编排画布' },
-    node('div', { class: 'graph-add actions' }, palette, button('添加节点', () => {
-      if (!palette.value) { error.textContent = '请先在下拉框选择一个要添加的 Agent。'; error.hidden = false; return; }
-      if (nodes.length >= 20) { error.textContent = '单个工作流最多支持 20 个节点。'; error.hidden = false; return; }
-      error.hidden = true;
-      const index = nodes.length;
-      const item = { id: newId(), name: '', agentId: palette.value, x: 24 + (index % 3) * 220, y: 24 + Math.floor(index / 3) * 105 };
-      nodes.push(item); selected = item.id; renderGraph();
-    }), button('自动排版', autoLayout)), node('div', { class: 'graph-scroll' }, plane)),
-  node('aside', { class: 'graph-settings stack' }, field('工作流名称', name), field('说明', description), error, inspector)));
-  model.editingGraph = true; model.workflowId = workflow?.id ?? '';
-  workflowContent.replaceChildren(form);
-  if (!workflowDialog.open) workflowDialog.showModal();
-  renderGraph();
+  openWorkflowStudio(workflow, {
+    api, node, select, field, input, button, linkButton, text, badge,
+    eggCliLabel, chatRichBody, newId, notify, load, render,
+    botRulesDialog, confirmDeleteBot, openEggBot, editStudioAgent,
+    studioData, model, workflowDialog, workflowContent, dialog
+  });
 }
 
 function newStudioProject() {

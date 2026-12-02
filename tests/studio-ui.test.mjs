@@ -366,6 +366,12 @@ test('studio separates created workflows from global Agents and opens each refer
   await tick();
   assert.match(by('.workflow-node-outputs').textContent, /第一个输出.*第二个输出/);
   assert.ok(by('.graph-workspace').findAll('button').some(item => item.textContent === '自动排版'));
+  assert.ok(by('.wf-palette-item'));
+  assert.ok(by('.wf-dock'));
+  assert.ok(by('.wf-minimap'));
+  assert.ok(by('.wf-port-out'));
+  assert.ok(by('.wf-quick-add'));
+  assert.ok(by('.wf-run-btn'));
   assert.equal(by('.tab-count')?.textContent !== undefined, true);
   by('#dialog').close();
   location.hash = '#guide';
