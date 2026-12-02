@@ -136,5 +136,5 @@ test('the workbench HTML points at versioned assets and never caches them', asyn
   const js = await fetch(base + '/app.js?v=' + version);
   assert.equal(js.status, 200);
   assert.equal(js.headers.get('cache-control'), 'no-store');
-  assert.match(await js.text(), /openWorkflowStudio/);
+  assert.match(await js.text(), /function pluginsPage/);
 });

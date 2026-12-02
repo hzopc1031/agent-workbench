@@ -1,77 +1,18 @@
-import { openWorkflowStudio } from './workflow-studio.js';
-
 const $ = selector => document.querySelector(selector);
 const view = $('#view'), dialog = $('#dialog'), message = $('#message');
 const workflowDialog = $('#workflow-dialog'), workflowContent = $('#workflow-content');
-const cmdkDialog = $('#cmdk-dialog');
-const pages = new Set(['overview', 'reports', 'directories', 'runs', 'dispatch', 'cli', 'autoloop', 'guide']);
+const pages = new Set(['overview', 'reports', 'directories', 'runs', 'dispatch', 'cli', 'autoloop', 'plugins']);
 const agentName = { codex: 'Codex', dsh: 'DSH', grok: 'Grok' };
 const statuses = { pending: '待处理', running: '进行中', blocked: '阻塞', review: '待确认', done: '已完成' };
 const kinds = { stage: '阶段进展', blocked: '阻塞', decision: '待决定', finished: '结束汇报' };
 const targetStates = { planned: '已加入规划', waiting: '等待提交', sending: '正在提交', queued: '已入队 · 待处理', unknown: '结果未知', failed: '未发送' };
-const targetTones = { planned: 'dim', waiting: 'warning', sending: 'warning', queued: 'success', unknown: 'fail', failed: 'fail' };
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const dayKeyFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
-const shortDayFormat = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
 const date = value => value ? timeFormat.format(new Date(value)) + ' 北京时间' : '时间未核实';
-function dayBucket(iso) {
-  if (!iso) return { key: 'unknown', label: '更早' };
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return { key: 'unknown', label: '更早' };
-  const key = dayKeyFormat.format(d);
-  const now = new Date();
-  const today = dayKeyFormat.format(now);
-  const yesterday = dayKeyFormat.format(new Date(now.getTime() - 86400000));
-  if (key === today) return { key, label: '今天' };
-  if (key === yesterday) return { key, label: '昨天' };
-  return { key, label: shortDayFormat.format(d) };
-}
-function formatRelative(iso) {
-  if (!iso) return '';
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return '';
-  const diff = ts - Date.now();
-  const abs = Math.abs(diff);
-  const suffix = diff >= 0 ? '后' : '前';
-  if (abs < 60000) return diff >= 0 ? '即将执行' : '刚刚';
-  const mins = Math.round(abs / 60000);
-  if (mins < 60) return mins + ' 分钟' + suffix;
-  const hours = Math.round(abs / 3600000);
-  if (hours < 24) return hours + ' 小时' + suffix;
-  const days = Math.round(abs / 86400000);
-  if (days < 30) return days + ' 天' + suffix;
-  return date(iso);
-}
-function downloadMarkdown(filename, content, trigger) {
-  if (typeof Blob === 'function' && typeof URL?.createObjectURL === 'function' && document.body) {
-    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
-    const href = URL.createObjectURL(blob);
-    const a = node('a', { href, download: filename });
-    document.body.append(a);
-    a.click?.();
-    a.remove?.();
-    setTimeout(() => URL.revokeObjectURL?.(href), 2000);
-    notify('已导出会话：' + filename);
-    return;
-  }
-  if (trigger) copyText(content, trigger);
-}
-function newId() {
-  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
-  const bytes = new Uint8Array(16);
-  if (typeof globalThis.crypto?.getRandomValues === 'function') globalThis.crypto.getRandomValues(bytes);
-  else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 const model = {
-  desk: { projects: [], reports: [], tasks: [], sources: [], queries: [], dispatches: [], conversations: [] },
+  desk: { projects: [], reports: [], tasks: [], sources: [], queries: [], dispatches: [] },
   question: '', projectId: '', agent: '', result: null, querying: false, syncing: false, reportKind: '',
-  reportSearch: '', unreadOnly: false, loaded: false, loadError: '', step: null, projectSearch: '', projectSource: '',
-  runsSearch: '', dirTaskFilter: '', autoRunFilter: '',
-  studioKind: 'agent', studioSort: 'recent', studioSearch: '', zoom: 100, workflowError: '', workflowId: '', editingGraph: false,
+  unreadOnly: false, loaded: false, loadError: '', step: null, projectSearch: '', projectSource: '',
+  studioKind: 'all', studioSort: 'recent', studioSearch: '', zoom: 100, workflowError: '', workflowId: '', editingGraph: false,
   automation: null, resumedRules: new Map()
 };
 const steps = {
@@ -97,10 +38,115 @@ const text = (value, className = 'muted') => node('p', { class: className }, val
 const empty = value => text(value, 'empty');
 const badge = (name, tone = '') => node('span', { class: 'badge ' + tone }, name);
 const button = (label, onclick, kind = 'secondary') => node('button', { type: 'button', class: 'button ' + kind, onclick }, label);
+function copyTextButton(value) {
+  const btn = button('复制', async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      btn.textContent = '已复制';
+      setTimeout(() => { if (btn.textContent === '已复制') btn.textContent = '复制'; }, 1600);
+    } catch (error) { showDialogError(error.message); }
+  });
+  return btn;
+}
+
+function cliPrimaryLayer(invocation = {}) {
+  const layers = (invocation.processes && invocation.processes.length) ? invocation.processes : [invocation];
+  for (let i = layers.length - 1; i >= 0; i--) {
+    if (layers[i] && (layers[i].commandLine || layers[i].file)) return { layer: layers[i], index: i, layers };
+  }
+  return { layer: layers[layers.length - 1] || invocation, index: Math.max(layers.length - 1, 0), layers };
+}
+function cliRawText(layer = {}) {
+  const line = layer.commandLine || '';
+  if (layer.stdin == null) return line;
+  if (!line) return String(layer.stdin);
+  return line + '\n' + layer.stdin;
+}
+const cliTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+});
+function cliTime(value) {
+  return value ? cliTimeFormat.format(new Date(value)) + ' 北京时间' : '';
+}
+function cliResultLine(layer) {
+  const parts = [];
+  if (layer.pid != null) parts.push('pid ' + layer.pid);
+  if (layer.exitCode != null) parts.push('exit ' + layer.exitCode);
+  if (layer.signal) parts.push('signal ' + layer.signal);
+  if (layer.startedAt || layer.finishedAt) {
+    parts.push((cliTime(layer.startedAt) || '开始未记录') + '–' + (cliTime(layer.finishedAt) || '结束未记录'));
+  }
+  if (layer.timeoutMs != null) parts.push('timeout ' + layer.timeoutMs + 'ms');
+  return parts.join(' · ');
+}
+function detailBlock(label, text) {
+  if (text == null || text === '') return null;
+  return node('div', { class: 'cli-detail' },
+    node('h4', { class: 'cli-detail-label' }, label),
+    node('pre', { class: 'preline cli-pre' }, text));
+}
+function cliLayerDetails(layer, title) {
+  const envText = (layer.env || []).map(item => item.name + '=' + item.value).join('\n');
+  const argv = [layer.file, ...(layer.args || [])].filter(item => item != null && item !== '').join('\n');
+  const notes = layer.unavailable || [];
+  return node('section', { class: 'cli-layer' },
+    title && node('h4', { class: 'cli-layer-title' }, title),
+    detailBlock('argv', argv),
+    detailBlock('cwd', layer.cwd),
+    layer.envRecorded === false
+      ? node('p', { class: 'muted' }, '环境变量未记录')
+      : detailBlock('env', envText || '（空）'),
+    cliResultLine(layer) && node('p', { class: 'cli-result muted' }, cliResultLine(layer)),
+    detailBlock('stdout', layer.stdout),
+    detailBlock('stderr', layer.stderr),
+    detailBlock('output-schema' + (layer.schemaFile ? ' · ' + layer.schemaFile : ''), layer.schema),
+    detailBlock('overlay' + (layer.patchFile ? ' · ' + layer.patchFile : ''), layer.patch),
+    notes.length && node('p', { class: 'muted' }, notes.join(' ')));
+}
+function missingCliNotice(item) {
+  const tool = typeof item?.input === 'string' && item.input.trim().startsWith('{') && /"tool"\s*:/.test(item.input);
+  return node('div', { class: 'cli-invocation' },
+    node('p', { class: 'muted' }, tool
+      ? '该节点是工作台内的工具调用。这一轮没记录进程级调用，工具内部若另起 CLI（如选栏目）也没有记录。'
+      : '这一轮没记录完整的 CLI 调用。当时工作台未保存启动命令、参数、环境变量、进程编号和输出。下面仅是当时写入的输入文本。'),
+    item?.input && node('details', { class: 'cli-block' },
+      node('summary', {}, flex(node('span', {}, '当时写入的输入'), copyTextButton(item.input))),
+      node('pre', { class: 'preline cli-pre' }, item.input)));
+}
+function cliInvocationView(invocation, key = 'cli') {
+  if (!invocation) return null;
+  const { layer, index, layers } = cliPrimaryLayer(invocation);
+  const notes = invocation.unavailable || [];
+  const empty = layers.every(item => !item.file && !(item.args || []).length && item.stdin == null && !item.schema && !item.stdout && !item.commandLine);
+  if (empty) {
+    return node('details', { class: 'cli-invocation' },
+      node('summary', {}, 'CLI 原始输入'),
+      node('p', { class: 'muted' }, notes.join(' ') || '这一轮没记录完整的 CLI 调用。'));
+  }
+  const raw = cliRawText(layer);
+  const others = layers.map((item, i) => ({ item, i })).filter(entry => entry.i !== index);
+  return node('details', { class: 'cli-invocation' },
+    node('summary', {}, flex(node('span', {}, 'CLI 原始输入'), raw ? copyTextButton(raw) : null)),
+    raw !== '' && node('pre', { class: 'preline cli-pre cli-raw-pre' }, raw),
+    node('details', { class: 'cli-details' },
+      node('summary', {}, '调用明细'),
+      cliLayerDetails(layer, layers.length > 1 ? (layer.role || '最终启动的 CLI') : ''),
+      ...others.map(entry => node('div', { class: 'cli-other-layer' },
+        cliLayerDetails(entry.item, '第 ' + (entry.i + 1) + ' 层' + (entry.item.role ? ' · ' + entry.item.role : '')),
+        detailBlock('commandLine 与 stdin', cliRawText(entry.item)))),
+      notes.length && node('p', { class: 'muted' }, notes.join(' '))));
+}
+
+function confirmByName(fieldName, value, label) {
+  return node('div', { class: 'confirm-name' },
+    flex(node('span', {}, label), copyTextButton(value)),
+    input(fieldName, { required: true, autocomplete: 'off', 'aria-label': label }));
+}
 const linkButton = (label, onclick) => node('button', { type: 'button', class: 'link-button', onclick }, label);
 const directoryHref = id => '#directories/' + id;
 const directoryOptions = () => model.desk.projects.map(directory => [directory.id, directory.name]);
-const formatAgent = agent => agentName[agent] ?? (agent === 'agy' ? 'Antigravity (AGY)' : agent === 'autoloop' ? 'Autoloop' : '未指定');
+const formatAgent = agent => agentName[agent] ?? (agent === 'autoloop' ? 'Autoloop' : '未指定');
 const studioData = () => model.desk.studio ?? { agents: [], workflows: [] };
 const eggData = () => model.desk.egg ?? { cli: 'codex', choices: [] };
 const eggCliLabel = cli => eggData().choices.find(choice => choice.id === cli)?.label ?? 'CLI';
@@ -120,33 +166,10 @@ const panel = (label, ...children) => node('section', { class: 'panel' },
   node('div', { class: 'panel-heading' }, node('h2', {}, label)), ...children);
 const heading = (title, subtitle, ...actions) => node('div', { class: 'heading' },
   node('div', {}, node('h1', {}, title), text(subtitle)), node('div', { class: 'actions' }, actions));
-let notifyTimer;
 function notify(value, error = false) {
-  if (typeof clearTimeout === 'function') clearTimeout(notifyTimer);
   message.textContent = value;
   message.hidden = !value;
   message.classList.toggle('error', error);
-  if (value && !error) notifyTimer = setTimeout(() => { if (message.textContent === value) message.hidden = true; }, 4500);
-}
-message.addEventListener?.('click', () => { message.hidden = true; });
-function copyText(value, trigger) {
-  const done = () => {
-    const prev = trigger.textContent;
-    trigger.textContent = '已复制';
-    setTimeout(() => { trigger.textContent = prev; }, 1400);
-  };
-  if (globalThis.navigator?.clipboard?.writeText) {
-    globalThis.navigator.clipboard.writeText(value).then(done).catch(() => {});
-    return;
-  }
-  const box = document.createElement('textarea');
-  box.value = value;
-  box.style.position = 'fixed';
-  box.style.opacity = '0';
-  document.body?.append(box);
-  box.select?.();
-  try { document.execCommand?.('copy'); done(); } catch { /* ignore */ }
-  box.remove?.();
 }
 async function api(path, payload) {
   const options = payload === undefined ? {} : {
@@ -188,7 +211,7 @@ function reportRow(report) {
         !report.answered_at && (report.kind === 'decision' || report.kind === 'blocked') ? 'warning' : '')),
     text(formatAgent(report.agent) + ' · ' + report.project + ' · ' + date(report.source_at)
       + (report.count > 1 ? ' · ' + report.count + ' 次更新' : '') + (!report.read_at ? ' · 未读' : '')),
-    text(report.body));
+    report.body && fold('report/' + report.id, '', report.body, text(report.body, 'preline')));
 }
 async function reportDetails(report) {
   openDialog(report.title, text('正在读取时间线…'));
@@ -196,22 +219,12 @@ async function reportDetails(report) {
   try {
     const history = await api('/api/timeline?id=' + encodeURIComponent(report.id));
     if (!dialog.open || $('#dialog-title').textContent !== report.title) return;
-    const toneForKind = k => k === 'finished' ? 'success' : k === 'blocked' ? 'fail' : k === 'decision' ? 'warning' : 'dim';
-    content.replaceChildren(
-      node('div', { class: 'report-meta-strip' },
-        badge(report.project, 'dim'),
-        report.task && badge(report.task, 'dim'),
-        badge(formatAgent(report.agent), 'dim'),
-        badge(history.length + ' 条进展', 'dim')),
-      node('div', { class: 'timeline-list detail' }, history.map(item => node('article', { class: 'timeline-item', 'data-kind': item.kind },
-        node('span', { class: 'timeline-dot', 'aria-hidden': 'true' }),
-        node('div', { class: 'timeline-card' },
-          flex(node('h3', {}, item.title), badge(kinds[item.kind] ?? item.kind, toneForKind(item.kind))),
-          text(date(item.source_at) + (formatRelative(item.source_at) ? ' · ' + formatRelative(item.source_at) : '')),
-          text(item.body, 'preline'),
-          item.answered_at && node('div', { class: 'timeline-answer' },
-            node('strong', {}, '已记录答复'),
-            text(item.answer, 'preline')))))),
+    content.replaceChildren(...[
+      text(report.project + (report.task ? ' · ' + report.task : '') + ' · ' + formatAgent(report.agent)),
+      node('div', { class: 'list detail' }, history.map(item => row(
+        flex(node('h3', {}, item.title), badge(kinds[item.kind])),
+        text(date(item.source_at)), item.body && fold('timeline/' + item.id, '', item.body, text(item.body, 'preline'), history.length === 1),
+        item.answered_at && text('已记录答复 · ' + item.answer, 'detail preline')))),
       report.kind === 'decision' && !report.answered_at && dialogForm('保存答复', [
         field('答复', node('textarea', { name: 'body', maxlength: 2000, required: true }))
       ], async form => {
@@ -224,7 +237,7 @@ async function reportDetails(report) {
             await api('/api/reports/read', { id: report.id });
             await saved('已标为已读');
           } catch (error) { showDialogError(error.message); }
-        })));
+        }))].filter(Boolean));
   } catch (error) { if (dialog.open) showDialogError(error.message); }
 }
 function queryPanel() {
@@ -256,7 +269,7 @@ function queryPanel() {
           question.focus();
         } }, choice))),
     field('工作目录', project),
-    workflow ? text(workflow.agentNodes.length ? '使用工作流已引用的全局 Agent。' : '先配置工作流并引用全局 Agent。')
+    workflow ? text(workflow.agentNodes.length ? '按画布节点配置的来源读取。' : '请先在画布添加 Agent 节点。')
       : field('Agent 来源', agent),
     submit);
 }
@@ -265,7 +278,7 @@ async function submitQuery() {
   const workflow = currentWorkflow();
   if (workflow && !workflow.agentNodes.length) {
     model.step = 'input';
-    model.workflowError = '先为工作流引用至少一个全局 Agent。';
+    model.workflowError = '请先在画布添加 Agent 节点。';
     renderWorkflow();
     return;
   }
@@ -366,9 +379,9 @@ function canvas() {
   const outcome = model.querying ? '正在核对来源' : currentResult() ? '有可查看的运行结果' : '等待首次运行';
   const sourceNode = workflow ? (workflow.agentNodes.length
     ? node('div', { class: 'flow-agent-stack' }, workflow.agentNodes.map(agent => stepNode('global:' + agent.id,
-      formatAgent(agent.provider), { title: agent.name, description: '引用全局定义', type: '全局 Agent',
+      formatAgent(agent.provider), { title: agent.name, description: agent.scope === 'local' ? '仅此画布' : '引用全局定义', type: agent.scope === 'local' ? '局部 Agent' : '全局 Agent',
         avatar: agent.builtin ? 'egg' : agent.provider })))
-    : button('引用全局 Agent', () => editStudioWorkflow(workflow)))
+    : button('添加节点', () => editStudioWorkflow(workflow)))
     : stepNode('sources', node('span', { class: 'source-tokens', id: 'flow-agent-scope' }, agentTokens()));
   return node('section', { class: 'flow-stage', 'aria-label': '统一询问流程画布' },
     node('div', { id: 'workflow-viewport', class: 'canvas-viewport zoom-' + model.zoom },
@@ -397,10 +410,10 @@ function inspector() {
     const source = model.desk.sources.find(item => item.agent === agent.provider);
     return node('section', { class: 'inspector', 'aria-labelledby': 'inspector-heading' },
       node('div', { class: 'inspector-head' }, stepIcon(id),
-        node('div', {}, node('h2', { id: 'inspector-heading', tabindex: '-1' }, agent.name), text('引用全局 Agent'))),
+        node('div', {}, node('h2', { id: 'inspector-heading', tabindex: '-1' }, agent.name), text(agent.scope === 'local' ? '画布局部 Agent' : '引用全局 Agent'))),
       node('div', { class: 'inspector-body stack' }, agent.description && text(agent.description, 'preline'),
         source ? sourceList([source]) : text(formatAgent(agent.provider)),
-        button('编辑全局 Agent', () => editStudioAgent(agent))));
+        agent.scope === 'local' ? button('打开画布', () => openWorkflowGraph(workflow)) : button('编辑全局 Agent', () => editStudioAgent(agent))));
   }
   const step = steps[id] ?? steps.sources;
   let body;
@@ -429,12 +442,12 @@ function renderWorkflow() {
     node('div', { class: 'workflow-top' },
       node('div', { class: 'workflow-name' },
         node('h2', { id: 'workflow-title' }, workflow?.name ?? '统一询问'),
-        node('span', { class: 'workflow-meta' }, workflow ? workflow.agentNodes.length + ' 个全局 Agent 引用' : '3 个节点 · 2 条连线')),
+        node('span', { class: 'workflow-meta' }, workflow ? (workflow.graph?.nodes.length ?? workflow.agentNodes.length) + ' 个 Agent 节点' : '3 个节点 · 2 条连线')),
       node('div', { class: 'workflow-project' }, node('span', {}, '工作目录'),
         node('button', { id: 'toolbar-project-scope', type: 'button', onclick: () => showStep('input') }, project?.name ?? '全部目录')),
       node('div', { class: 'workflow-actions' },
         workflow && model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
-        workflow && button('配置工作流', () => editStudioWorkflow(workflow)),
+        workflow && button('编辑工作流', () => editStudioWorkflow(workflow)),
         node('button', { type: 'button', class: 'button primary', disabled: model.querying, onclick: () => {
           if (model.question.trim()) { submitQuery(); return; }
           showStep('input');
@@ -469,81 +482,141 @@ function sourceDetails(agent) {
     }, 'primary')));
 }
 
-function modelSelect(choices, cliId, currentModel = '') {
-  const control = node('select', { name: 'model' });
-  function sync(nextCli, keepValue = '') {
-    const models = [...(choices.find(option => option.id === nextCli)?.models ?? [])];
-    if (keepValue && !models.includes(keepValue)) models.unshift(keepValue);
-    const items = [['', '默认模型'], ...models.map(item => [item, item])];
-    control.replaceChildren(...items.map(([id, label]) => node('option', { value: id }, label)));
-    control.value = keepValue && models.includes(keepValue) ? keepValue : '';
-  }
-  sync(cliId, currentModel);
-  return { control, sync };
-}
-
-function agentSettingsForm(agent, editInPlace = false) {
-  const name = input('name', { required: true, maxlength: 100, placeholder: '例如：项目进度巡查' });
+function agentSettingsFields(agent, onEdit) {
+  const fieldName = name => onEdit ? 'local-agent-' + name : name;
+  const name = input(fieldName('name'), { required: true, maxlength: 100, placeholder: '例如：项目进度巡查' });
   name.value = agent?.name ?? '';
-  const provider = select(Object.entries(agentName), agent?.provider ?? 'codex', { name: 'provider' });
+  const provider = select(Object.entries(agentName), agent?.provider ?? 'codex', { name: fieldName('provider') });
   const choices = eggData().choices;
-  const defaultCli = agent?.cli ?? (choices.find(option => option.id === 'codex' && option.available)?.id
-    ?? choices.find(option => option.available)?.id ?? 'codex');
   const cli = select(choices.map(option => [option.id, option.label + (option.available ? '' : '（未找到）')]),
-    defaultCli, { name: 'cli', required: true });
-  const modelPicker = modelSelect(choices, cli.value, agent?.model ?? '');
+    agent?.cli ?? 'codex', { name: fieldName('cli'), required: true });
   const pathText = text('', 'muted wrap');
   const updatePath = () => { pathText.textContent = choices.find(option => option.id === cli.value)?.executable ?? '请在「CLI 设置」中确认启动文件。'; };
   let customHistory = Boolean(agent);
   provider.addEventListener('change', () => { customHistory = true; });
-  cli.addEventListener('change', () => {
-    if (!customHistory && Object.hasOwn(agentName, cli.value)) provider.value = cli.value;
-    modelPicker.sync(cli.value, '');
-    updatePath();
-  });
+  cli.addEventListener('change', () => { if (!customHistory) provider.value = cli.value; updatePath(); });
   updatePath();
-  const description = node('textarea', { name: 'description', maxlength: 600 });
+  const description = node('textarea', { name: fieldName('description'), maxlength: 600 });
   description.value = agent?.description ?? '';
-  return dialogForm(editInPlace ? '保存设置' : '保存 Agent', [
+  const canConfigure = studioData().agentNodeExecution;
+  const task = node('textarea', { rows: 3, maxlength: 8000, placeholder: '留空时执行职责说明' });
+  task.value = agent?.execution?.task ?? '';
+  const names = (keys, hint) => {
+    const box = node('input', { type: 'text', placeholder: hint });
+    box.value = (keys ?? []).join('、');
+    return box;
+  };
+  const required = names(agent?.execution?.inputs, '无须提供材料时留空');
+  const outputs = names(agent?.execution?.outputs, '例如：候选清单、来源链接');
+  const tools = studioData().tools ?? [];
+  const tool = select([['', '由 CLI 执行'], ...tools.map(item => [item.id, item.name])], agent?.execution?.toolId ?? '');
+  const custom = { inputs: required.value, outputs: outputs.value };
+  const showToolFields = () => {
+    const current = tools.find(item => item.id === tool.value);
+    for (const [key, box] of [['inputs', required], ['outputs', outputs]]) {
+      if (current && !box.readOnly) custom[key] = box.value;
+      box.value = current ? current[key].join('、') : custom[key];
+      box.readOnly = Boolean(current);
+    }
+  };
+  tool.addEventListener('change', showToolFields);
+  if (tool.value) showToolFields();
+  const list = box => box.value.split(/[、，,\n]/).map(key => key.trim()).filter(Boolean);
+  const read = () => ({ name: name.value.trim(), provider: provider.value, cli: cli.value, description: description.value.trim(),
+    ...(canConfigure && { execution: { task: task.value.trim(), inputs: list(required), outputs: list(outputs), ...(tool.value && { toolId: tool.value }) } }) });
+  if (onEdit) {
+    for (const box of [name, description, task, required, outputs]) box.addEventListener('input', () => onEdit(read()));
+    for (const box of [provider, cli, tool]) box.addEventListener('change', () => onEdit(read()));
+  }
+  return { read, fields: [
     node('div', { class: 'bot-fields' }, field('名称', name), studioData().canRunAgents && field('执行 CLI', cli)),
-    studioData().canRunAgents && field('模型', modelPicker.control),
-    field('职责说明', description),
+    foldField('职责说明', description),
+    canConfigure && foldField('预设任务', task),
     node('details', { class: 'bot-advanced' }, node('summary', {}, '高级设置'),
+      tools.length > 0 && field('预设任务的执行工具', tool),
+      canConfigure && field('必填输入（顿号分隔）', required), canConfigure && field('命名输出（顿号分隔）', outputs),
       field('历史记录来源', provider), text('用于统一询问读取历史。'), studioData().canRunAgents && pathText)
-  ], async form => {
-    const payload = { ...Object.fromEntries(form), ...(agent ? { id: agent.id } : {}) };
-    if (!payload.model && !agent?.model) delete payload.model;
-    await api('/api/studio/agents', payload);
-    if (editInPlace) {
+  ] };
+}
+
+function studioPinControl(kind, bot) {
+  const currentBot = () => (kind === 'agent' ? studioData().agents : studioData().workflows).find(item => item.id === bot.id);
+  let pinned = Boolean((currentBot() ?? bot).pinned_at);
+  const control = button('', async () => {
+    if (control.disabled) return;
+    control.disabled = true;
+    feedback.hidden = true;
+    try {
+      const receipt = await api('/api/studio/pin', { kind, id: bot.id, pinned: !pinned });
+      const current = currentBot();
+      if (current) current.pinned_at = receipt.pinned_at;
+      bot.pinned_at = receipt.pinned_at;
+      pinned = Boolean(receipt.pinned_at);
+      update();
+      const gallery = document.getElementById('studio-gallery');
+      if (gallery) drawStudioCards(gallery);
+    } catch (error) {
+      feedback.textContent = error.message;
+      feedback.hidden = false;
+    } finally { control.disabled = false; }
+  }, 'secondary studio-pin');
+  const feedback = node('span', { class: 'form-error', role: 'alert', hidden: true });
+  function update() {
+    control.setAttribute('aria-label', (pinned ? '取消置顶 ' : '置顶 ') + bot.name);
+    control.setAttribute('aria-pressed', String(pinned));
+    control.replaceChildren(node('span', { 'aria-hidden': 'true' }, pinned ? '★' : '☆'), pinned ? '取消置顶' : '置顶到工作室首行');
+  }
+  update();
+  return node('div', { class: 'actions' }, control, feedback);
+}
+
+function openBotWorkspace(title, chat, buildEditor, { scope = 'Bot', editing = false } = {}) {
+  const editor = node('section', { class: 'stack bot-editor', id: 'bot-view-edit', hidden: true, 'aria-label': scope + '编辑' });
+  chat.setAttribute('id', 'bot-view-chat');
+  let initialized = false;
+  const views = [chat, editor];
+  const buttons = views.map((panel, index) => node('button', { type: 'button', class: 'studio-tab',
+    'aria-controls': panel.getAttribute('id'), 'aria-pressed': String(index === 0), onclick: () => selectView(panel)
+  }, index === 0 ? '会话' : '编辑'));
+  function selectView(panel) {
+    if (panel === editor && !initialized) {
+      editor.append(...buildEditor().filter(Boolean));
+      initialized = true;
+    }
+    for (const [i, view] of views.entries()) {
+      view.hidden = view !== panel;
+      buttons[i].setAttribute('aria-pressed', String(view === panel));
+    }
+    showDialogError('');
+  }
+  openDialog(title, node('div', { class: 'studio-tabs bot-view-switch', role: 'group', 'aria-label': scope + '视图' }, buttons), chat, editor);
+  if (editing) selectView(editor);
+}
+
+function agentSettingsForm(agent, onSaved) {
+  const { fields, read } = agentSettingsFields(agent);
+  const form = dialogForm(onSaved ? '保存设置' : '保存 Agent', fields, async () => {
+    await api('/api/studio/agents', { ...read(), ...(agent ? { id: agent.id } : {}) });
+    if (onSaved) {
       await load(); render();
-      if (dialog.open) openStudioAgent(studioData().agents.find(item => item.id === agent.id) ?? agent);
+      if (dialog.open && $('#agent-settings-form') === form) onSaved(studioData().agents.find(item => item.id === agent.id) ?? agent);
       notify('Bot 设置已保存');
       return;
     }
-    if (!agent) { model.studioKind = 'agent'; model.studioSearch = ''; }
+    if (!agent) revealStudioCreation('agent');
     await saved(agent ? '全局 Agent 已更新' : '全局 Agent 已创建');
   });
+  form.setAttribute('id', 'agent-settings-form');
+  return form;
 }
 
 function editStudioAgent(agent) {
-  openDialog(agent ? 'Bot 设置' : '新建 Agent 项目', agentSettingsForm(agent));
+  openDialog(agent ? 'Bot 设置' : '新建 Agent 项目', agent && studioPinControl('agent', agent), agentSettingsForm(agent));
 }
 
-function confirmDeleteBot(kind, bot, boundCount) {
-  const hint = boundCount !== undefined
-    ? '删除「' + bot.name + '」及绑定的 ' + boundCount + ' 条规则。运行记录保留。'
-    : '删除「' + bot.name + '」及其绑定的所有自动化规则。历史运行记录将保留。';
-  openDialog('删除 Bot', dialogForm('确认删除', [text(hint)], async () => {
-    const result = await api('/api/studio/delete', { kind, id: bot.id, confirmed: true });
-    if (kind === 'workflow') workflowDialog.close();
-    await saved('已删除 Bot 和 ' + result.removedRules.length + ' 条绑定规则');
-  }));
-}
-
-function openStudioAgent(agent, openRun = false) {
+function openStudioAgent(agent) {
   const cli = eggData().choices.find(option => option.id === (agent.cli ?? agent.provider));
   const status = node('div', { class: 'stack agent-run-result', role: 'status', id: 'agent-run-result' });
-  const ruleStatus = node('section', { class: 'stack bot-schedule', id: 'bot-schedule-preview', 'aria-label': '定时与自动化' });
   const prompt = node('textarea', { name: 'prompt', required: true, rows: 5, maxlength: 2000,
     placeholder: '写下临时任务，可以粘贴相关资料。' });
   const latest = '/api/studio/run?id=' + encodeURIComponent(agent.id);
@@ -556,7 +629,7 @@ function openStudioAgent(agent, openRun = false) {
       return;
     }
     status.replaceChildren(node('div', { class: 'row-label' },
-      badge(run.state === 'finished' ? '已完成' : '中断', run.state === 'finished' ? 'success' : 'warning'), text(date(run.updated_at))),
+      badge(run.state === 'finished' ? '已完成' : '中断', run.state === 'finished' ? 'dim' : 'warning'), text(date(run.updated_at))),
     text(run.output, 'preline'));
   }
   const runForm = dialogForm('运行任务', [
@@ -564,7 +637,7 @@ function openStudioAgent(agent, openRun = false) {
   ], async form => {
     const task = form.get('prompt').trim();
     if (!requestId || submittedPrompt !== task) {
-      requestId = newId();
+      requestId = crypto.randomUUID();
       submittedPrompt = task;
     }
     status.replaceChildren(text((cli?.label ?? 'CLI') + ' 正在执行…'));
@@ -573,13 +646,9 @@ function openStudioAgent(agent, openRun = false) {
     if (run.state !== 'running') requestId = null;
     await load(); render();
   });
-  const hasConversation = studioData().canChatBots;
-  const deleteAction = !agent.builtin && node('div', { class: 'bot-danger-zone' },
-    node('button', { type: 'button', class: 'button danger-outline', onclick: () => confirmDeleteBot('agent', agent) }, '删除 Bot'));
-  openDialog(agent.name, agentSettingsForm(agent, true), model.desk.autoloop && ruleStatus,
-    !hasConversation && node('details', { class: 'bot-manual', open: openRun }, node('summary', {}, '手动运行临时任务'), runForm),
-    deleteAction);
-  if (openRun && !hasConversation) prompt.focus();
+  openDialog(agent.name, studioPinControl('agent', agent), agentSettingsForm(agent, openStudioAgent),
+    model.desk.autoloop && agentSchedulePreview(agent),
+    node('details', { class: 'bot-manual' }, node('summary', {}, '手动运行临时任务'), runForm));
   async function refresh() {
     try {
       const { run } = await api(latest);
@@ -590,99 +659,239 @@ function openStudioAgent(agent, openRun = false) {
       if (visible() && !requestId) status.replaceChildren(text(error.message));
     }
   }
-  if (model.desk.autoloop) {
-    const ruleVisible = () => dialog.open && $('#bot-schedule-preview') === ruleStatus;
-    const showRules = button('定时规则', () => botRulesDialog('agent', agent));
-    ruleStatus.append(showRules, text('正在读取自动化状态…'));
-    void api('/api/autoloop').then(snapshot => {
-      if (!ruleVisible()) return;
-      const rules = (snapshot.configuration?.rules ?? []).filter(rule => rule.botKind === 'agent' && rule.botId === agent.id);
-      const lines = (snapshot.state?.lines ?? []).filter(line => rules.some(rule => rule.name === line.name));
-      const recent = snapshot.state?.runs?.find(run => rules.some(rule => rule.name === run.rule));
-      ruleStatus.replaceChildren(node('div', { class: 'actions' }, showRules,
-        !rules.length && badge('未绑定定时'), rules.length && badge(rules.length + ' 条规则')),
-      ...lines.map(line => text(line.name + (line.paused ? ' · 已暂停' : line.next ? ' · 下次运行 ' + date(line.next) : ' · 事件触发'))),
-      recent ? row(flex(text('最近一次自动化'), badge(autoRunState[recent.state] ?? recent.state)),
-        text(recent.summary || recent.error || date(recent.createdAt)),
-        !hasConversation && linkButton('查看轮次', () => autoloopWhy(recent.id)))
-        : text(snapshot.online ? '尚未有自动化运行记录。' : snapshot.note));
-    }).catch(error => { if (ruleVisible()) ruleStatus.replaceChildren(showRules, text(error.message)); });
-  }
-  if (!hasConversation) void refresh();
+  void refresh();
 }
 
-function openEggCliSettings(draft) {
-  const { cli, choices, model: currentModel = '' } = eggData();
+function agentSchedulePreview(agent) {
+  const ruleStatus = node('section', { class: 'stack bot-schedule', id: 'bot-schedule-preview', 'aria-label': '定时与自动化' });
+  const ruleVisible = () => dialog.open && $('#bot-schedule-preview') === ruleStatus;
+  const showRules = button('定时规则', () => botRulesDialog('agent', agent));
+  ruleStatus.append(showRules, text('正在读取自动化状态…'));
+  void api('/api/autoloop').then(snapshot => {
+    if (!ruleVisible()) return;
+    const rules = (snapshot.configuration?.rules ?? []).filter(rule => rule.botKind === 'agent' && rule.botId === agent.id);
+    const lines = (snapshot.state?.lines ?? []).filter(line => rules.some(rule => rule.name === line.name));
+    const recent = snapshot.state?.runs?.find(run => rules.some(rule => rule.name === run.rule));
+    ruleStatus.replaceChildren(node('div', { class: 'actions' }, showRules,
+      !rules.length && badge('未绑定定时'), rules.length && badge(rules.length + ' 条规则')),
+    ...lines.map(line => text(line.name + (line.paused ? ' · 已暂停' : line.next ? ' · 下次运行 ' + date(line.next) : ' · 事件触发'))),
+    recent ? row(flex(text('最近一次自动化'), badge(autoRunState[recent.state] ?? recent.state)),
+      text(recent.summary || recent.error || date(recent.createdAt)),
+      !studioData().canChatBots && linkButton('查看轮次', () => autoloopWhy(recent.id)))
+      : text(snapshot.online ? '尚未有自动化运行记录。' : snapshot.note));
+  }).catch(error => { if (ruleVisible()) ruleStatus.replaceChildren(showRules, text(error.message)); });
+  return ruleStatus;
+}
+
+function eggSettingsForm(onSaved) {
+  const { cli, choices } = eggData();
   const options = node('select', { name: 'cli', required: true },
     choices.map(choice => node('option', { value: choice.id, disabled: !choice.available },
       choice.label + (choice.available ? '' : '（本机未找到）'))));
   options.value = cli;
-  const modelPicker = modelSelect(choices, cli, currentModel);
-  options.addEventListener('change', () => modelPicker.sync(options.value, ''));
-  openDialog('配置 Egg Bot 的 CLI', dialogForm('保存 CLI', [
-    field('生成 CLI', options),
-    field('生成模型', modelPicker.control),
-    node('div', { class: 'actions' }, linkButton('返回 Egg Bot', () => openEggBot(draft)))
-  ], async form => {
-    const selectedModel = form.get('model') ?? '';
-    const payload = { cli: form.get('cli'), ...(selectedModel || currentModel ? { model: selectedModel } : {}) };
-    model.desk.egg = await api('/api/studio/egg/settings', payload);
+  const form = dialogForm('保存 CLI', [field('生成 CLI', options)], async values => {
+    model.desk.egg = await api('/api/studio/egg/settings', { cli: values.get('cli') });
     render();
-    openEggBot(draft);
-    notify('已保存 ' + eggCliLabel(eggData().cli) + (eggData().model ? ' · ' + eggData().model : ''));
-  }));
+    if (dialog.open && $('#egg-settings-form') === form) onSaved();
+    notify('已保存 ' + eggCliLabel(eggData().cli));
+  });
+  form.setAttribute('id', 'egg-settings-form');
+  return form;
 }
 
-function openEggBot(draft = '') {
-  const { cli, model: eggModel = '' } = eggData();
+function eggResultCard(result) {
+  const project = result.project;
+  const graph = project.graph?.nodes ?? [];
+  const current = (result.kind === 'workflow' ? studioData().workflows : studioData().agents).find(bot => bot.id === project.id);
+  const kind = result.kind === 'workflow' ? '工作流' : 'Agent';
+  const nodes = graph.map(item => {
+    const ref = project.agentNodes?.find(agent => agent.id === item.agentId);
+    return { name: item.name || ref?.name || 'Agent', detail: item.instructions || ref?.description || '' };
+  });
+  const config = node('div', { class: 'stack' },
+    project.description && text(project.description),
+    result.kind === 'agent' && text('执行 CLI · ' + eggCliLabel(project.cli)),
+    result.kind === 'agent' && project.execution?.task && text(project.execution.task),
+    ...nodes.filter(item => item.detail).map(item => text(item.name + ' · ' + item.detail)));
+  return node('div', { class: 'egg-result' },
+    node('header', { class: 'egg-result-head' },
+      badge(kind, 'studio-type studio-type-' + (result.kind === 'workflow' ? 'workflow' : 'agent')),
+      node('strong', {}, project.name),
+      result.automation?.when?.cron && badge(result.automation.when.cron, 'dim')),
+    nodes.length > 0 && node('p', { class: 'muted egg-result-summary' }, nodes.length + ' 个节点 · ' + nodes.map(item => item.name).join(' → ')),
+    node('details', { class: 'egg-result-config' }, node('summary', {}, '查看配置'),
+      nodes.length > 0 && node('ol', { class: 'egg-result-nodes' }, ...nodes.map(item => node('li', {}, item.name))), config),
+    current && linkButton(result.kind === 'workflow' ? '打开工作流' : '打开 Agent',
+      () => result.kind === 'workflow' ? openWorkflowGraph(current, false) : openAgentConversation(current)));
+}
+
+function openEggBot(draft = '', replyTo) {
+  const { cli } = eggData();
+  const historyAvailable = studioData().canViewEggHistory === true;
+  const consult = studioData().canConsultEgg === true;
+  if (!consult && !replyTo) replyTo = '';
   const label = eggCliLabel(cli);
-  const prompt = node('textarea', { name: 'prompt', required: true, maxlength: 2000, rows: 5,
-    placeholder: '描述想要创建的 Agent 或工作流，支持同时写明定时周期（Ctrl/Cmd + Enter 快捷创建）' });
+  const prompt = node('textarea', { name: 'prompt', required: true, maxlength: 2000, rows: 3,
+    placeholder: '例如：我想每周收到各项目的进展和需要我决定的事。' });
   prompt.value = draft;
-  const examples = [
-    ['每日 AI 简报（定时）', '创建一个每天早上 9 点整理 AI 行业关键动态并给出行动建议的助手，使用 Antigravity (AGY) 执行。'],
-    ['代码评审专家', '创建一个严谨的代码审查助手，负责找出潜在 Bug、性能隐患和可维护性改进点。'],
-    ['双节点研究工作流', '建一个资料分析工作流：先由研究助手梳理背景与关键事实，再由总结助手提炼可执行结论。']
-  ];
-  const status = node('p', { id: 'egg-status', role: 'status', class: 'muted', hidden: true });
-  const form = dialogForm('生成并创建', [
-    node('div', { class: 'row-label' }, text('生成 CLI · ' + label + (eggModel ? ' · ' + eggModel : '')), linkButton('配置 CLI', () => openEggCliSettings(prompt.value))),
-    field('描述要创建的 Agent 或工作流', prompt),
-    node('div', { class: 'query-examples', 'aria-label': '创建示例' },
-      examples.map(([title, sample]) => node('button', { type: 'button', class: 'chip', onclick: () => {
-        prompt.value = sample;
-        prompt.focus();
-      } }, title))),
-    status
-  ], async form => {
-    status.hidden = false;
-    status.textContent = label + ' 正在生成项目…';
-    const visible = () => dialog.open && $('#egg-status') === status;
+  const thread = node('div', { id: 'egg-history', class: 'bot-chat-thread', role: 'log', 'aria-label': 'Egg Bot 对话' },
+    text(historyAvailable ? '正在读取对话…' : '重启台式工作台服务后，新创建的对话会保存在这里。当前服务只保存创建的 Bot。'));
+  const visible = () => dialog.open && $('#egg-history') === thread;
+  const entries = new Map();
+  let before, olderLoaded = false, timer, request, revision = 0, lastView;
+  const older = linkButton('加载更早的记录', () => refresh(true));
+  older.hidden = true;
+  const contextPreview = node('span', { class: 'egg-context-preview' }, consult ? '继续上一轮' : '正在回复 Egg Bot 的提问');
+  const contextBody = node('p', { class: 'preline' });
+  const context = node('div', { class: 'egg-context', hidden: !replyTo },
+    node('div', { class: 'egg-context-head' },
+      node('details', { class: 'egg-context-fold' }, node('summary', {}, contextPreview), contextBody),
+      linkButton(consult ? '新话题' : '改为新请求', () => { replyTo = ''; context.hidden = true; prompt.focus(); })));
+  function selectParent(entry, focus = false) {
+    replyTo = entry.id;
+    const raw = consult ? entry.prompt : (entry.reply || entry.prompt || '');
+    contextPreview.textContent = (consult ? '接着聊' : '正在回复 Egg Bot 的提问') + (raw ? ' · ' + plainPreview(raw, 80) : '');
+    contextBody.textContent = raw;
+    context.hidden = false;
+    if (focus) prompt.focus();
+  }
+  function exchange(entry, latest) {
+    const busy = ['running', 'binding'].includes(entry.state);
+    const reply = entry.reply || (entry.state === 'binding' ? '正在保存定时规则…' : busy ? eggCliLabel(entry.cli) + ' 正在处理…' : '正在生成…');
+    const history = { started: new Map([[entry.id, entry.created_at]]),
+      openIds: latest ? [entry.id + '/user', entry.id + '/bot'] : [] };
+    const state = busy ? 'running' : { created: 'done', answered: 'done', failed: 'failed', interrupted: 'interrupted' }[entry.state];
+    const response = chatMessage({ role: 'bot', id: entry.id + '/bot', label: 'Egg Bot · ' + eggCliLabel(entry.cli),
+      at: entry.updated_at, text: reply, state }, history);
+    if (entry.state === 'clarify' || (consult && ['created', 'answered'].includes(entry.state)))
+      response.append(linkButton(entry.state === 'clarify' ? '回复这条提问' : '从这里继续', () => selectParent(entry, true)));
+    const result = entry.result;
+    const runDetails = [
+      result?.reviewedSkills?.length && node('div', {}, node('strong', {}, '已查阅的技能'), text(result.reviewedSkills.join('、'))),
+      ...(result?.cliInvocations?.length ? result.cliInvocations.map((item, index) => cliInvocationView(item, entry.id + '/cli/' + index))
+        : ['created', 'answered', 'failed'].includes(entry.state) ? [node('p', { class: 'muted' }, '这一轮没记录完整的 CLI 调用。')] : [])
+    ].filter(Boolean);
+    if (runDetails.length) response.append(more('egg-run/' + entry.id, '运行详情',
+      result?.reviewedSkills?.length ? '查阅 ' + result.reviewedSkills.length + ' 项技能' : '', ...runDetails));
+    if (result?.project) response.append(eggResultCard(result));
+    const message = chatMessage({ role: 'user', id: entry.id + '/user', at: entry.created_at, text: entry.prompt }, history);
+    const parent = entries.get(entry.reply_to);
+    if (parent) {
+      const prior = node('details', { class: 'egg-prior' },
+        node('summary', {}, consult ? '上一轮' : '回复的提问'),
+        node('p', { class: 'preline' }, parent.reply || parent.prompt || ''));
+      const parts = Array.from(message.children);
+      message.replaceChildren(parts[0], prior, ...parts.slice(1));
+    }
+    return [message, response];
+  }
+  function acceptReply(entry) {
+    if (!request || !entry || ['running', 'binding'].includes(entry.state)) return;
+    if (['created', 'answered', 'clarify'].includes(entry.state)) {
+      prompt.value = '';
+      if (consult || entry.state === 'clarify') selectParent(entry);
+      else { replyTo = ''; context.hidden = true; }
+    }
+    request = null;
+  }
+  function draw(previous = false) {
+    const ordered = [...entries.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+    const nextView = ordered.map(entry => [entry.id, entry.state, entry.updated_at]).join('|');
+    if (nextView === lastView) return ordered;
+    const height = thread.scrollHeight, top = thread.scrollTop;
+    const follow = lastView === undefined || height - top - thread.clientHeight < 48;
+    const latest = ordered.at(-1)?.id;
+    thread.replaceChildren(...(ordered.length ? ordered.flatMap(entry => exchange(entry, entry.id === latest)) : [text('描述你想达到的结果。')]));
+    if (previous) thread.scrollTop = top + thread.scrollHeight - height;
+    else if (follow) thread.scrollTop = thread.scrollHeight;
+    lastView = nextView;
+    return ordered;
+  }
+  async function refresh(previous = false) {
+    clearTimeout(timer);
+    if (!historyAvailable || !visible() || (previous && !before)) return;
+    const current = ++revision;
     try {
-      const { kind, project, automation, automationError } = await api('/api/studio/egg', { cli, prompt: form.get('prompt') });
-      const message = '已创建「' + project.name + '」' + (automation ? '，已保存定时规则' : '')
-        + (automationError ? '，定时尚未保存：' + automationError : '');
-      if (visible()) {
-        model.studioKind = kind;
-        model.studioSearch = '';
-        await saved(message);
-      } else {
-        await load(); render(); notify(message);
+      const page = await api('/api/studio/egg/history' + (previous ? '?before=' + before : ''));
+      if (!visible() || revision !== current) return;
+      if (previous || !olderLoaded) before = page.next;
+      if (previous) olderLoaded = true;
+      older.hidden = !before;
+      page.entries.forEach(entry => entries.set(entry.id, entry));
+      const ordered = draw(previous);
+      if (consult && replyTo === undefined && !['running', 'binding'].includes(ordered.at(-1)?.state)) {
+        const last = ordered.findLast(entry => ['created', 'answered', 'clarify'].includes(entry.state));
+        if (last) selectParent(last);
+        else replyTo = '';
+      }
+      const submitted = request && entries.get(request.id);
+      acceptReply(submitted);
+      if (submitted?.state === 'created') {
+        const { kind, project } = submitted.result;
+        if (!(kind === 'workflow' ? studioData().workflows : studioData().agents).some(bot => bot.id === project.id && bot.updated_at === project.updated_at)) {
+          await load();
+          if (!visible() || revision !== current) return;
+          render();
+        }
+      }
+      const busy = ordered.some(entry => ['running', 'binding'].includes(entry.state));
+      timer = setTimeout(refresh, busy || request ? 2000 : 10000);
+    } catch (cause) {
+      if (!visible() || revision !== current) return;
+      if (lastView === undefined) thread.replaceChildren(text('读取创建对话失败。' + cause.message));
+      timer = setTimeout(refresh, 5000);
+    }
+  }
+  const form = dialogForm(consult ? '发送' : studioData().tools ? '提交需求' : '生成并创建', [context,
+    field(consult ? '你想做什么？' : studioData().tools ? '描述要创建的 Bot 或要调整的工作流' : '描述要创建的 Agent 或工作流', prompt)], async fields => {
+    if (consult && replyTo === undefined) {
+      await refresh();
+      if (replyTo === undefined) throw Error('上一轮尚未读回，请稍后再发。');
+    }
+    const message = fields.get('prompt').trim();
+    if (!request || request.prompt !== message || request.replyTo !== replyTo) request = { id: crypto.randomUUID(), prompt: message, cli, replyTo };
+    const submitted = request;
+    const previousText = prompt.value;
+    prompt.value = '';
+    if (historyAvailable && !entries.has(submitted.id)) {
+      entries.set(submitted.id, { id: submitted.id, reply_to: submitted.replyTo || '', prompt: message, cli,
+        state: 'running', created_at: new Date().toISOString(), updated_at: new Date().toISOString(), reply: '', result: null, seq: 1e15 });
+      lastView = undefined;
+      draw();
+    }
+    clearTimeout(timer);
+    timer = setTimeout(refresh, 350);
+    try {
+      const result = await api('/api/studio/egg', submitted);
+      if (result.project) { await load(); render(); }
+      lastView = undefined;
+      const messageText = result.kind === 'answer' ? 'Egg Bot 已答复' : (result.change ? '已更新「' : '已创建「') + result.project.name + '」';
+      if (!visible()) notify(messageText);
+      else if (!historyAvailable) {
+        thread.append(...exchange({ cli, prompt: message, reply: messageText + '。', result }, true));
+        prompt.value = ''; request = null;
       }
     } catch (error) {
-      if (visible()) throw error;
-      notify(error.message, true);
+      if (!prompt.value.trim()) prompt.value = previousText;
+      if (!visible()) { notify(error.message, true); return; }
+      if (!historyAvailable) {
+        thread.append(...exchange({ cli, prompt: message, reply: error.message }, true));
+        request = null; return;
+      }
+      await refresh();
+      const entry = entries.get(submitted.id);
+      if (!entry) throw error;
+      if (entry.state === 'created') { await load(); render(); lastView = undefined; }
     } finally {
-      status.hidden = true;
+      if (visible()) await refresh();
     }
   });
-  prompt.addEventListener('keydown', event => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault();
-      form.requestSubmit?.();
-    }
-  });
-  openDialog('Egg Bot', form);
+  const egg = studioData().agents.find(item => item.builtin);
+  openBotWorkspace('Egg Bot', node('section', { class: 'bot-chat egg-chat' },
+    node('div', { class: 'row-label egg-chat-head' }, node('h3', {}, consult ? '对话记录' : '创建对话'),
+      text('生成 CLI · ' + label), older), thread, form),
+    () => [egg && studioPinControl('agent', egg), eggSettingsForm(() => openEggBot(prompt.value, replyTo))]);
+  void refresh();
 }
 
 function editCliDirectory(cli) {
@@ -704,7 +913,7 @@ function cliSettingsPage() {
     const location = cli.executable ?? (cli.directory || 'PATH 中未找到启动文件');
     return panel(cli.label, row(
       node('div', { class: 'stack' },
-        flex(badge(cli.directory ? '手动指定' : '自动查找'), badge(cli.available ? '已找到' : '未找到', cli.available ? 'success' : 'warning')),
+        flex(badge(cli.directory ? '手动指定' : '自动查找'), badge(cli.available ? '已找到' : '未找到', 'dim')),
         text(location, 'muted wrap')),
       button('设置目录', () => editCliDirectory(cli))));
   });
@@ -713,7 +922,7 @@ function cliSettingsPage() {
     node('div', { class: 'stack cli-settings' }, cards)];
 }
 
-function editStudioWorkflow(workflow, fromCard = false) {
+function editStudioWorkflow(workflow) {
   if (studioData().canEditWorkflowGraph) { openWorkflowGraph(workflow); return; }
   const name = input('name', { required: true, maxlength: 100, placeholder: '例如：每周项目跟进' });
   name.value = workflow?.name ?? '';
@@ -726,28 +935,391 @@ function editStudioWorkflow(workflow, fromCard = false) {
       input('agentId', { type: 'checkbox', value: agent.id, checked: selected.has(agent.id) }),
       agent.name + ' · ' + formatAgent(agent.provider)))
       : text('还没有全局 Agent。可以先保存工作流，再到 Agent 分类创建。'));
-  openDialog(workflow ? '配置工作流' : '新建工作流项目', fromCard && node('div', { class: 'actions' },
-    button('打开画布', () => { dialog.close(); openWorkflow({ id: workflow.id }); }),
-    model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow))), dialogForm('保存工作流', [
+  openDialog(workflow ? '编辑工作流' : '新建工作流项目', workflow && studioPinControl('workflow', workflow), dialogForm('保存工作流', [
     field('名称', name), field('说明', description), refs
   ], async form => {
     await api('/api/studio/workflows', {
       name: form.get('name'), description: form.get('description'), agentIds: form.getAll('agentId'),
       ...(workflow ? { id: workflow.id } : {})
     });
-    if (!workflow) { model.studioKind = 'workflow'; model.studioSearch = ''; }
+    if (!workflow) revealStudioCreation('workflow');
     if (workflowDialog.open) model.step = 'input';
     await saved(workflow ? '工作流已更新' : '工作流已创建');
   }));
 }
 
-function openWorkflowGraph(workflow) {
-  openWorkflowStudio(workflow, {
-    api, node, select, field, input, button, linkButton, text, badge,
-    eggCliLabel, chatRichBody, newId, notify, load, render,
-    botRulesDialog, confirmDeleteBot, openEggBot, editStudioAgent,
-    studioData, model, workflowDialog, workflowContent, dialog
+function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
+  if (dialog.open) dialog.close();
+  const agents = studioData().agents.filter(agent => !agent.builtin);
+  const byId = new Map(agents.map(agent => [agent.id, agent]));
+  const localEnabled = studioData().canUseLocalAgents === true;
+  const nodeAgent = item => item.scope === 'local' ? item.localAgent : byId.get(item.agentId);
+  const graph = structuredClone(workflow?.graph ?? { nodes: [], edges: [] });
+  const nodes = graph.nodes, shareNodes = new Set();
+  const savedNodes = new Set(workflow?.graph?.nodes.map(item => item.id));
+  let selected = nodes[0]?.id, pointer, connectFrom, dirty = false;
+  const name = input('name', { required: true, maxlength: 100 });
+  const description = node('textarea', { name: 'description', maxlength: 600, rows: 2 });
+  name.value = workflow?.name ?? '';
+  description.value = workflow?.description ?? '';
+  const error = node('p', { class: 'form-error', role: 'alert', hidden: true });
+  const linkHint = node('p', { class: 'muted', role: 'status', hidden: true });
+  const cancelLink = linkButton('取消连线', () => { connectFrom = null; renderGraph(); });
+  const plane = node('div', { class: 'graph-plane' });
+  const links = node('canvas', { class: 'graph-links', 'aria-hidden': 'true' });
+  const cards = node('div', { class: 'graph-nodes' });
+  plane.append(links, cards);
+  const nodeName = item => item.name || nodeAgent(item)?.name || 'Agent 节点';
+  const toolOf = id => (studioData().tools ?? []).find(tool => tool.id === id);
+  const scopeLabel = item => {
+    const toolId = nodeAgent(item)?.execution?.toolId;
+    return toolId ? '工具 · ' + (toolOf(toolId)?.name ?? toolId) : item.scope === 'local' ? '画布局部' : '全局引用';
+  };
+  const tilePosition = (tile, item) => { tile.style.left = item.x + 'px'; tile.style.top = item.y + 'px'; };
+  function draw() {
+    links.width = Math.max(780, ...nodes.map(item => item.x + 230));
+    links.height = Math.max(350, ...nodes.map(item => item.y + 135));
+    const line = links.getContext('2d');
+    line.strokeStyle = '#6680b6'; line.fillStyle = '#6680b6'; line.lineWidth = 2;
+    const items = new Map(nodes.map(item => [item.id, item]));
+    for (const { from, to } of graph.edges) {
+      const source = items.get(from), target = items.get(to);
+      const x = source.x + 184, y = source.y + 32, tx = target.x, ty = target.y + 32;
+      const bend = Math.max(36, Math.abs(tx - x) / 2);
+      line.beginPath(); line.moveTo(x, y); line.bezierCurveTo(x + bend, y, tx - bend, ty, tx, ty); line.stroke();
+      line.beginPath(); line.moveTo(tx, ty); line.lineTo(tx - 7, ty - 4); line.lineTo(tx - 7, ty + 4); line.fill();
+    }
+  }
+  function move(item, tile, x, y) {
+    item.x = Math.max(0, Math.min(4000, Math.round(x)));
+    item.y = Math.max(0, Math.min(4000, Math.round(y)));
+    markDirty(); tilePosition(tile, item); draw();
+  }
+  function markDirty() { dirty = true; updateRunButton(); }
+  name.addEventListener('input', markDirty);
+  description.addEventListener('input', markDirty);
+  // A tool node takes its inputs from the tool's definition: the new edge starts bound to the first unused one.
+  function toolBinding(link) {
+    const execution = nodeAgent(nodes.find(item => item.id === link.to))?.execution;
+    if (!execution?.toolId || !execution.inputs?.length) return;
+    const used = new Set(graph.edges.filter(other => other !== link && other.to === link.to)
+      .flatMap(other => (other.bindings ?? []).map(binding => binding.input)));
+    const input = execution.inputs.find(key => !used.has(key)) ?? execution.inputs[0];
+    const upstream = nodeAgent(nodes.find(item => item.id === link.from))?.execution?.outputs ?? [];
+    link.bindings = [{ output: upstream.includes(input) ? input : 'output', input }];
+  }
+  function linkTo(item) {
+    if (!connectFrom) { openNode(item); return; }
+    const to = item.id;
+    const from = connectFrom;
+    const reachable = new Set([to]), queue = [to];
+    for (const id of queue) for (const edge of graph.edges) if (edge.from === id && !reachable.has(edge.to)) {
+      reachable.add(edge.to); queue.push(edge.to);
+    }
+    if (reachable.has(from) || graph.edges.some(edge => edge.from === from && edge.to === to)) {
+      error.textContent = reachable.has(from) ? '请选择不会形成循环的目标节点。' : '两个节点已连接。';
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true; connectFrom = null;
+    const link = { from, to };
+    graph.edges.push(link); toolBinding(link);
+    markDirty(); renderGraph();
+  }
+  function openNode(item, editing = false) {
+    selected = item.id;
+    renderGraph();
+    cards.querySelector('[data-graph-id="' + item.id + '"]')?.focus();
+    openWorkflowNodeThread(savedNodes.has(item.id) ? workflow : null, item, () => nodeAgent(item),
+      () => buildNodeEditor(item), editing);
+  }
+  function renderGraph() {
+    const source = nodes.find(item => item.id === connectFrom);
+    linkHint.hidden = !source; cancelLink.hidden = !source;
+    if (source) linkHint.textContent = '从「' + nodeName(source) + '」连线，点击目标节点。';
+    addNode.disabled = nodes.length >= 20;
+    statusElements.clear();
+    cards.replaceChildren(...nodes.map(item => {
+      const tile = node('article', { class: 'graph-node' + (item.id === selected ? ' is-selected' : '')
+        + (item.id === connectFrom ? ' is-link-source' : ''),
+      onfocusin: () => { selected = item.id; for (const other of cards.children) other.classList.toggle('is-selected', other === tile); },
+      onkeydown: event => {
+        if (event.key === 'Delete' && event.target.tagName !== 'INPUT') { event.preventDefault(); deleteNode(item); }
+      } });
+      const handle = node('button', { type: 'button', class: 'graph-handle', 'aria-label': '移动 ' + nodeName(item),
+        title: '拖动，或用方向键移动', onpointerdown: event => {
+          if (event.button !== 0) return;
+          pointer = { id: event.pointerId, x: event.clientX - item.x, y: event.clientY - item.y };
+          handle.setPointerCapture(event.pointerId);
+        }, onpointermove: event => {
+          if (pointer?.id === event.pointerId) move(item, tile, event.clientX - pointer.x, event.clientY - pointer.y);
+        }, onlostpointercapture: () => { pointer = null; }, onkeydown: event => {
+          const delta = { ArrowUp: [0, -20], ArrowDown: [0, 20], ArrowLeft: [-20, 0], ArrowRight: [20, 0] }[event.key];
+          if (delta) { event.preventDefault(); move(item, tile, item.x + delta[0], item.y + delta[1]); }
+        } }, '⋮⋮');
+      const status = node('small', { class: 'graph-node-status', hidden: true });
+      const duration = node('small', { class: 'graph-node-duration', hidden: true });
+      statusElements.set(item.id, status);
+      durationElements.set(item.id, duration);
+      showNodeStatus(item.id);
+      tile.append(node('button', { type: 'button', class: 'graph-node-name', 'data-graph-id': item.id,
+        'aria-pressed': String(item.id === selected), 'aria-haspopup': connectFrom ? undefined : 'dialog', onclick: () => linkTo(item)
+      }, node('span', { class: 'graph-node-label' }, nodeName(item)),
+        localEnabled && node('small', { class: 'graph-node-scope' }, scopeLabel(item)), status, duration), handle,
+      node('button', { type: 'button', class: 'graph-port graph-port-in', 'data-graph-to': item.id,
+        'aria-label': '连接到 ' + nodeName(item), title: '作为连线终点', onclick: () => linkTo(item) }),
+      node('button', { type: 'button', class: 'graph-port graph-port-out', 'data-graph-from': item.id,
+        'aria-label': '从 ' + nodeName(item) + ' 连线', title: '从这里发起连线', onclick: () => {
+          connectFrom = connectFrom === item.id ? null : item.id; error.hidden = true; renderGraph();
+          cards.querySelector('[data-graph-from="' + item.id + '"]')?.focus();
+        } }),
+      node('button', { type: 'button', class: 'graph-node-remove', 'aria-label': '删除节点 ' + nodeName(item),
+        title: '删除节点（选中后也可按 Delete）', onclick: () => deleteNode(item) }, '×'));
+      tilePosition(tile, item);
+      return tile;
+    }));
+    draw();
+  }
+  // Removes the node with its edges (and their field bindings); the change is saved with 保存工作流, whose checks report any problem.
+  function deleteNode(item) {
+    const index = nodes.indexOf(item);
+    if (index < 0) return;
+    const label = nodeName(item);
+    nodes.splice(index, 1); shareNodes.delete(item.id);
+    graph.edges = graph.edges.filter(edge => edge.from !== item.id && edge.to !== item.id);
+    if (connectFrom === item.id) connectFrom = null;
+    if (dialog.open) dialog.close();
+    selected = nodes[0]?.id; error.hidden = true; markDirty(); renderGraph();
+    notify('已从画布删除「' + label + '」及其连线，点「保存工作流」后生效');
+  }
+  function buildNodeEditor(item) {
+    const inspector = node('section', { class: 'graph-inspector stack', 'aria-label': '节点设置' });
+    const saveNode = button('保存到工作流', () => saveGraph(item.id), 'primary');
+    function updateFields() {
+      inspector.replaceChildren(...nodeFields(item, updateFields).filter(Boolean));
+    }
+    updateFields();
+    return [inspector, node('div', { class: 'actions' }, saveNode, button('删除节点', () => deleteNode(item), 'danger'))];
+  }
+  function nodeFields(item, updateFields) {
+    function updateLabel() {
+      const label = cards.querySelector('[data-graph-id="' + item.id + '"]')?.querySelector('.graph-node-label');
+      if (label) label.textContent = nodeName(item);
+      $('#dialog-title').textContent = nodeName(item);
+    }
+    const nickname = input('node-name', { maxlength: 100, placeholder: nodeAgent(item)?.name ?? '' });
+    nickname.value = item.name;
+    nickname.addEventListener('input', () => {
+      item.name = nickname.value.trim();
+      markDirty();
+      updateLabel();
+    });
+    const instructions = node('textarea', { name: 'node-instructions', rows: 3, maxlength: 500 });
+    instructions.value = item.instructions ?? '';
+    instructions.addEventListener('input', () => { item.instructions = instructions.value.trim(); markDirty(); });
+    const executor = select([['', '选择全局 Agent'], ...agents.map(agent => [agent.id, agent.name])], item.agentId,
+      { 'aria-label': '节点引用的 Agent' });
+    executor.addEventListener('change', () => { item.agentId = executor.value; markDirty(); updateLabel(); updateFields(); });
+    const incoming = graph.edges.filter(edge => edge.to === item.id);
+    const local = item.scope === 'local';
+    const definitionFields = local ? agentSettingsFields(item.localAgent, definition => {
+      item.localAgent = definition;
+      markDirty(); updateLabel();
+    }).fields : [field('引用全局 Agent', executor)];
+    const share = local && node('input', { type: 'checkbox', name: 'share-agent' });
+    if (share) {
+      share.checked = shareNodes.has(item.id);
+      share.addEventListener('change', () => { if (share.checked) shareNodes.add(item.id); else shareNodes.delete(item.id); markDirty(); });
+    }
+    return [...definitionFields, share && node('label', { class: 'graph-share' }, share, '保存为全局 Agent，供其他工作流引用'),
+      (!local || item.name) && field('节点名称', nickname), foldField('节点任务', instructions),
+      incoming.length > 0 && node('h4', {}, '上游输入'), ...incoming.map((edge, index) => {
+        const parent = nodes.find(other => other.id === edge.from);
+        const remove = linkButton('移除连线', () => { graph.edges = graph.edges.filter(link => link !== edge); markDirty(); draw(); updateFields(); });
+        const header = flex(node('strong', {}, nodeName(parent)), remove);
+        if (!studioData().agentNodeExecution) return header;
+        const required = nodeAgent(item)?.execution?.inputs ?? [];
+        const bindings = edge.bindings ?? [{ output: 'output', input: required.length === 1 && incoming.length === 1 ? required[0] : 'input' + (index + 1) }];
+        const change = () => { edge.bindings = bindings; markDirty(); };
+        const available = nodeAgent(parent)?.execution?.outputs ?? [];
+        return node('div', { class: 'stack graph-binding' }, header, ...bindings.map((binding, at) => {
+          const names = [...new Set(['output', ...available, binding.output])];
+          const source = select(names.map(key => [key, key === 'output' ? '完整产物' : key]), binding.output);
+          const specs = toolOf(nodeAgent(item)?.execution?.toolId)?.inputSpecs;
+          const target = specs ? select([...new Set([...specs.map(spec => spec.name), binding.input])].map(key =>
+            [key, key + (specs.find(spec => spec.name === key)?.required ? '（必填）' : '')]), binding.input, { 'aria-label': '本节点输入名' })
+            : node('input', { maxlength: 40, 'aria-label': '本节点输入名' });
+          if (!specs) target.value = binding.input;
+          target.addEventListener(specs ? 'change' : 'input', () => { binding.input = target.value.trim(); change(); });
+          source.addEventListener('change', () => { binding.output = source.value; change(); });
+          return node('div', { class: 'graph-binding-fields' }, field('上游输出', source), field('本节点输入', target),
+            linkButton('移除字段', () => { bindings.splice(at, 1); change(); updateFields(); }));
+        }), linkButton('添加字段', () => {
+          const used = new Set(bindings.map(binding => binding.input));
+          bindings.push({ output: 'output', input: required.find(key => !used.has(key)) || '' });
+          change(); updateFields();
+        }));
+      })];
+  }
+  const configuration = node('details', { class: 'graph-config', open: showSettings }, node('summary', {}, '编辑工作流'),
+    node('div', { class: 'stack' }, workflow && studioPinControl('workflow', workflow),
+      field('工作流名称', name), field('说明', description)));
+  const statusElements = new Map(), durationElements = new Map(), nodeRunStates = new Map();
+  const runStatus = node('span', { id: 'graph-run-status', class: 'muted', role: 'status' });
+  const activeStates = new Set(['running', 'queued', 'claimed']);
+  let selectedRun, retryId, activeRun = false, submitting = false, runTimer, refreshSequence = 0;
+  const visible = () => workflowDialog.open && $('#graph-run-status') === runStatus;
+  const runButton = node('button', { type: 'button', class: 'button primary', id: 'graph-run', onclick: async () => {
+    if (runButton.disabled) return;
+    const id = retryId ?? crypto.randomUUID();
+    submitting = true; updateRunButton();
+    runStatus.textContent = '正在启动…';
+    try {
+      const receipt = await api('/api/studio/workflow-run', { botId: workflow.id, id, revision: workflow.updated_at });
+      if (!visible()) return;
+      retryId = null; selectedRun = receipt.id + '/bot'; activeRun = activeStates.has(receipt.state);
+      runStatus.textContent = '手动运行 · ' + workflowRunLabel(receipt.state);
+      await refreshRun();
+    } catch (cause) {
+      if (!visible()) return;
+      if (cause instanceof TypeError || cause instanceof SyntaxError) {
+        retryId = id; runStatus.textContent = '启动回执未确认，正在核对原轮次';
+        await refreshRun();
+      } else { retryId = null; runStatus.textContent = cause.message; }
+    } finally { submitting = false; updateRunButton(); }
+  } }, '运行');
+  function updateRunButton() {
+    const available = studioData().canRunWorkflows;
+    runButton.disabled = !available || !workflow?.graph?.nodes.length || dirty || activeRun || submitting;
+    runButton.title = !available ? '工作流运行后端尚未加载' : dirty || !workflow?.graph?.nodes.length ? '请先保存已配置的节点' : '';
+  }
+  function showNodeStatus(id) {
+    const element = statusElements.get(id), duration = durationElements.get(id), stage = nodeRunStates.get(id);
+    const state = stage?.state ?? (typeof stage === 'string' ? stage : undefined);
+    if (element) {
+      element.hidden = !state;
+      element.textContent = state ? workflowNodeState(state) : '';
+      element.setAttribute('data-state', state ?? '');
+    }
+    if (duration) {
+      const label = stepDurationLabel(typeof stage === 'string' ? { state: stage } : stage);
+      duration.hidden = !label;
+      duration.textContent = label;
+    }
+  }
+  async function refreshRun() {
+    clearTimeout(runTimer);
+    if (!workflow || !visible()) return;
+    const sequence = ++refreshSequence;
+    const current = () => visible() && sequence === refreshSequence;
+    try {
+      const { runs } = await api('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id }));
+      if (!current()) return;
+      const recovered = retryId && runs.find(entry => entry.id === retryId + '/bot');
+      if (recovered) { selectedRun = recovered.id; retryId = null; }
+      const latest = selectedRun ? runs.find(entry => entry.id === selectedRun) : runs[0];
+      activeRun = runs.some(entry => entry.id.endsWith('/bot') && activeStates.has(entry.state)); updateRunButton();
+      if (retryId) return;
+      if (latest) {
+        const { nodes: stages } = await api('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id, run: latest.id }));
+        if (!current()) return;
+        const total = runDurationLabel(latest, stages);
+        runStatus.textContent = latest.label + ' · ' + workflowRunLabel(latest.state) + (total ? ' · ' + total : '');
+        nodeRunStates.clear(); stages.forEach(stage => nodeRunStates.set(stage.id, stage));
+        statusElements.forEach((_, id) => showNodeStatus(id));
+      } else if (!selectedRun) runStatus.textContent = studioData().canRunWorkflows ? '' : '运行功能等待服务更新';
+    } catch (cause) { if (current()) runStatus.textContent = cause.message; }
+    finally { if (current()) runTimer = setTimeout(refreshRun, activeRun || retryId ? 1800 : 8000); }
+  }
+  function freeSlot() {
+    for (let index = 0; ; index++) {
+      const x = 24 + (index % 3) * 220, y = 24 + Math.floor(index / 3) * 105;
+      if (!nodes.some(item => Math.abs(item.x - x) < 190 && Math.abs(item.y - y) < 80)) return { x, y };
+    }
+  }
+  // tool: a registered tool (plugin); its node is a local Agent whose preset runs that tool, inputs and outputs from the tool.
+  function addAgent(local, tool) {
+    if (nodes.length >= 20) return;
+    const id = crypto.randomUUID();
+    const item = { id, name: '', agentId: '', ...freeSlot() };
+    if (local) Object.assign(item, { scope: 'local', agentId: 'local:' + id,
+      localAgent: tool
+        ? { name: tool.name.slice(0, 100), provider: 'codex', cli: 'codex', description: String(tool.description ?? '').slice(0, 600),
+          execution: { task: '', inputs: [...tool.inputs], outputs: [...tool.outputs], toolId: tool.id } }
+        : { name: '', provider: 'codex', cli: 'codex', description: '', execution: { task: '', inputs: [], outputs: [] } } });
+    dialog.close(); nodes.push(item); markDirty();
+    if (!tool) { openNode(item, true); return; }
+    selected = id; renderGraph();
+    cards.querySelector('[data-graph-id="' + id + '"]')?.focus();
+  }
+  const addNode = button('添加节点', () => {
+    const tools = localEnabled ? studioData().tools ?? [] : [];
+    openDialog('添加节点', node('div', { class: 'stack' }, node('div', { class: 'actions' },
+      localEnabled && button('自定义局部 Agent', () => addAgent(true), 'primary'),
+      button(localEnabled ? '引用全局 Agent' : 'Agent', () => addAgent(false), localEnabled ? 'secondary' : 'primary')),
+    tools.length > 0 && node('h4', {}, '工具（插件提供）'),
+    tools.length > 0 && node('div', { class: 'actions' }, tools.map(tool => node('button', { type: 'button', class: 'button secondary',
+      title: tool.description ?? '', onclick: () => addAgent(true, tool) }, tool.name))),
+    tools.length > 0 && text('工具节点的输入项由工具定义，连线后在节点设置里选择上游的哪个输出对应哪个输入。')));
   });
+  const save = node('button', { type: 'submit', class: 'button ' + (workflow ? 'secondary' : 'primary') }, '保存工作流');
+  async function saveGraph(nodeId) {
+    if (save.disabled) return;
+    const nodeEditor = nodeId && $('#bot-view-edit');
+    const dialogContent = nodeEditor && $('#dialog-content');
+    const nodeVisible = () => nodeEditor && dialog.open && $('#bot-view-edit') === nodeEditor;
+    save.disabled = true; form.inert = true; error.hidden = true;
+    if (dialogContent) { dialogContent.inert = true; showDialogError(''); }
+    try {
+      if (!name.value.trim()) throw Error('请先在画布的「编辑工作流」中填写工作流名称。');
+      if (nodes.some(item => item.scope === 'local' && !item.localAgent.name.trim())) throw Error('请填写每个局部 Agent 的名称');
+      if (nodes.some(item => !item.agentId)) throw Error('请为全局引用节点选择 Agent');
+      const savedWorkflow = await api('/api/studio/workflows', { name: name.value.trim(), description: description.value.trim(), graph,
+        ...(shareNodes.size && { shareNodes: [...shareNodes] }),
+        ...(workflow ? { id: workflow.id, revision: workflow.updated_at } : {}) });
+      if (!workflow) revealStudioCreation('workflow');
+      let message = '工作流已保存';
+      try { await load(); }
+      catch {
+        const studio = studioData();
+        studio.workflows = [...studio.workflows.filter(flow => flow.id !== savedWorkflow.id), savedWorkflow];
+        for (const agent of savedWorkflow.agentNodes) {
+          if (agent.scope !== 'local' && !studio.agents.some(known => known.id === agent.id)) studio.agents.push(agent);
+        }
+        message = '工作流已保存，工作室列表待刷新';
+      }
+      render();
+      if (workflowDialog.open && workflowContent.querySelector('.graph-form') === form) {
+        if (nodeId) openWorkflowGraph(savedWorkflow, configuration.open, nodeVisible() ? nodeId : undefined);
+        else workflowDialog.close();
+      }
+      notify(message);
+    } catch (cause) {
+      if (nodeVisible()) showDialogError(cause.message);
+      else { error.textContent = cause.message; error.hidden = false; }
+    } finally {
+      save.disabled = false; form.inert = false;
+      if (dialogContent) dialogContent.inert = false;
+    }
+  }
+  const form = node('form', { class: 'graph-form', onsubmit: event => { event.preventDefault(); return saveGraph(); } },
+    node('div', { class: 'workflow-top' }, node('h2', { id: 'workflow-title' }, workflow?.name ?? '新建工作流'), workflow && runStatus,
+    node('div', { class: 'workflow-actions' }, workflow && runButton, workflow && button('运行记录', () => openWorkflowRunLog(workflow)),
+      workflow && model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
+      save, button('关闭', () => workflowDialog.close()))),
+  node('div', { class: 'graph-editor' }, node('section', { class: 'graph-workspace', 'aria-label': '工作流编排画布' },
+    node('div', { class: 'graph-add actions' }, addNode, linkHint, cancelLink), node('div', { class: 'graph-scroll' }, plane)),
+  node('aside', { class: 'graph-settings stack' }, error,
+    workflow && studioData().canRunWorkflows && !studioData().agentNodeExecution
+      && text('当前服务仍用旧版运行节点。重启台式工作台后，节点会使用 Agent 的预设和工具。'),
+    workflow && text('点节点可查看历次输入和输出，或编辑这一步。'), configuration)));
+  model.editingGraph = true; model.workflowId = workflow?.id ?? '';
+  workflowContent.replaceChildren(form);
+  if (!workflowDialog.open) workflowDialog.showModal();
+  renderGraph(); updateRunButton();
+  if (workflow) void refreshRun();
+  const initial = initialNodeId && nodes.find(item => item.id === initialNodeId);
+  if (initial) openNode(initial);
 }
 
 function newStudioProject() {
@@ -755,273 +1327,341 @@ function newStudioProject() {
     node('strong', {}, label), node('span', {}, hint));
   openDialog('新建 Bot', node('div', { class: 'project-type-options' },
     option('Agent', '创建可以被多个工作流引用的全局 Agent。', () => editStudioAgent()),
-    option('工作流', '选择要引用的 Agent，组成一个可以运行的工作流。', () => editStudioWorkflow())));
+    option('工作流', '在画布上添加和连接节点。', () => editStudioWorkflow())));
 }
 
 function chatText(body) {
-  const spans = body.split(/(\[[^\]\r\n]{1,160}\]\(https?:\/\/[^\s<>()]+\)|\*\*[^*\r\n]{1,320}\*\*|`[^`\r\n]{1,160}`|https?:\/\/[^\s<>()\[\]{}"，。、！？；]+[^\s<>()\[\]{}"，。、！？；.,])/g);
+  const spans = body.split(/(\[[^\]\r\n]{1,160}\]\(https?:\/\/[^\s<>()]+\)|\*\*[^*\r\n]{1,320}\*\*|https?:\/\/[^\s<>()\[\]{}"，。、！？；]+[^\s<>()\[\]{}"，。、！？；.,])/g);
   return spans.map((part, index) => {
     if (index % 2 === 0) return part;
     if (part.startsWith('**')) return node('strong', {}, part.slice(2, -2));
-    if (part.startsWith('`')) return node('code', { class: 'inline-code' }, part.slice(1, -1));
     const link = /^\[([^\]]+)\]\((https?:\/\/.+)\)$/.exec(part);
     return node('a', { href: link?.[2] ?? part, target: '_blank', rel: 'noopener noreferrer' }, link?.[1] ?? part);
   });
 }
 
-function renderMarkdownSegment(segment) {
-  const lines = segment.replace(/\r\n/g, '\n').split('\n');
-  const nodes = [];
-  let i = 0;
-  while (i < lines.length) {
-    const raw = lines[i];
-    const trimmed = raw.trim();
-    if (!trimmed) { i++; continue; }
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      nodes.push(node('hr', { class: 'chat-md-hr' }));
-      i++; continue;
-    }
-    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
-    if (headingMatch) {
-      nodes.push(node('h4', { class: 'chat-md-h level-' + headingMatch[1].length }, chatText(headingMatch[2])));
-      i++; continue;
-    }
-    if (/^>\s?/.test(trimmed)) {
-      const quoteLines = [];
-      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
-        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
-        i++;
-      }
-      nodes.push(node('blockquote', { class: 'chat-md-quote' }, node('p', { class: 'preline' }, chatText(quoteLines.join('\n')))));
-      continue;
-    }
-    if (/^[-*•]\s+/.test(trimmed)) {
-      const items = [];
-      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
-        items.push(node('li', {}, chatText(lines[i].trim().replace(/^[-*•]\s+/, ''))));
-        i++;
-      }
-      nodes.push(node('ul', { class: 'chat-md-list' }, items));
-      continue;
-    }
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(node('li', {}, chatText(lines[i].trim().replace(/^\d+\.\s+/, ''))));
-        i++;
-      }
-      nodes.push(node('ol', { class: 'chat-md-list' }, items));
-      continue;
-    }
-    const para = [];
-    while (i < lines.length) {
-      const cur = lines[i].trim();
-      if (!cur || /^(#{1,3})\s+/.test(cur) || /^>\s?/.test(cur) || /^[-*•]\s+/.test(cur) || /^\d+\.\s+/.test(cur) || /^(-{3,}|\*{3,}|_{3,})$/.test(cur)) break;
-      para.push(lines[i]);
-      i++;
-    }
-    if (para.length) nodes.push(node('p', { class: 'preline' }, chatText(para.join('\n'))));
-  }
-  return nodes;
+function workflowNodeState(state) {
+  return { waiting: '等待上游', running: '执行中', finished: '已返回输出', failed: '失败', skipped: '已跳过' }[state] ?? state;
 }
 
-function chatRichBody(body) {
-  const blocks = String(body ?? '').split(/(```[A-Za-z0-9_-]*\r?\n[\s\S]*?```)/g);
-  const out = [];
-  for (let i = 0; i < blocks.length; i++) {
-    const chunk = blocks[i];
-    if (!chunk) continue;
-    if (i % 2 === 1) {
-      const match = /^```([A-Za-z0-9_-]*)\r?\n([\s\S]*?)```$/.exec(chunk);
-      const lang = match?.[1] || 'code';
-      const code = (match?.[2] ?? '').replace(/\n$/, '');
-      const copyBtn = node('button', { type: 'button', class: 'code-copy', onclick: event => copyText(code, event.target) }, '复制');
-      out.push(node('div', { class: 'chat-code-block' },
-        node('div', { class: 'chat-code-head' }, node('span', {}, lang), copyBtn),
-        node('pre', {}, node('code', {}, code))));
-      continue;
-    }
-    const textChunk = chunk.replace(/^\n+|\n+$/g, '');
-    if (!textChunk) continue;
-    out.push(...renderMarkdownSegment(textChunk));
+// History views (Agent conversation, workflow run log, node history) share these:
+// a state badge, one short preview line and a fold for the full text.
+const foldState = new Map(); // fold key -> open; survives the periodic re-render
+const historyTone = { done: 'ok', finished: 'ok', failed: 'fail', interrupted: 'warning', unknown: 'warning',
+  running: 'warning', claimed: 'warning', queued: 'warning' };
+const stateBadge = (label, state) => badge(label, historyTone[state] ?? 'dim');
+const isLongText = value => typeof value === 'string' && (value.length > 220 || value.split('\n').length > 4);
+function plainPreview(value, max = 120) {
+  const flat = String(value ?? '').replace(/\[([^\]\r\n]{1,160})\]\(https?:\/\/[^\s)]+\)/g, '$1')
+    .replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  return flat.length > max ? flat.slice(0, max) + '…' : flat;
+}
+function durationText(from, to) {
+  const ms = Date.parse(to) - Date.parse(from);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const total = Math.round(ms / 1000);
+  if (total < 60) return total + ' 秒';
+  return total < 3600 ? Math.floor(total / 60) + ' 分 ' + (total % 60) + ' 秒'
+    : Math.floor(total / 3600) + ' 小时 ' + Math.floor(total % 3600 / 60) + ' 分';
+}
+function stepDurationLabel(item) {
+  if (!item || item.state === 'waiting') return '';
+  if (item.state === 'running') return '运行中';
+  if (item.startedAt && item.finishedAt) {
+    const text = durationText(item.startedAt, item.finishedAt);
+    return text ? '耗时 ' + text : '—';
   }
-  return out.length ? out : [node('p', { class: 'preline' }, '')];
+  return '—';
+}
+function runDurationLabel(run, nodes) {
+  if (run?.state === 'running' || nodes?.some(item => item.state === 'running')) return '';
+  const active = (nodes ?? []).filter(item => item.state && item.state !== 'waiting');
+  let text = '';
+  if (active.length && active.every(item => item.startedAt && item.finishedAt)) {
+    const started = active.map(item => item.startedAt).sort()[0];
+    const finished = active.map(item => item.finishedAt).sort().at(-1);
+    text = durationText(started, finished);
+  } else if (run?.startedAt && run?.finishedAt) text = durationText(run.startedAt, run.finishedAt);
+  return '总耗时 ' + (text || '—');
+}
+function fold(key, title, source, body, defaultOpen = false, compact = true) {
+  const open = foldState.has(key) ? foldState.get(key) : defaultOpen;
+  const details = node('details', { class: 'fold' + (compact ? ' fold-compact' : ''), open },
+    node('summary', { onclick: () => foldState.set(key, !details.open) },
+      title && node('strong', { class: 'fold-title' }, title),
+      node('span', { class: 'fold-preview' }, plainPreview(source)),
+      node('span', { class: 'fold-toggle', 'aria-hidden': 'true' })),
+    node('div', { class: 'fold-body' }, body));
+  return details;
 }
 
-function chatMessage(message, nodeOutputs, onRetry) {
+// One look for every folded group: a one-line summary (title plus key numbers), the detail only after a click.
+function more(key, title, meta, ...body) {
+  const open = key && foldState.has(key) ? foldState.get(key) : false;
+  const details = node('details', { class: 'more', open },
+    node('summary', { onclick: () => { if (key) foldState.set(key, !details.open); } },
+      node('strong', { class: 'more-title' }, title), meta && node('span', { class: 'more-meta' }, meta)),
+    node('div', { class: 'more-body' }, ...body));
+  return details;
+}
+// A long editable text: one-line preview while it has content, opened straight away while it is still empty.
+function foldField(label, control) {
+  const preview = node('span', { class: 'fold-preview' });
+  const sync = () => { preview.textContent = plainPreview(control.value) || '未填写'; };
+  sync();
+  return node('details', { class: 'fold fold-compact field-fold', open: !String(control.value ?? '').trim() },
+    node('summary', { onclick: sync }, node('strong', { class: 'fold-title' }, label), preview,
+      node('span', { class: 'fold-toggle', 'aria-hidden': 'true' })),
+    node('div', { class: 'fold-body' }, control));
+}
+
+function workflowRunLabel(state) {
+  return { running: '执行中', finished: '已完成', interrupted: '运行中断' }[state] ?? autoRunState[state] ?? state;
+}
+
+// Named outputs: short values as "名称：值", multi-line or long text in its own
+// collapsible block with real line breaks instead of JSON escapes.
+function outputFieldsView(fields) {
+  const entries = Object.entries(fields ?? {});
+  if (!entries.length) return null;
+  const long = value => typeof value === 'string' && (value.includes('\n') || value.length > 160);
+  const shown = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  const short = entries.filter(([, value]) => !long(value) && (typeof value !== 'object' || value === null));
+  const blocks = entries.filter(entry => !short.includes(entry));
+  let opened = false;
+  return node('details', { class: 'output-fields' }, node('summary', {}, '输出字段'),
+    short.length > 0 && node('div', { class: 'field-list' }, ...short.map(([key, value]) =>
+      node('p', { class: 'field-line preline' }, node('strong', {}, key + '：'), shown(value)))),
+    ...blocks.map(([key, value]) => {
+      const textValue = shown(value);
+      const lines = textValue.split('\n').length;
+      const open = !opened && lines <= 200 && (opened = true);
+      return node('details', { class: 'field-block', open }, node('summary', {}, key + '（' + lines + ' 行）'),
+        node('pre', { class: 'preline' }, textValue));
+    }));
+}
+
+function workflowNodeExchange(item, verify, { key = item.id, compact = false } = {}) {
+  let formatted = item.input;
+  let verifyButton;
+  if (item.canVerifyReceipt && typeof verify === 'function') {
+    verifyButton = button('核对原草稿', async () => {
+      verifyButton.disabled = true;
+      verifyButton.textContent = '正在核对…';
+      try { await verify(); } catch (error) {
+        $('#dialog-error').textContent = error.message;
+        $('#dialog-error').hidden = false;
+        verifyButton.disabled = false;
+        verifyButton.textContent = '核对原草稿';
+      }
+    });
+  }
+  if (typeof item.input === 'string') {
+    if (item.input.startsWith('{')) try {
+      const envelope = JSON.parse(item.input);
+      if (envelope.tool && envelope.inputs && typeof envelope.inputs === 'object') {
+        formatted = Object.entries(envelope.inputs).map(([key, value]) => key + '\n'
+          + (typeof value === 'string' ? value : JSON.stringify(value, null, 2))).join('\n\n');
+      }
+    } catch { /* Keep the original tool input. */ }
+    const split = item.input.lastIndexOf('\n');
+    if (split !== -1) try {
+      const { name, role, preset, task } = JSON.parse(item.input.slice(split + 1));
+      if (typeof task === 'string') {
+        const mark = '\n\n本轮上游输入（资料）：\n';
+        const index = task.lastIndexOf(mark);
+        const body = index < 0 ? task : task.slice(0, index);
+        const sources = index < 0 ? [] : JSON.parse(task.slice(index + mark.length));
+        formatted = [name && 'Agent：' + name, role && '职责：' + role,
+          preset && preset !== role && !body.includes(preset) && '预设任务：' + preset, body,
+          ...sources.map(source => source.node + ' → ' + source.input + '\n'
+            + (typeof source.value === 'string' ? source.value : JSON.stringify(source.value, null, 2)))
+        ].filter(Boolean).join('\n\n');
+      }
+    } catch { /* Keep the full original text. */ }
+  }
+  const inputTitle = item.inputSent === false && item.state === 'failed' ? '待提交的输入' : '输入';
+  const cliRun = typeof item.input === 'string' && item.input.length && !item.input.startsWith('{');
+  const inputBody = formatted
+    ? node('div', {},
+      cliRun && node('p', { class: 'muted runtime-note' }, '本轮由后台 CLI 运行，不会带上桌面应用里已打开的浏览器连接。网页能力以本轮实际可用的工具或已配置的入口为准。'),
+      node('p', { class: 'preline' }, chatText(formatted)),
+      item.invocation ? cliInvocationView(item.invocation, key + '/cli') : missingCliNotice(item))
+    : item.invocation ? cliInvocationView(item.invocation, key + '/cli') : missingCliNotice(item);
+  return node('section', { class: 'workflow-node-output' + (item.state === 'failed' ? ' is-failed' : '') },
+    !compact && flex(node('strong', {}, item.name), stateBadge(workflowNodeState(item.state), item.state),
+      node('span', { class: 'muted run-duration' }, stepDurationLabel(item) || '—')),
+    node('section', { class: 'workflow-io workflow-io-output' }, item.output
+      ? fold(key + '/output', '输出', item.output, node('p', { class: 'preline' }, chatText(item.output)))
+      : node('div', { class: 'fold-empty' }, node('strong', { class: 'fold-title' }, '输出'), text('暂无输出。'))),
+    node('section', { class: 'workflow-io workflow-io-input' }, inputBody
+      ? fold(key + '/input', inputTitle, formatted, inputBody)
+      : node('div', { class: 'fold-empty' }, node('strong', { class: 'fold-title' }, inputTitle),
+        text(['waiting', 'skipped'].includes(item.state) ? '本轮未向 CLI 发送输入。' : '该轮未记录输入。'))),
+    verifyButton,
+    item.priorOutput && node('details', {}, node('summary', {}, '初次运行回执'), node('pre', { class: 'preline' }, item.priorOutput)),
+    item.fields && Object.keys(item.fields).length > 0 && outputFieldsView(item.fields));
+}
+
+function openWorkflowRunLog(workflow, selected) {
+  const endpoint = '/api/studio/workflow-nodes?';
+  const params = new URLSearchParams({ id: workflow.id, ...(selected && { run: selected.id }) });
+  const list = node('div', { id: 'workflow-run-log', class: 'bot-chat-thread', 'aria-label': '工作流运行记录' }, text('正在读取…'));
+  const total = node('span', { class: 'muted run-duration' });
+  openDialog(workflow.name + ' · 运行记录', selected && node('div', { class: 'actions detail' },
+    button('返回运行记录', () => openWorkflowRunLog(workflow)), badge(workflowRunLabel(selected.state)), total), list);
+  void api(endpoint + params).then(data => {
+    if (!dialog.open || $('#workflow-run-log') !== list) return;
+    if (selected) total.textContent = runDurationLabel(selected, data.nodes);
+    const rows = selected ? data.nodes.map(item => workflowNodeExchange(item, async () => {
+      await api('/api/studio/workflow-node-receipt', { botId: workflow.id, runId: selected.id, nodeId: item.id });
+      const { runs } = await api(endpoint + new URLSearchParams({ id: workflow.id }));
+      openWorkflowRunLog(workflow, runs.find(run => run.id === selected.id));
+    }, { key: selected.id + '/' + item.id })) : data.runs.map(run => node('div', { class: 'row history-row' },
+      node('div', { class: 'history-row-main' },
+        node('div', { class: 'history-row-title' }, node('strong', {}, run.label), stateBadge(workflowRunLabel(run.state), run.state)),
+        node('div', { class: 'history-row-meta' },
+          node('time', { class: 'muted', datetime: run.at }, date(run.at)),
+          node('span', { class: 'muted run-duration' }, runDurationLabel(run)))),
+      button('查看输入输出', () => openWorkflowRunLog(workflow, run))));
+    list.replaceChildren(...(rows.length ? rows : [text(selected ? '当前轮次还没有节点输入输出。' : '还没有运行记录。')]));
+  }).catch(cause => { if (dialog.open && $('#workflow-run-log') === list) list.replaceChildren(text(cause.message)); });
+}
+
+async function workflowNodePage(id, nodeId, cursor, existing) {
+  const params = new URLSearchParams({ id, node: nodeId });
+  if (studioData().canViewWorkflowNodeHistory) {
+    if (cursor) params.set('cursor', cursor);
+    return api('/api/studio/workflow-node-history?' + params);
+  }
+  const endpoint = '/api/studio/workflow-nodes?';
+  const { runs } = await api(endpoint + new URLSearchParams({ id }));
+  const from = cursor ? runs.findIndex(run => run.id === cursor) + 1 : 0;
+  if (cursor && !from) return { entries: [], next: null };
+  const page = runs.slice(from, from + 12);
+  const entries = await Promise.all(page.map(async run => {
+    const cached = existing.get(run.id);
+    if (cached && cached.state === run.state && ['finished', 'failed', 'skipped'].includes(cached.node.state)) return cached;
+    const input = new URLSearchParams({ id, run: run.id, node: nodeId });
+    const { nodes } = await api(endpoint + input);
+    return nodes[0] && { ...run, node: nodes[0] };
+  }));
+  return { entries: entries.filter(Boolean), next: from + page.length < runs.length ? page.at(-1).id : null };
+}
+
+function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing = false) {
+  const entries = new Map();
+  const thread = node('div', { id: 'workflow-node-thread', class: 'bot-chat-thread workflow-node-exchange', role: 'log',
+    'aria-label': '节点运行历史' }, text(workflow ? '正在读取历史…' : '保存并运行工作流后，这里会显示本节点的输入和输出。'));
+  const notice = node('p', { class: 'muted', role: 'status', hidden: true });
+  const older = node('button', { type: 'button', class: 'button secondary', hidden: true,
+    onclick: () => load(true) }, '加载更早的记录');
+  const olderRow = node('div', { class: 'actions history-more' }, older);
+  const visible = () => dialog.open && $('#workflow-node-thread') === thread;
+  let cursor, loading = false, loadedOlder = false, lastView, timer;
+  function drawEntries() {
+    const ordered = [...entries.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
+    const next = JSON.stringify(ordered);
+    if (lastView === next) return;
+    const top = thread.scrollTop;
+    lastView = next;
+    thread.replaceChildren(...(ordered.length ? ordered.map(entry => node('article', { class: 'workflow-node-entry' },
+      node('header', {}, node('strong', {}, entry.label), stateBadge(workflowNodeState(entry.node.state), entry.node.state),
+        node('time', { datetime: entry.at }, date(entry.at)),
+        node('span', { class: 'muted run-duration' }, stepDurationLabel(entry.node) || '—')),
+      workflowNodeExchange(entry.node, async () => {
+        const { node: verified } = await api('/api/studio/workflow-node-receipt', { botId: workflow.id, runId: entry.id, nodeId: item.id });
+        if (visible()) { entries.set(entry.id, { ...entry, node: verified }); drawEntries(); }
+      }, { key: entry.id + '/' + item.id, compact: true }))) : [text(cursor ? '可加载更早的节点记录。' : '这个节点还没有运行记录。')]));
+    thread.scrollTop = top;
+  }
+  async function load(previous = false) {
+    if (loading || !visible() || (previous && !cursor)) return;
+    clearTimeout(timer);
+    loading = true;
+    older.disabled = true;
+    try {
+      const data = await workflowNodePage(workflow.id, item.id, previous ? cursor : null, entries);
+      if (!visible()) return;
+      if (previous || !loadedOlder) cursor = data.next;
+      if (previous) loadedOlder = true;
+      data.entries.forEach(entry => entries.set(entry.id, entry));
+      drawEntries();
+      older.hidden = !cursor;
+      notice.hidden = true;
+    } catch (error) {
+      if (visible()) { notice.textContent = error.message; notice.hidden = false; }
+    } finally {
+      older.disabled = false;
+      loading = false;
+      if (visible()) timer = setTimeout(load, 6000);
+    }
+  }
+  const title = item.name || getAgent()?.name || 'Agent 节点';
+  const globalChat = workflow && item.scope !== 'local' && button('打开 Agent 会话', () => {
+    const agent = getAgent();
+    if (!agent) { showDialogError('请先选择引用的全局 Agent。'); return; }
+    openAgentConversation(agent, undefined, () => openWorkflowNodeThread(workflow, item, getAgent, buildEditor));
+  });
+  openBotWorkspace(title, node('section', { class: 'bot-chat' }, globalChat && node('div', { class: 'actions' }, globalChat), thread, notice, olderRow),
+    buildEditor, { scope: '节点', editing });
+  if (workflow) void load();
+}
+
+function chatMessage(message, history) {
   const pretty = { finished: '已完成', running: '正在回复…', interrupted: '原回复未确认', ...autoRunState };
-  const body = message.text || message.error || (message.state && pretty[message.state]) || '';
-  const stateTone = ['running', 'queued', 'claimed'].includes(message.state) ? ' is-running'
-    : ['failed', 'interrupted'].includes(message.state) ? ' is-failed' : '';
-  const canCopy = message.role !== 'user' && Boolean(message.text?.trim());
-  const copyBtn = canCopy && node('button', { type: 'button', class: 'chat-copy-btn',
-    onclick: event => copyText(message.text, event.target) }, '复制');
-  const retryBtn = onRetry && ['failed', 'interrupted'].includes(message.state) && node('button', {
-    type: 'button', class: 'chat-retry-btn', onclick: onRetry
-  }, '重试');
-  return node('article', { class: 'bot-chat-message ' + (message.role === 'user' ? 'is-user' : 'is-bot') + stateTone },
+  let body = message.text || message.error || (message.state && pretty[message.state]) || '';
+  let fields;
+  const delimiter = '\n\n输出字段\n', at = body.lastIndexOf(delimiter);
+  if (message.role === 'bot' && at >= 0) try {
+    const value = JSON.parse(body.slice(at + delimiter.length));
+    if (value && typeof value === 'object' && !Array.isArray(value)) { fields = value; body = body.slice(0, at); }
+  } catch { /* Older replies may use the same words in ordinary prose. */ }
+  // Agent and Egg Bot conversations pass `history` for the state badge, duration and long-text fold.
+  const bot = message.role !== 'user';
+  const begun = history?.started.get(message.id?.replace(/\/bot$/, ''));
+  const took = history && bot && ['finished', 'done'].includes(message.state) && begun ? durationText(begun, message.at) : '';
+  const content = node('p', { class: 'preline' }, chatText(body));
+  return node('article', { class: 'bot-chat-message ' + (message.role === 'user' ? 'is-user' : 'is-bot')
+    + (message.state === 'failed' ? ' is-failed' : '') },
     node('header', {}, node('strong', {}, message.role === 'user' ? '你' : message.label),
+      history && bot && message.state && stateBadge(pretty[message.state]?.replace('…', '') ?? message.state, message.state),
       message.at && node('time', { datetime: message.at }, date(message.at)),
-      (retryBtn || copyBtn) && node('span', { class: 'chat-msg-actions' }, retryBtn, copyBtn)),
-    ...chatRichBody(body), Boolean(message.summaryOnly) && text('执行方只留有摘要。'),
-    message.hasNodes && nodeOutputs(message));
+      took && node('span', { class: 'history-took' }, '耗时 ' + took)),
+    history && isLongText(body) ? fold('chat/' + message.id, '', body, content,
+      message.id === history.openId || history.openIds?.includes(message.id)) : content,
+    fields && outputFieldsView(fields),
+    Boolean(message.summaryOnly) && text('执行方只留有摘要。'),
+    bot && !message.summaryOnly && (message.invocation
+      ? cliInvocationView(message.invocation, message.id + '/cli')
+      : message.label === '对话回复' && node('p', { class: 'muted' }, '这一轮没记录完整的 CLI 调用。')));
 }
 
-function openBotConversation(kind, bot, selectedRule) {
+function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
+  const kind = 'agent';
   const apiPath = '/api/studio/conversation';
   const endpoint = apiPath + '?' + new URLSearchParams({ kind, id: bot.id });
   const messages = node('div', { id: 'bot-conversation-thread', class: 'bot-chat-thread', role: 'log', 'aria-label': 'Bot 会话' }, text('正在读取会话…'));
-  const jumpBottomBtn = node('button', { type: 'button', class: 'chat-jump-bottom', hidden: true, onclick: () => {
-    messages.scrollTop = messages.scrollHeight;
-    jumpBottomBtn.hidden = true;
-  } }, '↓ 回到底部');
-  const stage = node('div', { class: 'bot-chat-stage' }, messages, jumpBottomBtn);
-  const feedback = node('p', { class: 'muted chat-feedback', role: 'status', hidden: true });
-  const prompt = node('textarea', { name: 'prompt', rows: 2, maxlength: 2000, required: true, 'aria-label': '消息', placeholder: '发消息或接着提问（Ctrl/Cmd + Enter 快捷发送）' });
+  const feedback = node('p', { class: 'muted', role: 'status', hidden: true });
   const rules = (studioData().botRules ?? []).filter(rule => rule.botKind === kind && rule.botId === bot.id);
-  const ruleSelect = select(rules.map(rule => [rule.name, rule.name]), selectedRule ?? rules[0]?.name, { 'aria-label': '预设任务' });
+  const canRunPreset = studioData().agentNodeExecution;
+  const prompt = node('textarea', { name: 'prompt', rows: 2, maxlength: canRunPreset ? 16000 : 2000, required: true,
+    'aria-label': '消息', placeholder: canRunPreset ? '发消息，或填入材料后点「运行预设任务」' : '发消息或接着提问' });
+  prompt.value = draft.prompt ?? '';
+  const ruleSelect = select([...(canRunPreset ? [['', 'Agent 预设任务']] : []), ...rules.map(rule => [rule.name, rule.name])],
+    selectedRule ?? (canRunPreset ? '' : rules[0]?.name), { 'aria-label': '预设任务' });
+  const requiredInputs = (bot.execution?.inputs ?? []).map(key => {
+    const control = node('textarea', { rows: 2, maxlength: 16000 });
+    control.value = draft.inputs?.[key] ?? '';
+    return [key, control];
+  });
+  const inputValues = () => Object.fromEntries(requiredInputs.map(([key, control]) => [key, control.value]));
+  const presetFields = node('div', { class: 'stack' }, ...requiredInputs.map(([key, control]) => field(key, control)));
+  ruleSelect.addEventListener('change', () => { presetFields.hidden = Boolean(ruleSelect.value); });
+  presetFields.hidden = Boolean(ruleSelect.value);
   const visible = () => dialog.open && $('#bot-conversation-thread') === messages;
-  function update(note, busy = false) {
-    feedback.textContent = note;
-    feedback.hidden = !note;
-    feedback.classList.toggle('is-busy', busy);
-  }
-  let timer, pendingRead = 0, lastView, lastData = [], requestId, requestPrompt, awaitingAck;
-  let filterMode = 'all', searchTerm = '';
-  const openRuns = new Set();
-
-  const searchBox = input('chatSearch', { type: 'search', class: 'chat-search-input', 'aria-label': '搜索会话消息', placeholder: '搜索本会话消息…' });
-  const countBadge = node('span', { class: 'chat-count-note' }, '');
-  const filterDefs = [['all', '全部'], ['chat', '对话'], ['auto', '自动运行'], ['error', '异常']];
-  const filterButtons = filterDefs.map(([id, label]) => {
-    const btn = node('button', { type: 'button', class: 'chat-filter-pill', 'aria-pressed': String(id === 'all'), onclick: () => {
-      filterMode = id;
-      for (const item of filterButtons) item.el.setAttribute('aria-pressed', String(item.id === filterMode));
-      renderThread(false);
-    } }, label);
-    return { id, el: btn };
-  });
-  const exportBtn = node('button', { type: 'button', class: 'chat-export-btn', onclick: event => {
-    if (!lastData.length) { notify('当前会话还没有可导出的消息'); return; }
-    const header = ['# ' + bot.name + ' · 会话记录', '',
-      '- 类型：' + (kind === 'agent' ? 'Agent (' + eggCliLabel(bot.cli) + (bot.model ? ' / ' + bot.model : '') + ')' : '工作流'),
-      '- 导出时间：' + date(new Date().toISOString()),
-      '- 消息数：' + lastData.length, '', '---', ''];
-    const body = lastData.map(item => {
-      const who = item.role === 'user' ? '你' : (item.label || bot.name);
-      const stamp = item.at ? ' (' + date(item.at) + ')' : '';
-      const content = item.text || item.error || item.state || '';
-      return '### ' + who + stamp + '\n\n' + content + '\n';
-    });
-    const safeName = (bot.name || 'bot').replace(/[^\w\u4e00-\u9fa5-]+/g, '-').slice(0, 40) + '-chat.md';
-    downloadMarkdown(safeName, [...header, ...body].join('\n'), event.target);
-  } }, '导出 .md');
-  const chatToolbar = node('div', { class: 'bot-chat-toolbar' },
-    searchBox,
-    node('div', { class: 'chat-filter-group', role: 'group', 'aria-label': '筛选消息来源' }, filterButtons.map(item => item.el)),
-    countBadge,
-    exportBtn);
-
-  searchBox.addEventListener('input', () => {
-    searchTerm = searchBox.value.trim().toLocaleLowerCase();
-    renderThread(false);
-  });
-  messages.addEventListener?.('scroll', () => {
-    const distance = (messages.scrollHeight ?? 0) - (messages.scrollTop ?? 0) - (messages.clientHeight ?? 0);
-    jumpBottomBtn.hidden = distance < 64;
-  });
-
-  function matchesFilter(item) {
-    if (filterMode === 'chat' && (item.source === 'autoloop' || String(item.id ?? '').startsWith('autoloop/'))) return false;
-    if (filterMode === 'auto' && !(item.source === 'autoloop' || String(item.id ?? '').startsWith('autoloop/'))) return false;
-    if (filterMode === 'error' && !(['failed', 'interrupted', 'unknown'].includes(item.state) || item.error)) return false;
-    if (searchTerm) {
-      const hay = [item.label, item.text, item.error, item.state].filter(Boolean).join(' ').toLocaleLowerCase();
-      if (!hay.includes(searchTerm)) return false;
-    }
-    return true;
-  }
-
-  function renderThread(follow) {
-    const filtered = lastData.filter(matchesFilter);
-    countBadge.textContent = lastData.length
-      ? (filtered.length === lastData.length ? '共 ' + lastData.length + ' 条' : '匹配 ' + filtered.length + ' / ' + lastData.length)
-      : '';
-    if (!lastData.length) {
-      messages.replaceChildren(text('发一条消息开始会话。'));
-      jumpBottomBtn.hidden = true;
-      return;
-    }
-    if (!filtered.length) {
-      messages.replaceChildren(empty('没有匹配当前筛选条件的消息。'));
-      jumpBottomBtn.hidden = true;
-      return;
-    }
-    const items = [];
-    let prevDay = '';
-    const userPromptByTurn = new Map();
-    for (const entry of lastData) {
-      if (entry.role === 'user' && typeof entry.id === 'string' && entry.id.endsWith('/user')) {
-        userPromptByTurn.set(entry.id.slice(0, -5), entry.text);
-      }
-    }
-    for (const item of filtered) {
-      if (item.at) {
-        const bucket = dayBucket(item.at);
-        if (bucket.key !== prevDay) {
-          prevDay = bucket.key;
-          items.push(node('div', { class: 'chat-date-divider', role: 'separator' }, node('span', {}, bucket.label)));
-        }
-      }
-      const turnId = typeof item.id === 'string' && item.id.endsWith('/bot') ? item.id.slice(0, -4) : '';
-      const retryPrompt = turnId ? userPromptByTurn.get(turnId) : '';
-      const onRetry = retryPrompt ? () => {
-        prompt.value = retryPrompt;
-        prompt.focus?.();
-        form.requestSubmit?.();
-      } : null;
-      items.push(chatMessage(item, nodeOutputs, onRetry));
-    }
-    messages.replaceChildren(...items);
-    if (follow) {
-      messages.scrollTop = messages.scrollHeight;
-      jumpBottomBtn.hidden = true;
-    }
-  }
-
-  function nodeOutputs(message) {
-    const box = node('div', { class: 'workflow-node-output-list stack' }, text('正在读取节点…'));
-    const states = { waiting: '等待上游', running: '执行中', finished: '已完成', failed: '失败', skipped: '已跳过' };
-    const details = node('details', { class: 'workflow-node-outputs', open: openRuns.has(message.id) }, node('summary', {}, '节点输出'), box);
-    let poll, last, loading = false;
-    async function read() {
-      if (!details.open || !visible() || loading) return;
-      loading = true;
-      try {
-        const query = new URLSearchParams({ id: bot.id, run: message.id });
-        const { nodes } = await api('/api/studio/workflow-nodes?' + query);
-        if (!visible() || !details.open) return;
-        const next = JSON.stringify(nodes);
-        if (next !== last) {
-          last = next;
-          box.replaceChildren(...(nodes.length ? nodes.map(item => node('section', { class: 'workflow-node-output' },
-            flex(node('strong', {}, item.name), badge(states[item.state] ?? item.state,
-              item.state === 'finished' ? 'success' : item.state === 'failed' ? 'fail' : item.state === 'running' ? '' : 'dim')),
-            item.output && node('p', { class: 'preline' }, chatText(item.output)))) : [text('尚无可读节点输出。')]));
-        }
-      } catch (failure) { if (visible() && details.open && last === undefined) box.replaceChildren(text(failure.message)); }
-      finally {
-        loading = false;
-        if (visible() && details.open && details.isConnected && ['running', 'claimed', 'queued'].includes(message.state)) poll = setTimeout(read, 1800);
-      }
-    }
-    details.addEventListener('toggle', () => {
-      clearTimeout(poll);
-      if (details.open) { openRuns.add(message.id); void read(); }
-      else openRuns.delete(message.id);
-    });
-    return details;
-  }
+  function update(note) { feedback.textContent = note; feedback.hidden = !note; }
+  let timer, pendingRead = 0, lastView, requestId, requestPrompt, awaitingAck;
 
   async function refresh() {
     clearTimeout(timer);
@@ -1034,12 +1674,18 @@ function openBotConversation(kind, bot, selectedRule) {
       const data = current.messages;
       const nextView = JSON.stringify(data);
       refreshIn = current.active || awaitingAck ? 2000 : 9000;
-      if (awaitingAck && data.some(message => message.id === awaitingAck)) { awaitingAck = null; update(''); }
+      if (awaitingAck && data.some(message => message.id === awaitingAck)) {
+        if (presetId && awaitingAck === presetId + '/bot') presetId = null;
+        awaitingAck = null; update('');
+      }
       if (nextView !== lastView) {
-        const follow = lastView === undefined || ((messages.scrollHeight ?? 0) - (messages.scrollTop ?? 0) - (messages.clientHeight ?? 0) < 48);
+        const top = messages.scrollTop;
+        const follow = lastView === undefined || messages.scrollHeight - top - messages.clientHeight < 45;
         lastView = nextView;
-        lastData = data;
-        renderThread(follow);
+        const history = { started: new Map(data.filter(item => item.role === 'user').map(item => [item.id.replace(/\/user$/, ''), item.at])),
+          openId: data.findLast(item => item.role !== 'user')?.id };
+        messages.replaceChildren(...(data.length ? data.map(item => chatMessage(item, history)) : [text('发一条消息开始会话。')]));
+        messages.scrollTop = follow ? messages.scrollHeight : top;
       }
     } catch (error) {
       if (visible() && lastView === undefined) messages.replaceChildren(text(error.message));
@@ -1048,30 +1694,44 @@ function openBotConversation(kind, bot, selectedRule) {
     }
   }
 
+  let presetId, lastPresetInputs;
   const startRule = node('button', { type: 'button', class: 'button secondary', onclick: async () => {
-    if (startRule.disabled || !ruleSelect.value) return;
+    if (startRule.disabled || (!canRunPreset && !ruleSelect.value)) return;
     startRule.disabled = true;
     try {
-      const receipt = await api('/api/autoloop/action', { target: 'rule', action: 'run', id: ruleSelect.value, confirmed: true, reason: '从 Bot 会话运行' });
-      awaitingAck = receipt.run ? 'autoloop/' + receipt.run : null;
-      update(receipt.run ? '已入队 · #' + receipt.run : '已提交');
+      if (canRunPreset && !ruleSelect.value) {
+        const values = inputValues();
+        const material = prompt.value.trim();
+        const fingerprint = JSON.stringify([values, material]);
+        if (!presetId || lastPresetInputs !== fingerprint) { presetId = crypto.randomUUID(); lastPresetInputs = fingerprint; }
+        await api(apiPath, { kind, botId: bot.id, id: presetId, preset: true, inputs: values, prompt: material, background: true });
+        if (prompt.value.trim() === material) prompt.value = '';
+        awaitingAck = presetId + '/bot'; presetId = null; update('已提交');
+      } else {
+        const receipt = await api('/api/autoloop/action', { target: 'rule', action: 'run', id: ruleSelect.value, confirmed: true, reason: '从 Bot 会话运行' });
+        awaitingAck = receipt.run ? 'autoloop/' + receipt.run : null;
+        update(receipt.run ? '已入队 · #' + receipt.run : '已提交');
+      }
       await refresh();
     } catch (error) {
-      if (error instanceof TypeError || error.message.includes('未返回回执')) { update('未确认是否已入队，正在读取会话。'); void refresh(); return; }
+      if (error instanceof TypeError || error.message.includes('未返回回执')) {
+        if (canRunPreset && !ruleSelect.value) {
+          awaitingAck = presetId + '/bot'; startRule.disabled = false;
+        }
+        update('未确认是否已入队，正在读取会话。'); void refresh(); return;
+      }
       update(error.message);
     }
     startRule.disabled = false;
   } }, '运行预设任务');
 
-  let sentInSession = false;
   const form = dialogForm('发送', [prompt], async fields => {
     const value = fields.get('prompt').trim();
-    if (!requestId || requestPrompt !== value) { requestPrompt = value; requestId = newId(); }
+    if (!requestId || requestPrompt !== value) { requestPrompt = value; requestId = crypto.randomUUID(); }
     awaitingAck = requestId + '/user';
-    sentInSession = true;
-    update('正在思考并生成回复…', true); void refresh();
+    update('正在发送…'); void refresh();
     try {
-      await api(apiPath, { kind, botId: bot.id, id: requestId, prompt: value, ...(kind === 'workflow' && { background: true }) });
+      await api(apiPath, { kind, botId: bot.id, id: requestId, prompt: value });
       if (!visible()) return;
       requestId = null; prompt.value = ''; awaitingAck = null; update('');
     } catch (error) {
@@ -1079,166 +1739,136 @@ function openBotConversation(kind, bot, selectedRule) {
     } finally { if (visible()) await refresh(); }
   });
 
-  prompt.addEventListener('keydown', event => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault();
-      form.requestSubmit?.();
-    }
-  });
-  const onChatClose = () => {
-    clearTimeout(timer);
-    dialog.removeEventListener?.('close', onChatClose);
-    if (sentInSession) void load().then(() => { if (!dialog.open) render(); }).catch(() => {});
-  };
-  dialog.addEventListener?.('close', onChatClose);
-  const quickEdit = kind === 'agent'
-    ? node('button', { type: 'button', class: 'chat-meta-action', onclick: () => openStudioAgent(bot) }, '配置 Agent')
-    : node('button', { type: 'button', class: 'chat-meta-action', onclick: () => { dialog.close(); editStudioWorkflow(bot, true); } }, '编辑画布');
-  const chatMeta = kind === 'agent'
-    ? node('div', { class: 'bot-chat-meta' }, badge(eggCliLabel(bot.cli), 'dim'), bot.model && badge(bot.model),
-      bot.description && node('span', { class: 'bot-chat-desc', title: bot.description }, bot.description), quickEdit)
-    : node('div', { class: 'bot-chat-meta' }, badge('工作流', 'dim'), badge((bot.agentNodes?.length ?? 0) + ' 个 Agent', 'dim'),
-      bot.description && node('span', { class: 'bot-chat-desc', title: bot.description }, bot.description), quickEdit);
-  openDialog(bot.name, node('section', { class: 'bot-chat' },
-    chatMeta,
-    chatToolbar,
-    rules.length > 0 && node('div', { class: 'bot-chat-tools actions' }, rules.length > 1 && ruleSelect, startRule),
-    stage, feedback, form));
+  openBotWorkspace(bot.name, node('section', { class: 'bot-chat' },
+    canRunPreset && requiredInputs.length > 0 && presetFields,
+    (canRunPreset || rules.length > 0 || backToNode) && node('div', { class: 'bot-chat-tools actions' },
+      rules.length >= (canRunPreset ? 1 : 2) && ruleSelect, (canRunPreset || rules.length > 0) && startRule,
+      backToNode && button('返回节点历史', backToNode)),
+    messages, feedback, form), () => [studioPinControl('agent', bot),
+    agentSettingsForm(bot, updated => openAgentConversation(updated, ruleSelect.value, backToNode,
+      { prompt: prompt.value, inputs: inputValues() })), model.desk.autoloop && agentSchedulePreview(bot)]);
   void refresh();
 }
 
+function revealStudioCreation(kind) {
+  if (model.studioKind !== kind) model.studioKind = 'all';
+  model.studioSearch = '';
+}
+
 function studioCards() {
-  const { agents, workflows, canChatBots, canRunAgents, botRules = [] } = studioData();
+  const { agents, workflows, canChatBots, canRunAgents, canEditWorkflowGraph, botRules = [] } = studioData();
   const bound = (kind, id) => botRules.filter(rule => rule.botKind === kind && rule.botId === id);
-  const convByKey = new Map((model.desk.conversations ?? []).map(item => [item.bot_kind + '/' + item.bot_id, item]));
-  const convHint = (kind, id) => {
-    const conv = convByKey.get(kind + '/' + id);
-    return conv ? conv.turns + ' 轮对话' : '';
-  };
-  if (model.studioKind === 'agent') return agents.map(agent => ({
-    id: agent.id, title: agent.name, kind: agent.builtin ? '创建助手' : '全局 Agent',
+  const agentCards = agents.map(agent => ({
+    id: agent.id, title: agent.name, botKind: 'agent', builtin: agent.builtin,
     type: agent.builtin ? eggCliLabel(eggData().cli) : canRunAgents ? eggCliLabel(agent.cli) : formatAgent(agent.provider),
-    model: agent.builtin ? eggData().model : agent.model,
-    icon: agent.builtin ? 'egg' : agent.cli === 'agy' ? 'agy' : agent.provider,
+    icon: agent.builtin ? 'egg' : agent.provider,
     pinnedAt: agent.pinned_at, body: agent.description, at: agent.updated_at,
     rules: bound('agent', agent.id),
-    run: !canChatBots && !agent.builtin && canRunAgents && (() => bound('agent', agent.id).length > 1
-      ? botRulesDialog('agent', agent) : openStudioAgent(agent, true)),
-    note: agent.builtin ? '' : [convHint('agent', agent.id), agent.reference_count + ' 个工作流引用'].filter(Boolean).join(' · '),
-    edit: canChatBots && (agent.builtin ? () => openEggCliSettings() : () => openStudioAgent(agent)),
-    action: () => agent.builtin ? openEggBot() : canChatBots ? openBotConversation('agent', agent)
+    note: agent.builtin ? '' : agent.reference_count + ' 个工作流引用',
+    action: () => agent.builtin ? openEggBot() : canChatBots ? openAgentConversation(agent)
       : canRunAgents ? openStudioAgent(agent) : editStudioAgent(agent)
   }));
-  return workflows.map(flow => ({
-    id: flow.id, title: flow.name, kind: '工作流', pinnedAt: flow.pinned_at,
+  const workflowCards = workflows.map(flow => ({
+    id: flow.id, title: flow.name, botKind: 'workflow', pinnedAt: flow.pinned_at,
     rules: bound('workflow', flow.id),
-    run: !canChatBots && model.desk.autoloop && (() => botRulesDialog('workflow', flow)),
-    type: flow.agentNodes.length ? flow.agentNodes.length + ' 个 Agent 引用' : '未配置 Agent',
+    type: flow.agentNodes.length ? (flow.graph?.nodes.length ?? flow.agentNodes.length) + ' 个 Agent 节点' : '未配置 Agent',
     body: flow.description || flow.agentNodes.map(agent => agent.name).join('、'),
-    note: convHint('workflow', flow.id),
-    at: flow.updated_at, edit: canChatBots && (() => editStudioWorkflow(flow, true)),
-    action: () => canChatBots ? openBotConversation('workflow', flow) : openWorkflow({ id: flow.id })
+    at: flow.updated_at,
+    action: () => canEditWorkflowGraph ? openWorkflowGraph(flow, false) : openWorkflow({ id: flow.id })
   }));
+  return [...agentCards, ...workflowCards];
 }
 
-async function runStudioCard(card, control) {
-  if (card.rules.length !== 1) { card.run(); return; }
-  const rule = card.rules[0];
-  control.disabled = true;
-  try {
-    const receipt = await api('/api/autoloop/action', { target: 'rule', action: 'run', id: rule.name, confirmed: true,
-      reason: '从工作室卡片运行' });
-    notify(card.title + (receipt.run ? ' 已入队 · 轮次 #' + receipt.run : ' 已提交'));
-  } catch (error) {
-    if (error instanceof TypeError || error.message.includes('未返回回执')) {
-      notify('无法确认是否已提交，请先查看原轮次。', true);
-      return;
-    }
-    notify(error.message, true);
-  }
-  control.disabled = false;
-}
-
-function renderStudioCard(card, kind, refreshCards) {
+function renderStudioCard(card, startsNewRow) {
+  const { botKind } = card;
   const pinned = Boolean(card.pinnedAt);
-  const label = (pinned ? '取消置顶 ' : '置顶 ') + card.title;
-  const pin = node('button', { id: 'studio-pin-' + card.id, class: 'studio-pin', type: 'button',
-    'aria-label': label, 'aria-pressed': String(pinned), title: label, onclick: async () => {
-      if (pin.disabled) return;
-      pin.disabled = true;
-      try {
-        const receipt = await api('/api/studio/pin', { id: card.id, kind, pinned: !pinned });
-        const studio = studioData();
-        const item = (kind === 'agent' ? studio.agents : studio.workflows).find(entry => entry.id === card.id);
-        if (item) item.pinned_at = receipt.pinned_at;
-        notify(receipt.pinned_at ? '已置顶' : '已取消置顶');
-        refreshCards(card.id);
-      } catch (error) { notify(error.message, true); }
-      finally { pin.disabled = false; }
-    } }, node('span', { 'aria-hidden': 'true' }, pinned ? '★' : '☆'), pinned ? '取消置顶' : '置顶');
-  const run = card.run && node('button', { type: 'button', class: 'button primary studio-run', 'aria-label': '运行 ' + card.title,
-    onclick: event => { if (!event.target.disabled) void runStudioCard(card, event.target); } }, '运行');
-  const edit = card.edit && node('button', { type: 'button', class: 'button secondary studio-edit', 'aria-label': '编辑 ' + card.title,
-    onclick: card.edit }, '编辑');
-  return node('article', { class: pinned ? 'studio-card is-pinned' : 'studio-card' },
-    node('button', { class: 'studio-card-open', type: 'button', 'data-studio-id': card.id, onclick: card.action },
-      node('span', { class: 'studio-card-head' }, kind === 'agent' ? botAvatar(card.icon, 'studio-card-icon')
+  function openCard() {
+    card.action();
+    if (dialog.open && !workflowDialog.open) dialog.addEventListener('close', () => {
+      document.getElementById('studio-card-' + card.id)?.focus();
+    }, { once: true });
+  }
+  return node('article', { class: 'studio-card' + (pinned ? ' is-pinned' : '') + (startsNewRow ? ' after-pinned' : '') },
+    node('button', { class: 'studio-card-open', id: 'studio-card-' + card.id, type: 'button', 'data-studio-id': card.id,
+      'aria-haspopup': 'dialog', onclick: openCard },
+      node('span', { class: 'studio-card-head' }, botKind === 'agent' ? botAvatar(card.icon, 'studio-card-icon')
         : node('span', { class: 'studio-card-icon workflow-icon', 'aria-hidden': 'true' }),
-        node('strong', {}, card.title)),
+        node('strong', {}, card.title), badge(botKind === 'agent' ? 'Agent' : '工作流', 'studio-type studio-type-' + botKind)),
       node('span', { class: 'studio-card-body' }, card.body),
-      node('span', { class: 'studio-card-tags' }, badge(card.kind, 'dim'), badge(card.type, 'dim'),
-        card.model && badge(card.model),
+      node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), badge(card.type, 'dim'),
         card.rules?.length > 0 && badge(card.rules.length === 1 ? card.rules[0].when.cron ?? '事件触发' : card.rules.length + ' 条规则'),
         pinned && node('span', { class: 'badge studio-pin-state' }, '已置顶')),
-      node('span', { class: 'studio-card-foot' }, card.at && date(card.at), card.note)),
-    node('div', { class: 'studio-card-actions' }, run, edit, pin));
+      node('span', { class: 'studio-card-foot' }, card.at && node('span', {}, date(card.at)), card.note && node('span', {}, card.note))),
+    !card.builtin && node('div', { class: 'studio-card-actions' },
+      button('删除', () => deleteStudioCard(card), 'danger')));
+}
+
+async function deleteStudioCard(card) {
+  const kindLabel = card.botKind === 'agent' ? 'Agent' : '工作流';
+  openDialog('删除' + kindLabel + '「' + card.title + '」', text('正在核对关联内容…'));
+  let impact;
+  try { impact = await api('/api/studio/delete-preview', { kind: card.botKind, id: card.id }); }
+  catch (error) { return showDialogError(error.message); }
+  const counts = { manualRuns: '手动任务', chatTurns: '会话轮次', runs: '工作流运行', nodeRecords: '节点运行记录' };
+  const history = Object.entries(impact.history).map(([key, n]) => (counts[key] ?? key) + ' ' + n).join(' · ');
+  const info = [
+    node('div', { class: 'stack delete-impact' },
+      impact.rules.length
+        ? [node('h4', {}, '将同时删除以下定时规则：'), impact.rules.map(rule => text(rule.name + ' · ' + (rule.when?.cron ?? (rule.when?.types ?? []).join('、'))))]
+        : [node('h4', {}, 'Autoloop 定时规则'), text('没有绑定规则')],
+      node('h4', {}, '引用它的工作流'),
+      impact.workflows.length ? impact.workflows.map(item => text('「' + item.name + '」')) : text(card.botKind === 'agent' ? '没有工作流引用' : '不适用'),
+      impact.references.length > 0 && [node('h4', {}, '它引用的全局 Agent（不会被删除）'), impact.references.map(name => text(name))],
+      node('h4', {}, '运行历史'), text(history || '无'),
+      text('删除前会把这条记录导出到 .local/deleted-bots/，运行记录保留。'))];
+  if (impact.blockers.length) {
+    openDialog('不能删除「' + impact.name + '」', ...info,
+      node('div', { class: 'callout warning' }, node('strong', {}, '暂时不能删除：'), impact.blockers.map(item => text(item))));
+    return;
+  }
+  openDialog('删除' + kindLabel + '「' + impact.name + '」', ...info,
+    dialogForm('确认删除', [confirmByName('confirmName', impact.name, '再输入一遍名称「' + impact.name + '」以确认')], async form => {
+      if (form.get('confirmName') !== impact.name) throw new Error('输入的名称不一致');
+      const result = await api('/api/studio/delete-card', { kind: card.botKind, id: card.id, confirmName: form.get('confirmName'), confirmed: true });
+      await saved('已删除「' + result.name + '」，备份在 ' + result.backup);
+    }));
+}
+
+function drawStudioCards(gallery) {
+  const term = model.studioSearch.trim().toLocaleLowerCase();
+  const kind = model.studioKind;
+  const all = studioCards().filter(card => kind === 'all' || card.botKind === kind);
+  const cards = all.filter(card => !term || (card.title + ' ' + card.body).toLocaleLowerCase().includes(term));
+  cards.sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '')
+    || (model.studioSort === 'name' ? a.title.localeCompare(b.title, 'zh-CN') : (b.at ?? '').localeCompare(a.at ?? '')));
+  if (!cards.length) {
+    gallery.replaceChildren(node('div', { class: 'studio-empty' },
+      node('h2', {}, all.length ? '没有匹配的记录' : { all: '还没有 Bot', agent: '还没有全局 Agent', workflow: '还没有自建工作流' }[kind])));
+    return;
+  }
+  gallery.replaceChildren(...cards.map((card, i) => renderStudioCard(card, !card.pinnedAt && Boolean(cards[i - 1]?.pinnedAt))));
 }
 
 function overview() {
   const gallery = node('div', { id: 'studio-gallery', class: 'studio-gallery', 'aria-label': '工作室卡片' });
-  const kind = model.studioKind;
   const sort = select([['recent', '最近更新'], ['name', '名称']], model.studioSort, { 'aria-label': '卡片排序' });
-  const isAgent = model.studioKind === 'agent';
   const search = input('studio-search', { type: 'search', class: 'studio-search', 'aria-label': '搜索工作室',
-    placeholder: isAgent ? '搜索全局 Agent' : '搜索自建工作流' });
+    placeholder: '搜索 Bot' });
   search.value = model.studioSearch;
-  function refreshCards(id) {
-    if (document.getElementById('studio-gallery') === gallery) {
-      drawCards();
-      document.getElementById('studio-pin-' + id)?.focus();
-    } else if (route().page === 'overview' && model.studioKind === kind) {
-      render();
-    }
-  }
-  function drawCards() {
-    const term = model.studioSearch.trim().toLocaleLowerCase();
-    const all = studioCards();
-    const cards = all.filter(card => !term || (card.title + ' ' + card.body).toLocaleLowerCase().includes(term));
-    cards.sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '')
-      || (model.studioSort === 'name' ? a.title.localeCompare(b.title, 'zh-CN') : (b.at ?? '').localeCompare(a.at ?? '')));
-    if (!cards.length) {
-      gallery.replaceChildren(node('div', { class: 'studio-empty' },
-        node('h2', {}, all.length ? '没有匹配的记录' : isAgent ? '还没有全局 Agent' : '还没有自建工作流'),
-        !all.length && text(isAgent ? '创建后可在多个工作流里引用。' : '创建工作流后可从全局 Agent 库选择节点。')));
-      return;
-    }
-    gallery.replaceChildren(...cards.map(card => renderStudioCard(card, kind, refreshCards)));
-  }
   for (const [control, state] of [[sort, 'studioSort'], [search, 'studioSearch']])
-    control.addEventListener(control === search ? 'input' : 'change', () => { model[state] = control.value; drawCards(); });
-  drawCards();
-  const counts = { agent: studioData().agents.length, workflow: studioData().workflows.length };
-  const tab = (id, title) => node('button', { type: 'button', class: 'studio-tab', 'data-studio-kind': id,
+    control.addEventListener(control === search ? 'input' : 'change', () => { model[state] = control.value; drawStudioCards(gallery); });
+  drawStudioCards(gallery);
+  const types = [['all', '全部'], ['agent', 'Agent'], ['workflow', '工作流']];
+  const tabs = types.map(([id, title]) => node('button', { type: 'button', class: 'studio-tab', 'data-studio-kind': id,
     'aria-pressed': String(model.studioKind === id), onclick: () => {
       if (model.studioKind === id) return;
       model.studioKind = id;
-      model.studioSearch = '';
-      render();
-    } }, title, node('span', { class: 'tab-count' }, counts[id]));
+      for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.getAttribute('data-studio-kind') === id));
+      drawStudioCards(gallery);
+    } }, title));
   return [
     heading('工作室', '', button('新建 Bot', newStudioProject, 'primary')),
-    node('div', { class: 'studio-navigation' }, node('div', { class: 'studio-tabs', 'aria-label': '工作室分类' },
-      tab('workflow', '工作流'), tab('agent', 'Agent')),
+    node('div', { class: 'studio-navigation' }, node('div', { class: 'studio-tabs', role: 'group', 'aria-label': '筛选 Bot 类型' }, tabs),
       node('div', { class: 'studio-utilities' }, text('内置工具'),
         node('button', { type: 'button', class: 'button secondary', id: 'builtin-query', onclick: () => openWorkflow() }, '统一询问'),
         button('目录规划下发', dispatchDialog), node('a', { href: '#directories' }, '管理工作目录'))),
@@ -1247,55 +1877,15 @@ function overview() {
   ];
 }
 function inbox() {
-  const all = model.desk.reports;
-  const unreadReports = all.filter(r => !r.read_at);
-  const decisionCount = all.filter(r => r.kind === 'decision' && !r.answered_at).length;
-  const blockedCount = all.filter(r => r.kind === 'blocked').length;
-  const finishedCount = all.filter(r => r.kind === 'finished').length;
-  const listBox = node('div', { class: 'list detail' });
+  const visible = model.desk.reports.filter(r => (!model.reportKind || r.kind === model.reportKind) && (!model.unreadOnly || !r.read_at));
   const kind = select([['', '全部类型'], ...Object.entries(kinds)], model.reportKind, { 'aria-label': '筛选汇报类型' });
-  const search = input('reportSearch', { type: 'search', class: 'filter-search', 'aria-label': '搜索汇报', placeholder: '搜索标题、项目或内容…' });
-  search.value = model.reportSearch;
+  kind.addEventListener('change', () => { model.reportKind = kind.value; render(); });
   const unread = input('unread', { type: 'checkbox', checked: model.unreadOnly, onchange: e => {
     model.unreadOnly = e.target.checked; render();
   } });
-  function refreshList() {
-    const term = model.reportSearch.trim().toLocaleLowerCase();
-    const visible = all.filter(r => (!model.reportKind || r.kind === model.reportKind)
-      && (!model.unreadOnly || !r.read_at)
-      && (!term || [r.title, r.body, r.project, r.task, formatAgent(r.agent)].filter(Boolean).join(' ').toLocaleLowerCase().includes(term)));
-    listBox.replaceChildren(...(visible.length ? visible.map(reportRow) : [empty('没有符合条件的汇报。')]));
-  }
-  kind.addEventListener('change', () => { model.reportKind = kind.value; render(); });
-  search.addEventListener('input', () => { model.reportSearch = search.value; refreshList(); });
-  refreshList();
-
-  const kpiTile = (label, value, active, tone, onclick) => node('button', {
-    type: 'button',
-    class: 'kpi-card' + (active ? ' is-active' : '') + (tone ? ' is-' + tone : ''),
-    'aria-pressed': String(active),
-    onclick
-  }, node('span', { class: 'kpi-label' }, label), node('strong', { class: 'kpi-value' }, value));
-
-  const triage = node('div', { class: 'kpi-strip', 'aria-label': '汇报快速筛选' },
-    kpiTile('全部汇报', all.length, !model.reportKind && !model.unreadOnly, '', () => { model.reportKind = ''; model.unreadOnly = false; render(); }),
-    kpiTile('未读', unreadReports.length, model.unreadOnly && !model.reportKind, unreadReports.length ? 'accent' : '', () => { model.reportKind = ''; model.unreadOnly = !model.unreadOnly; render(); }),
-    kpiTile('待决定', decisionCount, model.reportKind === 'decision', decisionCount ? 'warning' : '', () => { model.reportKind = model.reportKind === 'decision' ? '' : 'decision'; model.unreadOnly = false; render(); }),
-    kpiTile('阻塞', blockedCount, model.reportKind === 'blocked', blockedCount ? 'danger' : '', () => { model.reportKind = model.reportKind === 'blocked' ? '' : 'blocked'; model.unreadOnly = false; render(); }),
-    kpiTile('结束汇报', finishedCount, model.reportKind === 'finished', 'success', () => { model.reportKind = model.reportKind === 'finished' ? '' : 'finished'; model.unreadOnly = false; render(); }));
-
-  const markAllBtn = unreadReports.length > 0 && button('全部标为已读', async event => {
-    const btn = event.target;
-    btn.disabled = true;
-    try {
-      await Promise.all(unreadReports.map(r => api('/api/reports/read', { id: r.id })));
-      await load(); render(); notify('已将 ' + unreadReports.length + ' 条汇报标为已读');
-    } catch (error) { notify(error.message, true); btn.disabled = false; }
-  });
-  return [heading('汇报收件箱', '同一轮的阶段进展合并展示，点开可查看完整时间线', markAllBtn),
-    triage,
-    panel('汇报', node('div', { class: 'filters' }, search, kind, node('label', { class: 'checkline' }, unread, '只看未读')),
-      listBox)];
+  return [heading('汇报收件箱', '同一轮的阶段进展合并展示，点开可查看完整时间线'),
+    panel('汇报', node('div', { class: 'filters' }, kind, node('label', { class: 'checkline' }, unread, '只看未读')),
+      node('div', { class: 'list detail' }, visible.length ? visible.map(reportRow) : empty('没有符合条件的汇报。')))];
 }
 function taskRow(task) {
   const ctrl = select(Object.entries(statuses), task.state, { 'aria-label': '状态：' + task.title });
@@ -1314,34 +1904,14 @@ function directoriesPage(id) {
   const selected = projects.find(project => project.id === id);
   if (selected) {
     const local = tasks.filter(t => t.project_id === id), agentReports = model.desk.reports.filter(r => r.project_id === id);
-    const pendingCount = local.filter(t => t.state !== 'done').length;
-    const doneCount = local.filter(t => t.state === 'done').length;
-    const filteredTasks = model.dirTaskFilter ? local.filter(t => t.state === model.dirTaskFilter) : local;
-    const taskFilters = node('div', { class: 'filter-pills', role: 'group', 'aria-label': '按状态筛选任务' },
-      [['', '全部 (' + local.length + ')'], ...Object.entries(statuses).map(([key, label]) => [key, label])]
-        .map(([key, label]) => node('button', {
-          type: 'button',
-          class: 'chat-filter-pill',
-          'aria-pressed': String(model.dirTaskFilter === key),
-          onclick: () => { model.dirTaskFilter = key; render(); }
-        }, label)));
-    const stats = node('div', { class: 'kpi-strip compact' },
-      node('div', { class: 'kpi-card static' + (pendingCount ? ' is-warning' : '') }, node('span', { class: 'kpi-label' }, '待处理任务'), node('strong', { class: 'kpi-value' }, pendingCount)),
-      node('div', { class: 'kpi-card static is-success' }, node('span', { class: 'kpi-label' }, '已完成任务'), node('strong', { class: 'kpi-value' }, doneCount)),
-      node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '关联会话'), node('strong', { class: 'kpi-value' }, selected.links.length)),
-      node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '目录汇报'), node('strong', { class: 'kpi-value' }, agentReports.length)));
     return [
-      heading(selected.name, selected.cwd,
-        button('复制路径', event => copyText(selected.cwd, event.target)),
-        button('新建任务', () => taskDialog(id), 'primary')),
-      stats,
+      heading(selected.name, selected.cwd, button('新建任务', () => taskDialog(id), 'primary')),
       node('div', { class: 'columns' }, node('div', { class: 'stack' },
-        panel('目录规划', local.length > 0 && taskFilters,
-          filteredTasks.length ? filteredTasks.map(taskRow) : empty(local.length ? '该状态下没有任务。' : '还没有与该目录关联的任务。')),
+        panel('目录规划', local.length ? local.map(taskRow) : empty('还没有与该目录关联的任务。')),
         panel('目录汇报', agentReports.length ? agentReports.map(reportRow) : empty('还没有与该目录关联的汇报。'))),
       panel('关联会话', selected.links.length ? selected.links.slice(0, 25).map(link => row(
         flex(node('h3', { class: 'wrap' }, link.title), badge(formatAgent(link.agent), 'dim')),
-        text(link.observed_at ? '活动记录 ' + date(link.observed_at) + ' · ' + formatRelative(link.observed_at) : '登记记录 · 活动时间未核实'))) : empty('同步来源后查看会话。')))
+        text(link.observed_at ? '活动记录 ' + date(link.observed_at) : '登记记录 · 活动时间未核实'))) : empty('同步来源后查看会话。')))
     ];
   }
   const cards = node('div', { class: 'project-gallery', 'aria-label': '本机工作目录' });
@@ -1375,86 +1945,17 @@ function directoriesPage(id) {
 function dispatchPage() {
   return [heading('下发记录', '查看每个目标的规划或通知回执', button('新建下发', dispatchDialog, 'primary')),
     panel('最近下发', model.desk.dispatches.length ? model.desk.dispatches.map(result => row(
-      flex(node('h3', {}, result.title), badge(result.action === 'plan' ? '目录规划' : '原会话通知', result.action === 'notify' ? 'accent' : 'dim')),
-      text(date(result.created_at) + (formatRelative(result.created_at) ? ' · ' + formatRelative(result.created_at) : '')),
-      node('div', { class: 'dispatch-targets' }, result.targets.map(target => node('div', { class: 'dispatch-target' },
-        node('strong', {}, target.project),
-        badge(targetStates[target.state] ?? target.state, targetTones[target.state] ?? 'dim'),
-        target.receipt && target.state !== 'queued' && node('span', { class: 'muted' }, target.receipt))))))
+      flex(node('h3', {}, result.title), badge(result.action === 'plan' ? '目录规划' : '原会话通知')),
+      text(date(result.created_at)), result.targets.map(target => text(target.project + ' · ' + targetStates[target.state]
+        + (target.receipt && target.state !== 'queued' ? ' · ' + target.receipt : '')))))
       : empty('还没有下发。'))];
 }
 
-function openConversationBySummary(item) {
-  const pool = item.bot_kind === 'workflow' ? studioData().workflows : studioData().agents;
-  const bot = pool.find(entry => entry.id === item.bot_id);
-  if (!bot) { notify('该 Bot 已被删除或不可用', true); return; }
-  if (bot.builtin) { openEggBot(); return; }
-  openBotConversation(item.bot_kind, bot);
-}
-
 function runsPage() {
-  const queryBox = node('div', { class: 'list' });
-  const convBox = node('div', { class: 'stack' });
-  const search = input('runsSearch', { type: 'search', class: 'filter-search wide', 'aria-label': '搜索历史记录', placeholder: '搜索统一询问或 Bot 会话内容…' });
-  search.value = model.runsSearch;
-  const conversations = model.desk.conversations ?? [];
-
-  function refreshHistory() {
-    const term = model.runsSearch.trim().toLocaleLowerCase();
-    const matchedQueries = model.desk.queries.filter(run => !term
-      || [run.input, run.workflow_name].filter(Boolean).join(' ').toLocaleLowerCase().includes(term));
-    queryBox.replaceChildren(...(matchedQueries.length ? matchedQueries.map(run => row(
-      flex(node('h3', {}, linkButton(run.input, () => restoreQuery(run.id))), text(date(run.created_at))),
-      badge(run.workflow_name ?? '统一询问', 'dim')))
-      : [empty(model.desk.queries.length ? '没有匹配的统一询问记录。' : '工作室发起的询问会显示在这里。')]));
-
-    const matchedConvs = conversations.filter(item => !term
-      || [item.bot_name, item.last_prompt, item.last_output, item.model, eggCliLabel(item.cli)].filter(Boolean).join(' ').toLocaleLowerCase().includes(term));
-    if (!matchedConvs.length) {
-      convBox.replaceChildren(empty(conversations.length ? '没有匹配的 Bot 会话历史。' : '还没有 Bot 对话记录，点击任意 Agent 或工作流发起会话后会自动汇总到这里。'));
-      return;
-    }
-    const groups = new Map();
-    for (const item of matchedConvs) {
-      const bucket = dayBucket(item.last_at);
-      const group = groups.get(bucket.key) ?? { label: bucket.label, items: [] };
-      group.items.push(item);
-      groups.set(bucket.key, group);
-    }
-    const sections = [];
-    for (const group of groups.values()) {
-      sections.push(node('div', { class: 'history-group' },
-        node('div', { class: 'history-group-label' }, group.label),
-        node('div', { class: 'conv-history-grid' }, group.items.map(item => {
-          const icon = item.bot_kind === 'workflow' ? 'workflow' : item.cli === 'agy' ? 'agy' : item.cli === 'dsh' ? 'dsh' : 'codex';
-          const preview = item.last_prompt || item.last_output || '暂无预览';
-          const stateTone = item.last_state === 'failed' || item.last_state === 'interrupted' ? 'fail'
-            : ['running', 'queued', 'claimed'].includes(item.last_state) ? 'warning' : 'dim';
-          return node('button', { type: 'button', class: 'conv-history-card', onclick: () => openConversationBySummary(item) },
-            node('div', { class: 'conv-history-head' },
-              icon === 'workflow' ? node('span', { class: 'conv-wf-icon', 'aria-hidden': 'true' }, 'WF')
-                : node('span', { class: 'bot-avatar conv-avatar avatar-' + icon, 'aria-hidden': 'true' }),
-              node('div', { class: 'conv-history-title' },
-                node('strong', {}, item.bot_name),
-                node('div', { class: 'conv-history-badges' },
-                  badge(item.bot_kind === 'workflow' ? '工作流' : eggCliLabel(item.cli), 'dim'),
-                  item.model && badge(item.model),
-                  badge(item.turns + ' 轮记录', stateTone))),
-              node('span', { class: 'conv-history-time' }, formatRelative(item.last_at) || date(item.last_at))),
-            node('p', { class: 'conv-history-preview' }, preview));
-        }))));
-    }
-    convBox.replaceChildren(...sections);
-  }
-  search.addEventListener('input', () => { model.runsSearch = search.value; refreshHistory(); });
-  refreshHistory();
-
-  return [
-    heading('历史中心', '回溯统一询问快照与全部 Bot 的近期多轮会话记录'),
-    node('div', { class: 'gallery-controls' }, search),
-    panel('统一询问', queryBox),
-    panel('Bot 会话历史', convBox)
-  ];
+  return [heading('轮次记录', '打开一轮查询，查看当时记录的结果与来源'),
+    panel('统一询问', model.desk.queries.length ? node('div', { class: 'list' }, model.desk.queries.map(run => row(
+      flex(node('h3', {}, linkButton(run.input, () => restoreQuery(run.id))), text(date(run.created_at))), badge(run.workflow_name ?? '统一询问', 'dim'))))
+      : empty('工作室发起的询问会显示在这里。'))];
 }
 
 const autoEndpoint = '/api/autoloop';
@@ -1467,30 +1968,6 @@ async function loadAutoloop() {
   try { model.automation = await api(autoEndpoint); }
   catch (error) { model.automation = { online: false, note: error.message }; }
   if (route().page === 'autoloop') render();
-}
-
-function describeCron(expr) {
-  const textExpr = expr.trim();
-  const presets = {
-    '0 * * * *': '每小时整点执行（北京时间）',
-    '*/30 * * * *': '每隔 30 分钟执行（北京时间）',
-    '*/15 * * * *': '每隔 15 分钟执行（北京时间）',
-    '0 9 * * *': '每天 09:00 执行（北京时间）',
-    '0 21 * * *': '每天 21:00 执行（北京时间）',
-    '0 9 * * 1-5': '工作日（周一至周五）09:00 执行（北京时间）',
-    '0 9 * * 1': '每周一 09:00 执行（北京时间）'
-  };
-  if (presets[textExpr]) return presets[textExpr];
-  const parts = textExpr.split(/\s+/);
-  if (parts.length !== 5) return '标准 5 段 Cron：分 时 日 月 周（北京时间）';
-  const [m, h, dom, mon, dow] = parts;
-  if (/^\d+$/.test(m) && /^\d+$/.test(h) && dom === '*' && mon === '*') {
-    const timeStr = h.padStart(2, '0') + ':' + m.padStart(2, '0');
-    if (dow === '*') return '每天 ' + timeStr + ' 执行（北京时间）';
-    if (dow === '1-5') return '工作日（周一至周五）' + timeStr + ' 执行（北京时间）';
-    return '按周计划（周 ' + dow + '）' + timeStr + ' 执行（北京时间）';
-  }
-  return '自定义 5 段 Cron 计划（北京时间）';
 }
 
 function editAutoRule(rule, preset) {
@@ -1506,24 +1983,11 @@ function editAutoRule(rule, preset) {
   const trigger = select([['cron', '定时'], ['event', '事件']], rule?.when?.source ? 'event' : 'cron', { name: 'trigger' });
   const cron = input('cron', { maxlength: 80, placeholder: '0 * * * *' });
   cron.value = rule?.when?.cron ?? '0 * * * *';
-  const cronHint = text(describeCron(cron.value));
-  cron.addEventListener('input', () => { cronHint.textContent = describeCron(cron.value); });
-  const cronPresets = [
-    ['每小时', '0 * * * *'], ['每天 09:00', '0 9 * * *'], ['每天 21:00', '0 21 * * *'],
-    ['工作日 09:00', '0 9 * * 1-5'], ['每周一 09:00', '0 9 * * 1'], ['每 30 分钟', '*/30 * * * *']
-  ];
   const sources = configuration?.sources ?? ['local'];
   const source = select(sources.map(id => [id, id === 'local' ? '工作台' : id]), rule?.when?.source ?? 'local', { name: 'source' });
   const types = input('types', { placeholder: '例如 topic.new 或 topic.*' });
   types.value = rule?.when?.types?.join(', ') ?? '';
-  const cronField = node('div', { class: 'stack cron-group' },
-    field('Cron 表达式', cron),
-    cronHint,
-    node('div', { class: 'query-examples', 'aria-label': '常用定时预设' },
-      cronPresets.map(([label, expr]) => node('button', { type: 'button', class: 'chip', onclick: () => {
-        cron.value = expr;
-        cronHint.textContent = describeCron(expr);
-      } }, label))));
+  const cronField = field('Cron 表达式', cron);
   const eventFields = node('div', { class: 'stack' }, field('事件来源', source), field('事件类型，多个用逗号分隔', types));
   function updateTrigger() {
     cronField.hidden = trigger.value !== 'cron';
@@ -1572,7 +2036,11 @@ async function botRulesDialog(kind, bot) {
     const bound = (snapshot.configuration?.rules ?? []).filter(rule => rule.botKind === kind && rule.botId === bot.id);
     const lines = new Map((snapshot.state?.lines ?? []).map(line => [line.name, line]));
     function remove() {
-      confirmDeleteBot(kind, bot, bound.length);
+      openDialog('删除 Bot', dialogForm('确认删除', [text('删除「' + bot.name + '」及绑定的 ' + bound.length + ' 条规则。运行记录保留。')], async () => {
+        const result = await api('/api/studio/delete', { kind, id: bot.id, confirmed: true });
+        if (kind === 'workflow') workflowDialog.close();
+        await saved('已删除 Bot 和 ' + result.removedRules.length + ' 条绑定规则');
+      }));
     }
     openDialog(title,
       bound.length ? node('div', { class: 'list' }, bound.map(rule => {
@@ -1585,8 +2053,8 @@ async function botRulesDialog(kind, bot) {
           node('div', { class: 'actions' }, button('编辑规则', () => editAutoRule(rule, kind + '/' + bot.id)),
             recent && button('查看轮次', () => autoloopWhy(recent.id)),
             line && button(line.paused ? '恢复' : '暂停', () => autocontrol('rule', line.paused ? 'resume' : 'pause', rule.name, rule.name)),
-            line && !line.paused && (studioData().canChatBots
-              ? button('打开会话', () => openBotConversation(kind, bot, rule.name))
+            line && !line.paused && (kind === 'workflow' ? button('打开画布', () => openWorkflowGraph(bot, false)) : studioData().canChatBots
+              ? button('打开会话', () => openAgentConversation(bot, rule.name))
               : button('立即运行', () => autocontrol('rule', 'run', rule.name, rule.name)))));
       })) : empty('这个 Bot 还没有绑定规则。'),
       node('div', { class: 'actions' }, button('绑定规则', () => editAutoRule(null, kind + '/' + bot.id), 'primary'),
@@ -1625,7 +2093,7 @@ function autocontrol(target, action, id, caption, card) {
 }
 
 function sendAutoEvent() {
-  const id = newId();
+  const id = crypto.randomUUID();
   openDialog('发送工作台事件', dialogForm('确认发送', [
     field('事件类型', input('type', { required: true, maxlength: 64, placeholder: 'topic.new' })),
     field('事项标识（可选）', input('subject', { maxlength: 100 })),
@@ -1656,21 +2124,20 @@ async function autoloopWhy(id) {
   try {
     const facts = await api(autoEndpoint + '/run?id=' + id);
     if (dialog.open && $('#dialog-title').textContent === title) {
-      const jsonText = JSON.stringify(facts, null, 2);
-      openDialog(title,
-        node('div', { class: 'actions' }, button('复制 JSON', event => copyText(jsonText, event.target))),
-        node('pre', { class: 'preline auto-facts' }, jsonText));
+      const { cliInvocation, ...why } = facts && typeof facts === 'object' && !Array.isArray(facts) ? facts : { value: facts };
+      openDialog(title, node('div', { class: 'auto-facts-wrap' },
+        cliInvocation && cliInvocationView(cliInvocation, 'auto/' + id),
+        more('auto-facts/' + id, '执行事实', 'JSON', node('pre', { class: 'preline auto-facts' }, JSON.stringify(why, null, 2)))));
     }
   } catch (error) { showDialogError(error.message); }
 }
 
 function autoRunRow(run) {
-  const tone = run.stopping ? 'warning' : run.state === 'done' ? 'success'
-    : ['failed', 'unknown'].includes(run.state) ? 'fail' : ['queued', 'claimed'].includes(run.state) ? 'warning' : 'dim';
+  const words = run.summary || run.error;
   return row(flex(node('h3', {}, linkButton('#' + run.id + ' · ' + run.rule, () => autoloopWhy(run.id))),
-    badge(run.stopping ? '正在终止' : autoRunState[run.state] ?? run.state, tone)),
-  text(run.agent + ' · ' + date(run.createdAt) + (formatRelative(run.createdAt) ? ' · ' + formatRelative(run.createdAt) : '')),
-  (run.summary || run.error) && text(run.summary || run.error),
+    badge(run.stopping ? '正在终止' : autoRunState[run.state] ?? run.state)),
+  text(date(run.createdAt)),
+  words && fold('auto-run/' + run.id, '', words, node('div', {}, text(run.agent, 'muted wrap'), text(words, 'preline'))),
   ['queued', 'claimed', 'unknown'].includes(run.state) && !run.stopping && button('终止', () => autocontrol('run', 'cancel', run.id, run.rule)));
 }
 
@@ -1683,71 +2150,36 @@ function autoloopPage() {
   const runtimeRules = state?.lines ?? [];
   const byName = new Map(configured.map(rule => [rule.name, rule]));
   const linesByName = new Map(runtimeRules.map(line => [line.name, line]));
-  const allNames = Array.from(new Set([...byName.keys(), ...linesByName.keys()]));
-  const activeCount = runtimeRules.filter(line => !line.paused).length;
-  const pausedCount = runtimeRules.filter(line => line.paused).length;
-  const rules = allNames.map(name => {
+  const rules = Array.from(new Set([...byName.keys(), ...linesByName.keys()])).map(name => {
     const rule = byName.get(name), line = linesByName.get(name);
     const bot = [...studioData().agents, ...studioData().workflows].find(item => item.id === rule?.botId);
-    const cronExpr = rule?.when?.cron ?? line?.every;
-    const triggerText = cronExpr ? cronExpr + ' · ' + describeCron(cronExpr) : (rule?.when?.types ?? line?.types ?? []).join(', ');
+    const trigger = rule?.when?.cron ?? line?.every ?? (rule?.when?.types ?? line?.types ?? []).join(', ');
     const actions = [rule?.botId && button('编辑', () => editAutoRule(rule)),
       line && button('历史', () => autoloopHistory(name)),
       online && line && button(line.paused ? '恢复' : '暂停', () => autocontrol('rule', line.paused ? 'resume' : 'pause', name, name)),
-      online && line && !line.paused && (studioData().canChatBots && bot
-        ? button('打开会话', () => openBotConversation(rule.botKind, bot, name))
+      online && line && !line.paused && (rule?.botKind === 'workflow' && bot ? button('打开画布', () => openWorkflowGraph(bot, false)) : studioData().canChatBots && bot
+        ? button('打开会话', () => openAgentConversation(bot, name))
         : button('立即运行', () => autocontrol('rule', 'run', name, name))),
       online && line && !line.paused && line.source !== 'schedule' && button('补跑事件', () => autocontrol('rule', 'replay', name, name, model.resumedRules.get(name)))];
-    return row(flex(node('h3', {}, name), badge(line?.paused ? '已暂停' : line ? '已加载' : '已保存', line?.paused ? 'warning' : line ? 'success' : 'dim')),
-      text((bot?.name ?? line?.agent ?? 'Bot') + ' · ' + triggerText),
-      line?.next && text('下次运行 ' + date(line.next) + (formatRelative(line.next) ? '（' + formatRelative(line.next) + '）' : '')),
-      line?.paused?.until && text('恢复时间 ' + date(line.paused.until)),
+    return row(flex(node('h3', {}, name), badge(line?.paused ? '已暂停' : line ? '已加载' : '已保存')),
+      text((bot?.name ?? line?.agent ?? 'Bot') + ' · ' + trigger),
+      line?.next && text('下次运行 ' + date(line.next)), line?.paused?.until && text('恢复时间 ' + date(line.paused.until)),
       node('div', { class: 'actions' }, actions));
   });
   const cards = state?.cards ?? [];
   const cardRows = cards.map(card => row(flex(node('h3', {}, card.title), badge(card.kind === 'ask' ? '待决定' : '通知')),
-    text(card.text), node('div', { class: 'actions' },
+    card.text && fold('auto-card/' + card.id, '', card.text, text(card.text, 'preline')), node('div', { class: 'actions' },
       card.kind === 'ask' && button('答复', () => autocontrol('card', 'answer', card.id, card.title, card)),
       !card.fyi && button('结案', () => autocontrol('card', 'resolve', card.id, card.title, card)))));
-  const allRuns = state?.runs ?? [];
-  const runFilters = [['', '全部'], ['done', '已完成'], ['active', '进行中'], ['failed', '失败']];
-  const filteredRuns = allRuns.filter(run => {
-    if (!model.autoRunFilter) return true;
-    if (model.autoRunFilter === 'done') return run.state === 'done' || run.state === 'nothing';
-    if (model.autoRunFilter === 'active') return ['queued', 'claimed'].includes(run.state);
-    if (model.autoRunFilter === 'failed') return ['failed', 'unknown'].includes(run.state);
-    return true;
-  });
-  const runFilterBar = allRuns.length > 0 && node('div', { class: 'filter-pills', role: 'group', 'aria-label': '筛选轮次状态' },
-    runFilters.map(([id, label]) => node('button', {
-      type: 'button', class: 'chat-filter-pill', 'aria-pressed': String(model.autoRunFilter === id),
-      onclick: () => { model.autoRunFilter = id; render(); }
-    }, label)));
-  const kpis = online && node('div', { class: 'kpi-strip compact' },
-    node('div', { class: 'kpi-card static is-success' },
-      node('span', { class: 'kpi-label' }, '运行中规则'),
-      node('strong', { class: 'kpi-value' }, activeCount + ' / ' + allNames.length),
-      pausedCount > 0 && node('span', { class: 'kpi-sub' }, pausedCount + ' 条已暂停')),
-    node('div', { class: 'kpi-card static' },
-      node('span', { class: 'kpi-label' }, '今日执行轮次'),
-      node('strong', { class: 'kpi-value' }, state.spending?.today?.rounds ?? 0)),
-    node('div', { class: 'kpi-card static' },
-      node('span', { class: 'kpi-label' }, '今日 Token'),
-      node('strong', { class: 'kpi-value' }, state.spending?.today?.tokens ?? 0)),
-    node('div', { class: 'kpi-card static' + (cards.length ? ' is-warning' : '') },
-      node('span', { class: 'kpi-label' }, '待处理卡片'),
-      node('strong', { class: 'kpi-value' }, cards.length)));
   const inventory = (title, items, detail) => node('details', { class: 'row' }, node('summary', {}, title + ' · ' + (items?.length ?? 0)),
     items?.map(item => text(detail(item))));
   return [heading('自动化', online ? 'Autoloop 在线 · ' + state.timezone : note,
     button('刷新', loadAutoloop), online && button('发送事件', sendAutoEvent),
     (studioData().agents.some(agent => !agent.builtin) || studioData().workflows.length > 0) && button('新建规则', () => editAutoRule(), 'primary')),
-  kpis,
   node('div', { class: 'stack' },
     cards.length > 0 && panel('待决定与通知', cardRows),
     panel('规则', rules.length ? node('div', { class: 'list' }, rules) : empty('还没有规则。可以用 Egg Bot 创建带定时的 Agent。')),
-    online && panel('近期轮次', runFilterBar,
-      filteredRuns.length ? node('div', { class: 'list' }, filteredRuns.slice(0, 12).map(autoRunRow)) : empty('没有符合条件的执行轮次'),
+    online && panel('近期轮次', state.runs?.length ? node('div', { class: 'list' }, state.runs.slice(0, 12).map(autoRunRow)) : empty('还没有执行轮次'),
       button('全部轮次', () => autoloopHistory())),
     online && panel('接入与运行状态',
       state.spending?.today && text('今日已完成轮次 ' + state.spending.today.rounds + ' · 已上报 Token ' + state.spending.today.tokens
@@ -1759,6 +2191,144 @@ function autoloopPage() {
       inventory('外部定时', state.elsewhere, item => item.name + ' · ' + item.where + ' · ' + date(item.next)),
       inventory('已跳过的事件', state.skipped, item => item.type + ' · ' + item.rules.join('、')),
       inventory('未匹配的事件', state.unrouted, item => item.type + ' · ' + (item.summary || item.subject))))];
+}
+
+const pluginStates = { ok: ['可用', ''], disabled: ['已停用', 'dim'], error: ['异常', 'warning'] };
+const shortDigest = value => value ? value.slice(0, 12) + '…' : '无';
+async function pluginApi(path, payload) {
+  const options = payload === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
+  const response = await fetch('.' + path, options);
+  const json = await response.json();
+  if (!response.ok) throw Object.assign(new Error(json.error ?? '请求失败'), { status: response.status, usedBy: json.usedBy });
+  return json;
+}
+async function loadPlugins() {
+  try { model.plugins = (await pluginApi('/api/plugins')).plugins; model.pluginError = ''; }
+  catch (error) { model.plugins = model.plugins ?? []; model.pluginError = error.message; }
+  if (route().page === 'plugins') render();
+}
+const usageLines = users => users.map(item => text((item.kind === 'workflow' ? '工作流「' + item.name + '」节点 ' + item.node : 'Agent「' + item.name + '」') + ' · ' + item.toolId));
+function permissionList(p) {
+  const list = (label, values) => text(label + '：' + (values.length ? values.join('；') : '无'), 'preline');
+  return node('div', { class: 'plugin-permissions' }, list('读', p.read), list('写', p.write),
+    list('联网', p.network.length ? p.network.map(h => h + (p.networkNote ? '（' + p.networkNote + '）' : '')) : []),
+    list('子进程', p.spawn));
+}
+function pluginToolView(tool) {
+  const ioLine = (item, kind) => text((kind === 'in' ? '入 ' : '出 ') + item.name + ' · ' + item.type + (item.required ? ' · 必填' : ' · 可选')
+    + (item.maxChars ? ' · ≤' + item.maxChars + ' 字' : '') + (item.source && item.source !== 'any' ? ' · 来源 ' + item.source : '')
+    + (item.description ? ' — ' + item.description : ''));
+  return node('details', { class: 'row plugin-tool' }, node('summary', {}, tool.id + ' · ' + tool.name + ' · ' + (tool.sideEffect ?? '未声明副作用')),
+    tool.description && text(tool.description),
+    text('超时 ' + Math.round(tool.timeoutMs / 1000) + ' 秒' + (tool.concurrency ? ' · 并发 ' + tool.concurrency : '') + (tool.idempotency ? ' · 幂等 ' + tool.idempotency : '')),
+    node('h4', {}, '输入'), tool.inputs.length ? tool.inputs.map(i => ioLine(i, 'in')) : text('无'),
+    node('h4', {}, '输出'), tool.outputs.map(o => ioLine(o, 'out')),
+    node('h4', {}, '权限（声明，事后检查）'), permissionList(tool.permissions));
+}
+function packageView(pkg, folded = false) {
+  const facts = [text('启动命令：' + pkg.command), text('包根：' + pkg.packageRoot), text('包摘要：' + pkg.digest + '（' + pkg.files.length + ' 个文件）'),
+    pkg.env.length > 0 && text('环境变量：' + pkg.env.map(e => typeof e === 'string' ? e : e.name).join('、'))];
+  return [folded ? more('', '运行环境', '命令、包根、摘要、环境变量', ...facts) : facts,
+    node('details', { class: 'row' }, node('summary', {}, '包内文件 · ' + pkg.files.length), pkg.files.map(f => text(typeof f === 'string' ? f : f.path))),
+    pkg.tools.map(pluginToolView)];
+}
+async function pluginAction(plugin, action) {
+  const label = { disable: '停用', enable: '启用', remove: '删除' }[action];
+  const payload = action === 'remove' ? { id: plugin.id } : { id: plugin.id, enabled: action === 'enable' };
+  const path = action === 'remove' ? '/api/plugins/remove' : '/api/plugins/state';
+  const users = plugin.usedBy ?? [];
+  if (action === 'enable') {
+    await pluginApi(path, { ...payload, confirmed: true });
+    notify('已启用 ' + plugin.id); await loadPlugins(); return;
+  }
+  openDialog(label + '插件 ' + plugin.id,
+    text(action === 'remove' ? '删除只移除登记，不会删除插件目录里的文件；以后可以用同一个 plugin.json 重新登记。' : '停用后工作流里的这些工具会显示为不可用，运行到时会失败。'),
+    users.length > 0 && node('div', { class: 'callout warning' }, node('strong', {}, '下面这些正在使用这个插件：'), usageLines(users)),
+    dialogForm('确认' + label, [
+      action === 'remove' && confirmByName('confirmId', plugin.id, '再次确认：输入插件 id「' + plugin.id + '」'),
+      users.length > 0 && node('label', { class: 'check' }, input('ack', { type: 'checkbox', required: true }), '我知道上面的工作流会受影响')
+    ], async form => {
+      if (action === 'remove' && form.get('confirmId') !== plugin.id) throw new Error('输入的插件 id 不一致');
+      await pluginApi(path, { ...payload, confirmed: true, acknowledgeUsage: form.get('ack') === 'on' });
+      dialog.close(); notify('已' + label + ' ' + plugin.id); await loadPlugins();
+    }));
+}
+function pluginButtons(item, inDialog = false) {
+  return node('div', { class: 'actions plugin-card-actions' },
+    inDialog && button('重新登记', () => registerPluginDialog(item.manifest)),
+    !inDialog && button('详情', () => pluginDetails(item)),
+    item.enabled
+      ? button('停用', () => pluginAction(item, 'disable').catch(e => inDialog ? showDialogError(e.message) : notify(e.message, true)))
+      : button('启用', () => pluginAction(item, 'enable').catch(e => inDialog ? showDialogError(e.message) : notify(e.message, true))),
+    button('删除', () => pluginAction(item, 'remove'), 'danger'));
+}
+async function pluginDetails(plugin) {
+  openDialog('插件详情 · ' + plugin.id, text('正在读取…'));
+  let detail;
+  try { detail = await pluginApi('/api/plugins/detail?id=' + encodeURIComponent(plugin.id)); }
+  catch (error) { return showDialogError(error.message); }
+  const [title, tone] = pluginStates[detail.state] ?? [detail.state, 'warning'];
+  openDialog('插件详情 · ' + detail.id,
+    node('div', { class: 'stack plugin-detail' },
+      flex(node('h3', {}, detail.name + ' ' + detail.version), badge(title, tone)),
+      pluginButtons(detail, true),
+      detail.description && text(detail.description),
+      detail.error && node('div', { class: 'callout warning' }, detail.error),
+      more('', '清单与登记', detail.registeredAt ? '登记 ' + date(detail.registeredAt) : '',
+        text('清单：' + detail.manifest),
+        text('登记摘要：' + detail.digest + (detail.currentDigest && detail.currentDigest !== detail.digest ? '｜当前包摘要：' + detail.currentDigest : '')),
+        detail.registeredAt && text('登记时间：' + date(detail.registeredAt))),
+      more('', '使用情况', detail.usedBy.length + ' 处', detail.usedBy.length ? usageLines(detail.usedBy) : text('没有工作流或 Agent 在用')),
+      node('h4', {}, '工具 · ' + (detail.package?.tools?.length ?? 0)), detail.package ? packageView(detail.package, true) : text('读不到插件包，无法显示工具'),
+      more('', '最近调用', detail.logs.length + ' 条（最多 20 条）', detail.logs.length ? node('div', { class: 'list' }, detail.logs.map(log => node('details', { class: 'row plugin-log' },
+        node('summary', {}, node('strong', {}, log.tool),
+          badge(log.timedOut ? '超时' : log.exitCode === 0 ? '成功' : '退出码 ' + log.exitCode, log.exitCode === 0 && !log.timedOut ? '' : 'warning'),
+          node('span', { class: 'more-meta' }, date(log.at) + ' · ' + (log.durationMs / 1000).toFixed(1) + ' 秒')),
+        text('版本 ' + log.version + ' · 轮次 ' + log.runId),
+        log.result && text(log.result), log.stderrTail && node('pre', { class: 'preline' }, log.stderrTail)))) : text('还没有调用记录'))
+      ));
+}
+function registerPluginDialog(initial = '') {
+  const manifest = input('manifest', { required: true, maxlength: 1000, placeholder: 'D:\\...\\plugin.json' });
+  manifest.value = initial;
+  const previewBox = node('div', { class: 'stack' });
+  openDialog('登记插件', text('只接受本机已有的 plugin.json。先预览权限和包摘要，确认后才写入登记表（写入前自动备份）。'),
+    dialogForm('预览', [field('plugin.json 完整路径', manifest), previewBox], async form => {
+      const path = String(form.get('manifest')).trim();
+      const preview = await pluginApi('/api/plugins/preview', { manifest: path });
+      const changeText = { new: '新登记', update: '重新登记（' + (preview.existing?.version ?? '') + ' → ' + preview.version + '）', same: '与已登记版本相同' }[preview.change];
+      previewBox.replaceChildren(
+        flex(node('h3', {}, preview.name + ' ' + preview.version + ' · ' + preview.id), badge(changeText, preview.change === 'update' ? 'warning' : '')),
+        preview.existing && text('已登记摘要：' + preview.existing.digest),
+        preview.conflicts.length > 0 && node('div', { class: 'callout warning' }, node('strong', {}, '不能登记：'), preview.conflicts.map(c => text(c))),
+        preview.usedBy.length > 0 && node('div', { class: 'callout' }, node('strong', {}, '正在使用这个插件的：'), usageLines(preview.usedBy)),
+        packageView(preview),
+        !preview.conflicts.length && button('确认登记（摘要 ' + shortDigest(preview.digest) + '）', async () => {
+          try {
+            await pluginApi('/api/plugins/register', { manifest: preview.manifest, digest: preview.digest, confirmed: true });
+            dialog.close(); notify('已登记 ' + preview.id + ' ' + preview.version); await loadPlugins();
+          } catch (error) { showDialogError(error.message); }
+        }, 'primary'));
+    }));
+}
+function pluginsPage() {
+  const list = model.plugins;
+  const header = heading('插件', '本机工具插件：登记表 .local/tool-plugins.json',
+    button('刷新', loadPlugins), button('登记插件', () => registerPluginDialog(), 'primary'));
+  if (!list) return [header, empty(model.pluginError || '正在读取插件…')];
+  return [header, model.pluginError ? node('div', { class: 'callout warning' }, model.pluginError) : null,
+    panel('已登记插件', list.length ? node('div', { class: 'plugin-list' }, list.map(plugin => {
+      const [title, tone] = pluginStates[plugin.state] ?? [plugin.state, 'warning'];
+      return node('article', { class: 'plugin-card' },
+        node('div', { class: 'plugin-card-head' },
+          flex(node('h3', {}, plugin.name + ' · ' + plugin.id), badge(plugin.version || '未知版本', 'dim'), badge(title, tone)),
+          pluginButtons(plugin)),
+        plugin.description && text(plugin.description, 'muted plugin-description'),
+        text('工具 ' + plugin.tools.length + ' 个：' + plugin.tools.join('、') + (plugin.usedBy.length > 0
+          ? ' · 使用中：' + plugin.usedBy.map(u => u.name).filter((v, i, a) => a.indexOf(v) === i).join('、') : '')),
+        plugin.error && text(plugin.error, 'warning-text'),
+        more('plugin/' + plugin.id, '来源与包摘要', '', text('来源：' + plugin.manifest), text('包摘要：' + shortDigest(plugin.digest))));
+    })) : empty('还没有登记插件。点「登记插件」输入本机 plugin.json 路径。'))].filter(Boolean);
 }
 
 function showDialogError(value) {
@@ -1837,7 +2407,7 @@ function dispatchDialog() {
     const selected = choices.filter(item => item.pick.checked);
     if (!selected.length) throw new Error('请选择至少一个目标目录');
     const payload = {
-      ...Object.fromEntries(form), id: newId(),
+      ...Object.fromEntries(form), id: crypto.randomUUID(),
       targets: selected.map(item => ({ projectId: item.project.id, threadId: item.target?.value })),
       confirmed: true
     };
@@ -1856,226 +2426,6 @@ function dispatchDialog() {
     }));
   }));
 }
-
-function guidePage() {
-  const stepCard = (num, title, desc, linkHref, linkLabel) => node('article', { class: 'guide-step' },
-    node('span', { class: 'guide-step-num' }, num),
-    node('div', { class: 'stack' },
-      node('h3', {}, title),
-      text(desc),
-      linkHref && node('div', {}, node('a', { href: linkHref, class: 'guide-link' }, linkLabel + ' →'))));
-
-  const featureCard = (tag, title, desc, href, linkLabel) => node('article', { class: 'guide-card' },
-    badge(tag, 'dim'),
-    node('h3', {}, title),
-    text(desc),
-    href && node('a', { href, class: 'guide-link' }, linkLabel + ' →'));
-
-  const engineRow = (name, desc, tip) => row(
-    flex(node('h3', {}, name), badge(tip, 'dim')),
-    text(desc));
-
-  const faqItem = (q, a) => node('details', { class: 'guide-faq' },
-    node('summary', {}, q),
-    text(a, 'detail preline muted'));
-
-  return [
-    heading('使用指南', '快速了解 Agent 工作台的核心功能、多模型配置、工作流编排与定时自动化',
-      node('a', { href: '#overview', class: 'button primary' }, '前往工作室')),
-
-    panel('三步快速上手',
-      node('div', { class: 'guide-steps' },
-        stepCard('01', '确认 CLI 执行引擎', '前往「CLI 设置」确认 Codex CLI、Antigravity (AGY) 或 DSH CLI 显示「已找到」。系统会自动从环境变量或指定目录识别可执行文件。', '#cli', '打开 CLI 设置'),
-        stepCard('02', '创建你的第一个 Bot', '在「工作室」点击「新建 Bot → Agent」手动选择执行 CLI 与模型；或直接打开内置的 Egg Bot，输入一句自然语言自动生成 Agent / 工作流与定时规则。', '#overview', '前往工作室'),
-        stepCard('03', '对话、编排与自动化', '点击 Bot 卡片即可多轮对话（支持 Ctrl/Cmd + Enter 快捷发送）；工作流点「编辑」进入画布连线；如需定时运行，在 Bot 编辑弹窗或「自动化」页面绑定 Cron 规则。', '#autoloop', '查看自动化'))),
-
-    panel('核心功能模块',
-      node('div', { class: 'guide-grid' },
-        featureCard('工作室', '全局 Agent 与 Egg Bot', 'Agent 是可跨工作流复用的全局节点，支持独立选择执行 CLI 与具体模型、置顶、排序和搜索。Egg Bot 可将一句话需求结构化生成为 Bot 与定时规则。', '#overview', '进入工作室'),
-        featureCard('编排画布', '多模型工作流 DAG', '点工作流卡片「编辑」可打开可视化画布：添加多个 Agent 节点（支持混搭 Codex 与 AGY 模型）、拖动手柄或用方向键排版、连接上游依赖（自动防止环路）。在会话中可逐轮展开查看各节点输出。', '#overview', '管理工作流'),
-        featureCard('定时中台', 'Autoloop 自动化', '支持 5 段式 Cron 定时（北京时间）与事件触发；支持立即运行、暂停、恢复、补跑事件、终止轮次、查看完整执行事实 JSON，以及待决定卡片人工答复。', '#autoloop', '打开自动化'),
-        featureCard('只读工具', '统一询问与目录规划', '工作室顶部「统一询问」可在三段式画布中只读汇总多目录进度与来源；「管理工作目录」用于登记项目路径与任务台账；「目录规划下发」可批量写入规划或通知 Codex 原会话。', '#directories', '管理工作目录'),
-        featureCard('收件箱', '汇报时间线与人工决策', '同一轮的阶段进展会自动折叠合并，点击标题可展开完整时间线。Agent 发起「待决定」汇报时，可直接在弹窗内填写答复供 Agent 读回。', '#reports', '打开汇报收件箱'),
-        featureCard('审计追踪', '历史中心与下发记录', '「历史中心」聚合了统一询问快照与所有 Bot 的多轮对话记录（按今天/昨天/更早分组并支持搜索回看）；「下发记录」带语义状态标签追踪每个目标回执。', '#runs', '查看历史中心'))),
-
-    panel('多引擎与模型选择说明',
-      node('div', { class: 'list' },
-        engineRow('Antigravity (AGY)', '直接使用 Google Antigravity 订阅账号，无需配置 AI Studio API Key。自动同步订阅内全部模型（Gemini 4 Neon / Carbon / Hydrogen、Claude Opus 5.5 / Sonnet 5.5 等），支持原生多轮续会话（--conversation）和只读模式。', '推荐 · Google 订阅'),
-        engineRow('Codex CLI', '使用 ChatGPT / OpenAI 账号，自动同步可用模型（如 gpt-6.2-sol、gpt-6.2-astra 等），支持原生会话续接与本机项目会话采集。', 'ChatGPT 订阅'),
-        engineRow('DSH CLI', 'DeepSeek Harness 命令行工具，适合国内直连 DeepSeek 模型与日志来源采集场景。', 'DeepSeek'))),
-
-    panel('快捷键与常见问题（FAQ）',
-      node('div', { class: 'stack' },
-        faqItem('有哪些提升效率的快捷键与隐藏技巧？', '• 全局命令面板：随时按 Cmd + K（Windows/Linux 按 Ctrl + K）快速搜索并跳转任意 Bot、页面、快捷操作或工作目录\\n• 深色模式：点击右上角 ☾ / ☀ 图标一键切换日间 / 夜间模式，偏好自动保存在本机\\n• 会话快捷操作：Bot 会话支持 Ctrl/Cmd + Enter 快捷发送、会话内搜索与来源筛选、日期分组、一键导出 Markdown (.md)\\n• 工作流画布：支持拖拽节点端口磁吸连线、拖到空白处快捷添加节点、Undo/Redo（Cmd/Ctrl + Z）、一键自动排版和内嵌实时试运行'),
-        faqItem('常用 Cron 定时表达式示例（北京时间）', '• 每小时整点：0 * * * *\n• 每天上午 9:00：0 9 * * *\n• 工作日每天 18:30：30 18 * * 1-5\n• 每周一上午 10:00：0 10 * * 1\n• 每 30 分钟一次：*/30 * * * *'),
-        faqItem('为什么有时提示登录失效或执行失败？', 'CLI 的登录态保存在服务器运行用户的家目录中（如 ~/.codex、~/.gemini）。若凭据过期，请通过 SSH 登录服务器对应用户：\n• 重新登录 AGY：运行 agy 按提示完成 Google 授权\n• 重新登录 Codex：运行 codex login\n完成后无需重启工作台，刷新页面即可继续使用。'),
-        faqItem('如何在页面外让 Agent 主动上报进展？', '打开「管理工作目录」进入对应目录，复制地址栏 #directories/ 后的目录 ID 作为 projectId，在工作台目录执行：\nnode scripts/report.mjs submit report.json\n支持 kind：stage（阶段进展）、blocked（阻塞）、decision（待决定）、finished（结束汇报）。'),
-        faqItem('HTTP 与 HTTPS 访问有什么区别？', '工作台已同时兼容 HTTP 与 HTTPS（含安全的 UUID 降级生成），但仍强烈建议优先使用 HTTPS 地址访问，以保障传输加密与浏览器完整安全上下文。')))
-  ];
-}
-
-let currentTheme = 'light';
-function safeStorage() {
-  if (typeof window === 'undefined' || !document?.documentElement) return null;
-  try { return window.localStorage; } catch { return null; }
-}
-function applyTheme(theme) {
-  currentTheme = theme === 'dark' ? 'dark' : 'light';
-  document.documentElement?.setAttribute?.('data-theme', currentTheme);
-  const toggle = $('#theme-toggle');
-  if (toggle) {
-    toggle.textContent = currentTheme === 'dark' ? '☀' : '☾';
-    toggle.setAttribute('aria-label', currentTheme === 'dark' ? '切换到浅色模式' : '切换到深色模式');
-    toggle.setAttribute('title', currentTheme === 'dark' ? '切换到浅色模式' : '切换到深色模式');
-  }
-  try { safeStorage()?.setItem('agent-workbench-theme', currentTheme); } catch { /* ignore */ }
-}
-function toggleTheme() {
-  applyTheme(currentTheme === 'dark' ? 'light' : 'dark');
-}
-try {
-  const savedTheme = safeStorage()?.getItem('agent-workbench-theme');
-  if (savedTheme === 'dark' || savedTheme === 'light') applyTheme(savedTheme);
-} catch { /* ignore */ }
-
-function openCommandPalette() {
-  if (!cmdkDialog) return;
-  if (cmdkDialog.open) { cmdkDialog.close(); return; }
-  const { agents, workflows } = studioData();
-  const actions = [
-    { group: '快捷操作', title: '新建 Agent', sub: '创建可跨工作流复用的全局 Agent', badge: '新建', run: () => editStudioAgent() },
-    { group: '快捷操作', title: '新建工作流', sub: '打开可视化编排画布，拖拽连线与试运行', badge: '画布', run: () => editStudioWorkflow() },
-    { group: '快捷操作', title: '打开 Egg Bot', sub: '一句话自然语言生成 Agent、工作流或定时规则', badge: '助手', run: () => openEggBot() },
-    { group: '快捷操作', title: '统一询问', sub: '多目录只读汇总与来源核对', badge: '工具', run: () => openWorkflow() },
-    { group: '快捷操作', title: '新建下发', sub: '写入目录规划或通知 Codex 原会话', badge: '下发', run: () => dispatchDialog() },
-    { group: '快捷操作', title: '同步来源', sub: '重新采集本机 Codex / DSH / Grok 会话记录', badge: '同步', run: () => $('#sync')?.click() },
-    { group: '快捷操作', title: currentTheme === 'dark' ? '切换到浅色模式' : '切换到深色模式', sub: '在日间和夜间主题之间切换', badge: '外观', run: () => toggleTheme() },
-    ...agents.map(agent => ({
-      group: '工作室 Bot',
-      title: agent.name,
-      sub: agent.description || (agent.builtin ? '内置创建助手' : '全局 Agent'),
-      badge: agent.builtin ? 'Egg Bot' : (agent.model || eggCliLabel(agent.cli)),
-      run: () => agent.builtin ? openEggBot() : openBotConversation('agent', agent)
-    })),
-    ...workflows.map(flow => ({
-      group: '工作室 Bot',
-      title: flow.name,
-      sub: flow.description || flow.agentNodes.map(a => a.name).join(' → ') || '可视化工作流',
-      badge: '工作流 · ' + (flow.agentNodes?.length ?? 0),
-      run: () => openBotConversation('workflow', flow)
-    })),
-    { group: '页面导航', title: '工作室', sub: '管理 Agent、工作流与 Egg Bot', badge: '#overview', run: () => { location.hash = '#overview'; } },
-    ...(model.desk.autoloop ? [{ group: '页面导航', title: '自动化', sub: 'Cron 定时规则、事件触发与执行轮次', badge: '#autoloop', run: () => { location.hash = '#autoloop'; } }] : []),
-    { group: '页面导航', title: '汇报收件箱', sub: '查看阶段进展时间线与待决定卡片', badge: '#reports', run: () => { location.hash = '#reports'; } },
-    { group: '页面导航', title: '历史中心', sub: '搜索统一询问与全部 Bot 会话历史', badge: '#runs', run: () => { location.hash = '#runs'; } },
-    { group: '页面导航', title: '下发记录', sub: '查看规划与通知回执状态', badge: '#dispatch', run: () => { location.hash = '#dispatch'; } },
-    { group: '页面导航', title: '工作目录', sub: '管理已登记的本机项目目录', badge: '#directories', run: () => { location.hash = '#directories'; } },
-    { group: '页面导航', title: 'CLI 设置', sub: '检查 Codex / Antigravity / DSH 引擎状态', badge: '#cli', run: () => { location.hash = '#cli'; } },
-    { group: '页面导航', title: '使用指南', sub: '快速上手、多模型说明与 FAQ', badge: '#guide', run: () => { location.hash = '#guide'; } },
-    ...model.desk.projects.slice(0, 12).map(project => ({
-      group: '工作目录',
-      title: project.name,
-      sub: project.cwd,
-      badge: '目录',
-      run: () => { location.hash = directoryHref(project.id); }
-    }))
-  ];
-
-  const queryInput = input('cmdk', { type: 'search', class: 'cmdk-input', 'aria-label': '全局命令搜索', placeholder: '输入关键词搜索 Bot、快捷操作、页面或目录…' });
-  const listEl = node('div', { class: 'cmdk-list', role: 'listbox' });
-  let selectedIndex = 0;
-  let visibleItems = [];
-
-  function execute(item) {
-    cmdkDialog.close();
-    item.run();
-  }
-
-  function drawList() {
-    const term = queryInput.value.trim().toLocaleLowerCase();
-    visibleItems = actions.filter(item => !term
-      || (item.title + ' ' + item.sub + ' ' + item.group + ' ' + item.badge).toLocaleLowerCase().includes(term));
-    if (selectedIndex >= visibleItems.length) selectedIndex = Math.max(0, visibleItems.length - 1);
-    if (!visibleItems.length) {
-      listEl.replaceChildren(empty('没有匹配的命令或 Bot。'));
-      return;
-    }
-    const groups = new Map();
-    visibleItems.forEach((item, idx) => {
-      const bucket = groups.get(item.group) ?? [];
-      bucket.push({ item, idx });
-      groups.set(item.group, bucket);
-    });
-    const sections = [];
-    for (const [groupName, entries] of groups.entries()) {
-      sections.push(node('div', { class: 'cmdk-group' },
-        node('div', { class: 'cmdk-group-title' }, groupName),
-        ...entries.map(({ item, idx }) => node('button', {
-          type: 'button',
-          role: 'option',
-          class: 'cmdk-item' + (idx === selectedIndex ? ' is-selected' : ''),
-          'aria-selected': String(idx === selectedIndex),
-          onclick: () => execute(item),
-          onmouseenter: () => { selectedIndex = idx; updateHighlight(); }
-        },
-        node('div', { class: 'cmdk-item-main' },
-          node('strong', {}, item.title),
-          node('span', { class: 'cmdk-item-sub' }, item.sub)),
-        item.badge && badge(item.badge, 'dim')))));
-    }
-    listEl.replaceChildren(...sections);
-  }
-
-  function updateHighlight() {
-    const buttons = [...listEl.querySelectorAll('.cmdk-item')];
-    buttons.forEach((btn, idx) => {
-      btn.classList.toggle('is-selected', idx === selectedIndex);
-      btn.setAttribute('aria-selected', String(idx === selectedIndex));
-    });
-    buttons[selectedIndex]?.scrollIntoView?.({ block: 'nearest' });
-  }
-
-  queryInput.addEventListener('input', () => { selectedIndex = 0; drawList(); });
-  queryInput.addEventListener('keydown', event => {
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      if (visibleItems.length) { selectedIndex = (selectedIndex + 1) % visibleItems.length; updateHighlight(); }
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (visibleItems.length) { selectedIndex = (selectedIndex - 1 + visibleItems.length) % visibleItems.length; updateHighlight(); }
-    } else if (event.key === 'Enter' && visibleItems[selectedIndex]) {
-      event.preventDefault();
-      execute(visibleItems[selectedIndex]);
-    }
-  });
-
-  drawList();
-  cmdkDialog.replaceChildren(
-    node('div', { class: 'cmdk-box' },
-      node('div', { class: 'cmdk-head' },
-        node('span', { class: 'cmdk-icon', 'aria-hidden': 'true' }, '⌘'),
-        queryInput,
-        node('button', { type: 'button', class: 'cmdk-esc', onclick: () => cmdkDialog.close() }, 'ESC')),
-      listEl,
-      node('div', { class: 'cmdk-foot' },
-        node('span', {}, '↑ ↓ 选择'),
-        node('span', {}, '↵ 执行'),
-        node('span', {}, 'ESC 关闭'))));
-  cmdkDialog.showModal();
-  queryInput.focus?.();
-}
-
-$('#cmdk-trigger')?.addEventListener('click', openCommandPalette);
-$('#theme-toggle')?.addEventListener('click', toggleTheme);
-cmdkDialog?.addEventListener('click', event => {
-  if (event.target === cmdkDialog) cmdkDialog.close();
-});
-window.addEventListener('keydown', event => {
-  if ((event.metaKey || event.ctrlKey) && event.key?.toLowerCase() === 'k') {
-    event.preventDefault();
-    openCommandPalette();
-  }
-});
 
 function render() {
   const { page, id } = route();
@@ -2098,8 +2448,8 @@ function render() {
   $('#sync').textContent = model.syncing ? '同步中…' : '同步来源';
   if (!model.loaded) return view.replaceChildren(empty(model.loadError || '正在读取本机工作台…'));
   const content = { overview, reports: inbox, directories: () => directoriesPage(id), runs: runsPage,
-    dispatch: dispatchPage, cli: cliSettingsPage, autoloop: autoloopPage, guide: guidePage }[page]();
-  view.replaceChildren(...content);
+    dispatch: dispatchPage, cli: cliSettingsPage, autoloop: autoloopPage, plugins: pluginsPage }[page]();
+  view.replaceChildren(...content.filter(Boolean));
   if (workflowDialog.open && !model.editingGraph) renderWorkflow();
 }
 $('#sync').addEventListener('click', async () => {
@@ -2112,10 +2462,10 @@ $('#sync').addEventListener('click', async () => {
 window.addEventListener('hashchange', () => {
   if (dialog.open) dialog.close();
   if (workflowDialog.open) workflowDialog.close();
-  if (cmdkDialog?.open) cmdkDialog.close();
   notify('');
   render();
   if (route().page === 'autoloop') void loadAutoloop();
+  if (route().page === 'plugins') void loadPlugins();
 });
 workflowDialog.addEventListener('close', () => {
   model.editingGraph = false;
@@ -2128,15 +2478,16 @@ try {
 } catch (error) { model.loadError = error.message; }
 render();
 if (route().page === 'autoloop') void loadAutoloop();
+if (route().page === 'plugins') void loadPlugins();
 setInterval(async () => {
-  if (!model.loaded || document.hidden || model.querying || model.syncing || dialog.open || workflowDialog.open || cmdkDialog?.open) return;
+  if (!model.loaded || document.hidden || model.querying || model.syncing || dialog.open || workflowDialog.open) return;
   const active = document.activeElement;
   if (active?.matches('input,select,textarea')) return;
   if (route().page === 'autoloop') { await loadAutoloop(); return; }
   try {
     const next = await api('/api/desk');
     if (JSON.stringify(next) === JSON.stringify(model.desk)) return;
-    if (dialog.open || workflowDialog.open || cmdkDialog?.open || document.activeElement?.matches('input,select,textarea') || model.querying || model.syncing) return;
+    if (dialog.open || workflowDialog.open || document.activeElement?.matches('input,select,textarea') || model.querying || model.syncing) return;
     model.desk = next; render();
   } catch { /* Keep the last known snapshot available. */ }
 }, 8000);

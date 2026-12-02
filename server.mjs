@@ -23,8 +23,8 @@ import { summarize } from './src/summary.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const host = '127.0.0.1';
-const mime = { '/': 'text/html', '/app.js': 'text/javascript', '/style.css': 'text/css', '/workflow-studio.js': 'text/javascript' };
-const assets = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/workflow-studio.js': 'workflow-studio.js' };
+const mime = { '/': 'text/html', '/app.js': 'text/javascript', '/style.css': 'text/css' };
+const assets = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
 function value(data, field, max, optional = false) {
   if (optional && data[field] === undefined) return '';
   if (typeof data[field] !== 'string') throw failure(400, '缺少或无法识别字段 ' + field);

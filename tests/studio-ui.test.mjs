@@ -31,6 +31,7 @@ class Element {
   set textContent(value) { this.replaceChildren(value); }
   get selectedOptions() { return this.children.filter(child => child instanceof Element && child.value === this.value); }
   focus() {}
+  scrollIntoView() {}
   showModal() { this.open = true; }
   close() { this.open = false; this.emit('close'); }
   querySelector(selector) { return this.findAll(selector)[0]; }
@@ -70,14 +71,16 @@ test('studio separates created workflows from global Agents and opens each refer
   const result = { projects: [], counts: { matches: 0, unknown: 0 }, sources, mode: '查看未完成任务' };
   const globalNode = { id: 'a1', name: '进度巡查', provider: 'dsh', cli: 'codex', description: '可跨工作流', reference_count: 2 };
   const egg = { id: 'egg', name: 'Egg Bot', provider: 'codex', description: '', reference_count: 0, builtin: true };
-  const workflow = { id: 'w1', name: '收尾', description: '', agentNodes: [globalNode], updated_at: '2026-11-30T12:00:00Z' };
+  const workflow = { id: 'w1', name: '收尾', description: '归档尾项', agentNodes: [globalNode], updated_at: '2026-11-30T12:00:00Z' };
   const recentWorkflow = { ...workflow, id: 'w2', name: '巡查', updated_at: '2026-11-30T12:02:00Z' };
   const cliChoices = [{ id: 'codex', label: 'Codex CLI', available: true, executable: 'D:/Tools/codex.exe' },
     { id: 'dsh', label: 'DSH CLI', available: true }];
   const desk = { projects, sources, tasks: [], reports: [], queries: [history], dispatches: [],
-    studio: { canRunAgents: true, agents: [globalNode, egg], workflows: [workflow, recentWorkflow] },
+    studio: { canRunAgents: true, canViewEggHistory: true, agents: [globalNode, egg], workflows: [workflow, recentWorkflow] },
     egg: { cli: 'codex', choices: cliChoices } };
   const requests = [];
+  const eggTurns = [];
+  let workflowRun, receiptRequest, pinError, workflowSaveError, deskUnavailable;
   const receivedInChat = [{ id: 'autoloop/8', role: 'bot', label: '手动运行 · #8', state: 'done',
     text: '完整输出 [X 原帖](https://x.com/example/status/1)' }];
   const location = { hash: '' };
@@ -88,6 +91,9 @@ test('studio separates created workflows from global Agents and opens each refer
     FormData: class {
       constructor(form) { this.form = form; }
       get(name) { return this.form.findAll('[name="' + name + '"]')[0]?.value ?? null; }
+      *[Symbol.iterator]() {
+        for (const field of this.form.findAll('[name]')) yield [field.getAttribute('name'),field.value];
+      }
     },
     window: { addEventListener: (name, handler) => listeners.set(name, handler) },
     document: {
@@ -108,9 +114,18 @@ test('studio separates created workflows from global Agents and opens each refer
       url = '/' + resolved.href.slice(publicRoot.length);
       const body = options.body ? JSON.parse(options.body) : null;
       requests.push({ url, body });
-      if (url === '/api/studio/pin') return { ok: true, json: async () => ({
-        ...body, pinned_at: body.pinned ? '2026-11-30T12:05:00.000Z' : null
-      }) };
+      if (url === '/api/studio/pin') return pinError ? { ok: false, json: async () => ({ error: pinError }) }
+        : { ok: true, json: async () => ({ ...body, pinned_at: body.pinned ? '2026-11-30T12:05:00.000Z' : null }) };
+      if (url === '/api/studio/egg/history') return { ok: true, json: async () => ({ entries: [...eggTurns].reverse(), next: null }) };
+      if (url === '/api/studio/egg') {
+        const consulted = desk.studio.canConsultEgg;
+        const clarify = !consulted && !body.replyTo;
+        const reply = consulted ? '可以按进度和阻塞分组。' : clarify ? '请补充输出格式。' : '已创建「进度巡查」。';
+        const result = consulted ? {kind:'answer',message:reply,reviewedSkills:['weekly-review']} : clarify ? null : { kind: 'agent', cli: 'dsh', project: globalNode };
+        eggTurns.push({ id: body.id, reply_to: body.replyTo, seq: eggTurns.length + 1, cli: body.cli, prompt: body.prompt,
+          state: consulted ? 'answered' : clarify ? 'clarify' : 'created', reply, result });
+        return { ok: !clarify, json: async () => result ?? { error: reply } };
+      }
       if (url === '/api/studio/egg/settings') {
         desk.egg = { cli: body.cli, choices: cliChoices };
         return { ok: true, json: async () => desk.egg };
@@ -120,7 +135,11 @@ test('studio separates created workflows from global Agents and opens each refer
           ? { ...cli, directory: body.directory, executable: body.directory + '/codex.exe' } : cli);
         return { ok: true, json: async () => desk.egg };
       }
-      if (url === '/api/desk') return { ok: true, json: async () => desk };
+      if (url === '/api/desk') {
+        if (deskUnavailable) throw new TypeError('工作室列表暂不可用');
+        return { ok: true, json: async () => desk };
+      }
+      if (url === '/api/studio/agents') return { ok:true, json:async () => ({...globalNode,...body}) };
       if (url === '/api/studio/run?id=a1') return { ok: true, json: async () => ({ run: null }) };
       if (url === '/api/studio/run') return { ok: true, json: async () => ({ state: 'finished', output: '任务结果' }) };
       if (url === '/api/autoloop/action') {
@@ -129,13 +148,54 @@ test('studio separates created workflows from global Agents and opens each refer
       }
       if (url === '/api/autoloop') return { ok: true, json: async () => ({ online: true, configuration: { rules: [] } }) };
       if (url === '/api/studio/conversation?kind=agent&id=a1') return { ok: true, json: async () => ({ active: false, messages: receivedInChat }) };
-      if (url === '/api/studio/conversation?kind=workflow&id=w1') return { ok: true, json: async () => ({ active: false, messages: desk.studio.canEditWorkflowGraph
-        ? [{ id: 'native/1', role: 'bot', state: 'done', label: '自动运行', text: '汇合结果', hasNodes: true }] : [] }) };
-      if (url === '/api/studio/workflow-nodes?id=w1&run=native%2F1') return { ok: true, json: async () => ({ nodes: [
-        { id: 'step-1', name: '起点', state: 'finished', output: '第一个输出' },
-        { id: 'step-2', name: '第二步', state: 'finished', output: '第二个输出' }
+      if (url === '/api/studio/conversation' && body.preset) {
+        receivedInChat.push({ id: body.id + '/bot', role: 'bot', label: '对话回复', state: 'finished', text: '预设采集结果' });
+        return { ok: true, json: async () => ({ id: body.id, state: 'finished' }) };
+      }
+      if (url === '/api/studio/workflow-run') {
+        workflowRun = { id: body.id + '/bot', label: '手动运行', state: 'running', at: '2026-11-30T12:05:00Z' };
+        return { ok: true, json: async () => ({ id: body.id, state: 'running' }) };
+      }
+      if (url === '/api/studio/workflow-node-receipt') {
+        receiptRequest = body;
+        return {ok:true,json:async () => ({node:{id:body.nodeId, name:'第二步',state:'finished',
+          input:'手动输入',output:'历史输出 · 原草稿全文已核实',priorOutput:'原回执待核验'}})};
+      }
+      if (url.startsWith('/api/studio/workflow-node-history?id=w1&node=')) {
+        const params = new URLSearchParams(url.split('?')[1]);
+        const second = params.get('node') !== 'step-1', earlier = params.has('cursor');
+        const entry = (id, label, at, input, output) => ({ id, label, at, node: { id: params.get('node'),
+          name: second ? '第二步' : '起点', state: 'finished', input, output,
+          ...(second && id === 'manual/2' && (receiptRequest
+            ? {output:output + ' · 原草稿全文已核实',priorOutput:'原回执待核验'} : {canVerifyReceipt:true,state:'failed'})) } });
+        return { ok: true, json: async () => earlier
+          ? { entries: [entry('manual/3', '手动消息', '2026-11-30T10:00:00Z', '更早输入', '更早输出')], next: null }
+          : { entries: [entry('native/1', '自动运行', '2026-11-30T12:00:00Z', '定时输入', second ? '第二个输出' : '第一个输出'),
+            entry('manual/2', '手动消息', '2026-11-30T11:00:00Z', '手动输入', '历史输出')], next: 'earlier' } };
+      }
+      if (url === '/api/studio/workflow-nodes?id=w1') return { ok: true, json: async () => ({ runs: [
+        ...(workflowRun ? [workflowRun] : []),
+        { id: 'native/1', label: '自动运行', at: '2026-11-30T12:00:00Z', state: 'done', startedAt: '2026-11-30T12:00:00Z', finishedAt: '2026-11-30T12:02:05Z' },
+        { id: 'manual/2', label: '手动消息', at: '2026-11-30T11:00:00Z', state: 'finished' }
       ] }) };
-      if (url === '/api/studio/workflows') return { ok: true, json: async () => ({ ...workflow, ...body }) };
+      if (url.startsWith('/api/studio/workflow-nodes?id=w1&run=') && url.includes('&node=')) {
+        const params = new URLSearchParams(url.split('?')[1]);
+        const firstRound = params.get('run') === 'native/1';
+        return { ok: true, json: async () => ({ nodes: [{ id: params.get('node'), name: '原服务节点', state: 'finished',
+          input: firstRound ? '原服务定时输入' : '原服务手动输入', output: firstRound ? '原服务定时输出' : '原服务手动输出' }] }) };
+      }
+      if (url === '/api/studio/workflow-nodes?id=w1&run=native%2F1') return { ok: true, json: async () => ({ nodes: [
+        { id: 'step-1', name: '起点', state: 'finished', output: '第一个输出', startedAt: '2026-11-30T12:00:00Z', finishedAt: '2026-11-30T12:01:00Z',
+          fields: { status: 'ok', digest: '【候选 1/2】甲\n类型：实操型\n\n【候选 2/2】乙', count: 2 } },
+        { id: 'step-2', name: '第二步', state: 'finished', output: '第二个输出', startedAt: '2026-11-30T12:01:00Z', finishedAt: '2026-11-30T12:02:05Z' }
+      ] }) };
+      if (workflowRun && url === '/api/studio/workflow-nodes?id=w1&run=' + encodeURIComponent(workflowRun.id))
+        return { ok: true, json: async () => ({ nodes: [{ id: 'step-1', name: '起点', state: 'running', output: '' }] }) };
+      if (url === '/api/studio/workflows') {
+        if (workflowSaveError) return { ok: false, json: async () => ({ error: workflowSaveError }) };
+        workflow.graph = body.graph;
+        return { ok: true, json: async () => ({ ...workflow, ...body }) };
+      }
       if (url === '/api/query' && body) return { ok: true, json: async () => ({ ...latest, result }) };
       if (url === '/api/query?id=prior') return { ok: true, json: async () => ({ ...history, result }) };
       throw new Error('unexpected request ' + url);
@@ -153,12 +213,69 @@ test('studio separates created workflows from global Agents and opens each refer
   await import('../public/app.js');
   const by = selector => root.findAll(selector)[0];
   const tick = () => new Promise(resolve => setImmediate(resolve));
+  const cardIds = () => root.findAll('.studio-card-open').map(card => card.getAttribute('data-studio-id'));
+  const clickCard = id => by('[data-studio-id="' + id + '"]').emit('click');
+  const editTab = () => by('[aria-controls="bot-view-edit"]').emit('click');
+  const chatTab = () => by('[aria-controls="bot-view-chat"]').emit('click');
+  const saveNode = () => by('#bot-view-edit').findAll('button').find(b => b.textContent === '保存到工作流').emit('click');
+  const openFlowEditor = () => {
+    clickCard('w1');
+    if (desk.studio.canEditWorkflowGraph) by('.graph-config').open = true;
+    else by('.workflow-actions').findAll('button').find(item => item.textContent === '编辑工作流').emit('click');
+  };
+  const closeFlowEditor = () => { if (by('#dialog').open) by('#dialog').close(); by('#workflow-dialog').close(); };
+  const firstRegular = () => by('.after-pinned')?.findAll('button')[0].getAttribute('data-studio-id');
+  const allGallery = by('#studio-gallery');
+  // One open button per card, plus 删除 on every card except the built-in Egg Bot.
+  assert.ok(allGallery.findAll('.studio-card').every(card => card.findAll('.studio-card-open').length === 1));
+  for (const card of allGallery.findAll('.studio-card')) {
+    const id = card.findAll('.studio-card-open')[0].getAttribute('data-studio-id');
+    assert.deepEqual(card.findAll('button').map(b => b.textContent === '删除'), id === 'egg' ? [false] : [false, true], id);
+  }
+  assert.equal(allGallery.findAll('.studio-pin').length, 0);
+  assert.equal(by('[data-studio-kind="all"]').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(cardIds(), ['w2', 'w1', 'a1', 'egg']);
+  assert.equal(by('[data-studio-id="a1"]').findAll('.studio-type-agent')[0].textContent, 'Agent');
+  assert.equal(by('[data-studio-id="egg"]').findAll('.studio-type-agent')[0].textContent, 'Agent');
+  assert.equal(by('[data-studio-id="w1"]').findAll('.studio-type-workflow')[0].textContent, '工作流');
+  const studioSearch = by('[aria-label="搜索工作室"]');
+  studioSearch.value = '巡查';
+  studioSearch.emit('input');
+  assert.deepEqual(cardIds(), ['w2', 'a1']);
+  by('[data-studio-kind="agent"]').emit('click');
+  assert.deepEqual(cardIds(), ['a1']);
+  by('[data-studio-kind="workflow"]').emit('click');
+  assert.deepEqual(cardIds(), ['w2']);
+  by('[data-studio-kind="all"]').emit('click');
+  assert.deepEqual(cardIds(), ['w2', 'a1']);
+  assert.equal(by('#studio-gallery'), allGallery);
+  assert.equal(by('[aria-label="搜索工作室"]'), studioSearch);
+  studioSearch.value = '';
+  studioSearch.emit('input');
+  openFlowEditor();
+  await by('[aria-label="置顶 收尾"]').emit('click');
+  assert.deepEqual(cardIds(), ['w1', 'w2', 'a1', 'egg']);
+  assert.deepEqual(requests.at(-1).body, { kind: 'workflow', id: 'w1', pinned: true });
+  assert.equal(firstRegular(), 'w2');
+  closeFlowEditor();
+  clickCard('egg'); editTab();
+  await by('[aria-label="置顶 Egg Bot"]').emit('click');
+  assert.deepEqual(new Set(cardIds().slice(0, 2)), new Set(['egg', 'w1']));
+  assert.equal(firstRegular(), 'w2');
+  assert.deepEqual(requests.at(-1).body, { kind: 'agent', id: 'egg', pinned: true });
+  await by('[aria-label="取消置顶 Egg Bot"]').emit('click');
+  by('#dialog').close();
+  openFlowEditor();
+  await by('[aria-label="取消置顶 收尾"]').emit('click');
+  assert.equal(firstRegular(), undefined);
+  closeFlowEditor();
+  by('[data-studio-kind="agent"]').emit('click');
   assert.equal(root.findAll('.studio-card').length, 2);
   assert.equal(by('.studio-card-open').getAttribute('data-studio-id'), 'a1');
   assert.match(by('[data-studio-id="egg"]').textContent, /Egg Bot/);
   assert.ok(by('.avatar-egg'));
-  assert.ok(by('[aria-label="运行 进度巡查"]'));
-  by('[aria-label="运行 进度巡查"]').emit('click');
+  assert.equal(by('[aria-label="运行 进度巡查"]'), undefined);
+  clickCard('a1');
   assert.equal(by('#dialog-title').textContent, '进度巡查');
   assert.match(by('#dialog-content').textContent, /Codex CLI.*D:\/Tools\/codex\.exe/);
   assert.equal(by('[name="name"]').value, '进度巡查');
@@ -170,31 +287,44 @@ test('studio separates created workflows from global Agents and opens each refer
   by('#dialog').close();
   desk.studio.botRules = [{ botKind: 'agent', botId: 'a1', name: '整点巡查', when: { cron: '0 * * * *' } }];
   listeners.get('hashchange')();
-  by('[aria-label="运行 进度巡查"]').emit('click');
+  clickCard('a1');
   await tick();
-  assert.equal(by('#dialog').open, false);
-  assert.deepEqual(requests.find(request => request.url === '/api/autoloop/action').body,
-    { target: 'rule', action: 'run', id: '整点巡查', confirmed: true, reason: '从工作室卡片运行' });
-  assert.match(by('#message').textContent, /已入队 · 轮次 #42/);
+  assert.equal(by('#dialog').open, true);
+  assert.ok(!requests.some(request => request.url === '/api/autoloop/action'));
+  by('#dialog').close();
   by('[data-studio-id="egg"]').emit('click');
   assert.equal(by('#dialog-title').textContent, 'Egg Bot');
   assert.match(by('#dialog-content').textContent, /描述要创建的 Agent 或工作流/);
-  assert.ok(by('#dialog-content').findAll('.chip').length >= 3);
   const eggButton = label => by('#dialog-content').findAll('button').find(button => button.textContent === label);
   assert.ok(eggButton('生成并创建'));
   by('[name="prompt"]').value = '保留这一条草稿';
-  eggButton('配置 CLI').emit('click');
-  assert.equal(by('#dialog-title').textContent, '配置 Egg Bot 的 CLI');
+  editTab();
+  assert.equal(by('#dialog-title').textContent, 'Egg Bot');
   assert.equal(by('[name="cli"]').value, 'codex');
   by('[name="cli"]').value = 'dsh';
-  await by('#dialog-content').findAll('form')[0].emit('submit');
+  await by('#egg-settings-form').emit('submit');
   assert.equal(by('#dialog-title').textContent, 'Egg Bot');
   assert.equal(by('[name="prompt"]').value, '保留这一条草稿');
   assert.match(by('#dialog-content').textContent, /生成 CLI · DSH CLI/);
   assert.match(by('[data-studio-id="egg"]').textContent, /DSH CLI/);
   assert.deepEqual(requests.find(request => request.url === '/api/studio/egg/settings')?.body, { cli: 'dsh' });
+  await by('#dialog-content').findAll('form')[0].emit('submit');
+  assert.match(by('#egg-history').textContent, /保留这一条草稿.*请补充输出格式/s);
+  by('#dialog').close();
+  by('[data-studio-id="egg"]').emit('click');
+  await tick();
+  eggButton('回复这条提问').emit('click');
+  by('[name="prompt"]').value = '按周汇总';
+  await by('#dialog-content').findAll('form')[0].emit('submit');
+  assert.equal(by('#dialog-title').textContent, 'Egg Bot');
+  assert.equal(by('[name="prompt"]').value, '');
+  assert.equal(eggTurns[1].reply_to, eggTurns[0].id);
+  assert.match(by('#egg-history').textContent, /按周汇总.*已创建「进度巡查」.*查看配置/s);
+  assert.ok(by('#egg-history').findAll('.egg-result').length >= 1);
+  assert.ok(by('#dialog-content').findAll('.egg-context').length === 1);
   by('#dialog').close();
   const agentGallery = by('#studio-gallery');
+  clickCard('egg'); editTab();
   assert.equal(by('[aria-label="置顶 Egg Bot"]').getAttribute('aria-pressed'), 'false');
   await by('[aria-label="置顶 Egg Bot"]').emit('click');
   assert.equal(by('#studio-gallery'), agentGallery);
@@ -205,6 +335,7 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.equal(by('#studio-gallery'), agentGallery);
   assert.equal(by('.studio-card-open').getAttribute('data-studio-id'), 'a1');
   assert.equal(by('.studio-pin-state'), undefined);
+  by('#dialog').close();
   by('#view').findAll('button').find(button => button.textContent === '新建 Bot').emit('click');
   assert.equal(by('#dialog-title').textContent, '新建 Bot');
   assert.equal(root.findAll('.project-type-choice').length, 2);
@@ -212,12 +343,14 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.equal(by('#dialog-title').textContent, '新建 Agent 项目');
   assert.equal(by('[name="cli"]').value, 'codex');
   by('#dialog').close();
-  assert.equal(root.findAll('.flow-node').length, 0);
+  assert.equal(by('#view').findAll('.flow-node').length, 0);
+  assert.equal(by('#workflow-dialog').open, false);
   assert.match(by('[data-studio-id="a1"]').textContent, /2 个工作流引用/);
   by('[data-studio-kind="workflow"]').emit('click');
   assert.ok(by('.workflow-icon'));
   const workflowGallery = by('#studio-gallery');
   assert.equal(by('.studio-card-open').getAttribute('data-studio-id'), 'w2');
+  openFlowEditor();
   await by('[aria-label="置顶 收尾"]').emit('click');
   assert.equal(by('#studio-gallery'), workflowGallery);
   assert.equal(by('.studio-card-open').getAttribute('data-studio-id'), 'w1');
@@ -225,6 +358,7 @@ test('studio separates created workflows from global Agents and opens each refer
   await by('[aria-label="取消置顶 收尾"]').emit('click');
   assert.equal(by('#studio-gallery'), workflowGallery);
   assert.equal(by('.studio-card-open').getAttribute('data-studio-id'), 'w2');
+  closeFlowEditor();
   by('[data-studio-id="w1"]').emit('click');
   assert.equal(by('#workflow-title').textContent, '收尾');
   root.findAll('.flow-node')[1].emit('click');
@@ -303,98 +437,291 @@ test('studio separates created workflows from global Agents and opens each refer
   listeners.get('hashchange')();
   by('[data-studio-kind="agent"]').emit('click');
   assert.equal(by('[aria-label="运行 进度巡查"]'), undefined);
-  by('[aria-label="编辑 进度巡查"]').emit('click');
+  clickCard('a1');
+  const chatDraft = by('[aria-label="消息"]');
+  chatDraft.value = '切换编辑后继续写';
+  editTab();
   assert.equal(by('[name="name"]').value, '进度巡查');
   assert.equal(by('[name="cli"]').value, 'codex');
   assert.ok(by('#bot-schedule-preview').findAll('button').some(item => item.textContent === '定时规则'));
-  assert.ok(by('#dialog-content').findAll('button').some(item => item.textContent === '删除 Bot'));
-  assert.equal(by('#bot-conversation-thread'), undefined);
+  assert.equal(by('#bot-view-chat').hidden, true);
+  assert.equal(by('#bot-view-edit').hidden, false);
+  const regularPin = by('#bot-view-edit').findAll('.studio-pin')[0];
+  pinError = '保存置顶失败';
+  await regularPin.emit('click');
+  assert.equal(regularPin.disabled, false);
+  assert.equal(regularPin.getAttribute('aria-pressed'), 'false');
+  assert.match(by('#bot-view-edit').textContent, /保存置顶失败/);
+  assert.equal(firstRegular(), undefined);
+  pinError = '';
+  await regularPin.emit('click');
+  assert.equal(regularPin.getAttribute('aria-pressed'), 'true');
+  assert.equal(firstRegular(), 'egg');
+  await regularPin.emit('click');
+  chatTab();
+  assert.equal(by('#bot-view-edit').hidden, true);
+  assert.equal(by('[aria-label="消息"]').value, '切换编辑后继续写');
   by('#dialog').close();
-  by('[aria-label="编辑 Egg Bot"]').emit('click');
-  assert.equal(by('#dialog-title').textContent, '配置 Egg Bot 的 CLI');
+  clickCard('egg'); editTab();
+  assert.ok(by('#egg-settings-form'));
   by('#dialog').close();
   by('[data-studio-id="a1"]').emit('click');
   await tick();
   assert.equal(location.hash, '#overview');
-  assert.equal(by('#bot-conversation-thread').textContent.includes('完整输出'), true);
-  assert.ok(by('.bot-chat-toolbar'));
-  assert.ok(by('.chat-search-input'));
-  assert.ok(by('.chat-export-btn'));
-  assert.equal(root.findAll('.chat-filter-pill').length, 4);
-  assert.ok(by('.chat-copy-btn'));
+  assert.match(by('#bot-conversation-thread').textContent, /手动运行 · #8.*完整输出/);
+  assert.ok(by('#bot-conversation-thread').findAll('.badge').some(item => item.textContent === '已完成'));
   assert.ok(by('[href="https://x.com/example/status/1"]'));
   assert.ok(!by('#dialog-content').findAll('button').some(item => item.textContent === '设置'));
   const startRule = by('#dialog-content').findAll('button').find(item => item.textContent === '运行预设任务');
   await startRule.emit('click');
   assert.match(by('#bot-conversation-thread').textContent, /手动运行 · #42.*排队/);
   by('#dialog').close();
-
-  desk.conversations = [{
-    bot_kind: 'agent', bot_id: 'a1', bot_name: '进度巡查', cli: 'codex', model: 'gpt-6.2-sol',
-    turns: 3, last_at: '2026-12-02T10:00:00Z', last_prompt: '汇总最近阻塞项', last_output: '已汇总', last_state: 'finished', last_source: 'chat'
-  }];
-  location.hash = '#runs';
-  listeners.get('hashchange')();
-  assert.equal(by('#view').findAll('h1')[0].textContent, '历史中心');
-  assert.equal(root.findAll('.conv-history-card').length, 1);
-  assert.match(by('.conv-history-card').textContent, /进度巡查.*汇总最近阻塞项/);
-  location.hash = '#reports';
-  listeners.get('hashchange')();
-  assert.equal(root.findAll('.kpi-card').length, 5);
-  location.hash = '#overview';
-  listeners.get('hashchange')();
+  desk.studio.agentNodeExecution = true;
+  globalNode.execution = {task:'自主采集',inputs:[],outputs:['候选']};
+  by('[data-studio-id="a1"]').emit('click');
+  await tick();
+  await by('#dialog-content').findAll('button').find(item => item.textContent === '运行预设任务').emit('click');
+  const preset = requests.find(request => request.url === '/api/studio/conversation' && request.body.preset);
+  assert.deepEqual(preset.body.inputs, {});
+  assert.match(by('#bot-conversation-thread').textContent, /预设采集结果/);
+  by('#dialog').close();
 
   by('[data-studio-kind="workflow"]').emit('click');
-  by('[aria-label="编辑 收尾"]').emit('click');
-  assert.equal(by('#dialog-title').textContent, '配置工作流');
+  openFlowEditor();
+  assert.equal(by('#dialog-title').textContent, '编辑工作流');
   assert.equal(by('[name="name"]').value, '收尾');
-  assert.ok(by('#dialog-content').findAll('button').some(item => item.textContent === '定时规则'));
-  by('#dialog-content').findAll('button').find(item => item.textContent === '打开画布').emit('click');
+  assert.ok(by('.workflow-actions').findAll('button').some(item => item.textContent === '定时规则'));
+  by('#dialog').close();
   assert.equal(by('#workflow-title').textContent, '收尾');
   by('#workflow-dialog').close();
   by('[data-studio-id="w1"]').emit('click');
   await tick();
-  assert.equal(by('#dialog-title').textContent, '收尾');
-  assert.ok(by('#bot-conversation-thread'));
-  by('#dialog').close();
+  assert.equal(by('#workflow-title').textContent, '收尾');
+  assert.equal(by('#workflow-dialog').open, true);
+  by('#workflow-dialog').close();
 
   desk.studio.canEditWorkflowGraph = true;
+  desk.studio.canViewWorkflowNodeHistory = true;
+  desk.studio.canRunWorkflows = true;
   workflow.graph = { nodes: [{ id: 'step-1', agentId: globalNode.id, name: '起点', x: 24, y: 24 }], edges: [] };
-  by('[data-studio-kind="workflow"]').emit('click');
-  by('[aria-label="编辑 收尾"]').emit('click');
+  by('[data-studio-kind="all"]').emit('click');
+  openFlowEditor();
   assert.equal(by('#workflow-dialog').open, true);
   assert.ok(by('[aria-label="工作流编排画布"]'));
   by('[aria-label="移动 起点"]').emit('keydown', { key: 'ArrowDown' });
   assert.equal(by('.graph-node').style.top, '44px');
-  by('[aria-label="要添加的 Agent"]').value = globalNode.id;
+  assert.equal(by('.graph-workspace').findAll('select').length, 0);
   by('.graph-workspace').findAll('button').find(item => item.textContent === '添加节点').emit('click');
-  by('[aria-label="上游节点"]').value = 'step-1';
-  by('.graph-inspector').findAll('button').find(item => item.textContent === '连接').emit('click');
+  assert.equal(by('#dialog-title').textContent, '添加节点');
+  by('#dialog-content').findAll('button').find(item => item.textContent === 'Agent').emit('click');
+  assert.equal(by('[aria-controls="bot-view-edit"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(by('.graph-config').findAll('.graph-inspector').length, 0);
+  const historyCount = () => requests.filter(r => r.url.startsWith('/api/studio/workflow-node-history?')).length;
+  const beforeNew = historyCount();
+  chatTab();
+  assert.match(by('#workflow-node-thread').textContent, /保存并运行/);
+  assert.equal(historyCount(), beforeNew);
+  editTab();
+  const ref = by('[aria-label="节点引用的 Agent"]');
+  assert.equal(ref.value, '');
+  ref.value = globalNode.id;
+  ref.emit('change');
+  by('#dialog').close();
+  const target = by('.graph-nodes').findAll('.graph-node-name')[1];
+  const targetId = target.getAttribute('data-graph-id');
+  by('[data-graph-from="step-1"]').emit('click');
+  by('[data-graph-id="' + targetId + '"]').emit('click');
+  assert.equal(by('#dialog').open, false);
+  by('[data-graph-id="' + targetId + '"]').emit('click');
+  editTab();
+  const binding = by('.graph-binding-fields');
+  assert.ok(binding);
+  const source = binding.findAll('select')[0];
+  assert.equal(source.value,'output');
+  source.value = '候选'; source.emit('change');
+  const targetInput = binding.findAll('input')[0];
+  targetInput.value = '材料'; targetInput.emit('input');
   assert.doesNotMatch(by('.graph-inspector').textContent, /false/);
   by('[name="node-instructions"]').value = '汇总前一步';
   by('[name="node-instructions"]').emit('input');
+  chatTab(); editTab();
+  assert.equal(by('[name="node-instructions"]').value, '汇总前一步');
+  assert.ok(by('#dialog-content').findAll('.field-fold').length >= 1, 'long editable text is a fold');
+  by('#dialog').close();
   await by('.graph-form').emit('submit');
   const savedGraph = requests.find(request => request.url === '/api/studio/workflows').body.graph;
   assert.equal(savedGraph.nodes[0].y, 44);
   assert.equal(savedGraph.nodes[1].instructions, '汇总前一步');
-  assert.deepEqual(savedGraph.edges, [{ from: 'step-1', to: savedGraph.nodes[1].id }]);
+  assert.deepEqual(savedGraph.edges, [{ from: 'step-1', to: savedGraph.nodes[1].id,
+    bindings:[{output:'候选',input:'材料'}] }]);
+  assert.equal(by('[data-studio-kind="all"]').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(cardIds(), ['w2', 'w1', 'a1', 'egg']);
+
+  // Canvas: tool nodes from the add dialog, node delete by × button and by the Delete key.
+  Object.assign(desk.studio, { canUseLocalAgents: true, tools: [{ id: 'demo.tool', name: '演示工具', description: '只用于测试', inputs: ['text'], outputs: ['out'],
+    inputSpecs: [{ name: 'text', type: 'string', required: true }] }] });
   by('[data-studio-id="w1"]').emit('click');
   await tick();
-  by('.workflow-node-outputs').open = true;
-  by('.workflow-node-outputs').emit('toggle');
+  const nodeTiles = () => by('.graph-nodes').findAll('.graph-node');
+  assert.equal(nodeTiles().length, 2);
+  by('.graph-workspace').findAll('button').find(item => item.textContent === '添加节点').emit('click');
+  by('#dialog-content').findAll('button').find(item => item.textContent === '演示工具').emit('click');
+  assert.equal(nodeTiles().length, 3);
+  assert.equal(by('#dialog').open, false);
+  assert.match(nodeTiles()[2].textContent, /工具 · 演示工具/);
+  by('[aria-label="删除节点 演示工具"]').emit('click');
+  assert.equal(nodeTiles().length, 2);
+  assert.match(by('#message').textContent, /保存工作流/);
+  nodeTiles()[1].emit('keydown', { key: 'Delete' });
+  assert.equal(nodeTiles().length, 1);
+  by('#workflow-dialog').close();
+  delete desk.studio.canUseLocalAgents; delete desk.studio.tools;
+  by('[data-studio-id="w1"]').emit('click');
   await tick();
-  assert.match(by('.workflow-node-outputs').textContent, /第一个输出.*第二个输出/);
-  assert.ok(by('.graph-workspace').findAll('button').some(item => item.textContent === '自动排版'));
-  assert.ok(by('.wf-palette-item'));
-  assert.ok(by('.wf-dock'));
-  assert.ok(by('.wf-minimap'));
-  assert.ok(by('.wf-port-out'));
-  assert.ok(by('.wf-quick-add'));
-  assert.ok(by('.wf-run-btn'));
-  assert.equal(by('.tab-count')?.textContent !== undefined, true);
+  assert.equal(by('#workflow-dialog').open, true);
+  assert.equal(by('#dialog').open, false);
+  await by('#graph-run').emit('click');
+  assert.equal(by('#dialog').open, false);
+  const direct = requests.find(request => request.url === '/api/studio/workflow-run')?.body;
+  assert.deepEqual(direct, { id: direct.id, botId: 'w1', revision: workflow.updated_at });
+  assert.match(by('#graph-run-status').textContent, /手动运行.*执行中/);
+  assert.doesNotMatch(by('#graph-run-status').textContent, /总耗时/);
+  assert.equal(by('#graph-run').disabled, true);
+  assert.ok(by('.graph-node-status').textContent.includes('执行中'));
+  assert.match(by('.graph-node-duration').textContent, /运行中/);
+  by('[data-graph-id="step-1"]').emit('click');
+  await tick();
+  assert.equal(by('[aria-controls="bot-view-chat"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(by('#bot-view-chat').findAll('[name="prompt"]').length, 0);
+  editTab();
+  assert.equal(by('[name="node-name"]').value, '起点');
+  chatTab();
+  assert.match(by('#workflow-node-thread').textContent, /第一个输出[\s\S]*定时输入[\s\S]*历史输出[\s\S]*手动输入/);
+  assert.ok(by('#workflow-node-thread').findAll('.fold').length >= 2);
+  assert.equal(by('#workflow-dialog').open, true);
   by('#dialog').close();
-  location.hash = '#guide';
-  listeners.get('hashchange')();
-  assert.equal(by('#view').findAll('h1')[0].textContent, '使用指南');
-  assert.match(by('#view').textContent, /Antigravity \(AGY\)/);
+  by('[data-graph-id="' + savedGraph.nodes[1].id + '"]').emit('click');
+  await tick();
+  assert.match(by('#workflow-node-thread').textContent, /第二个输出[\s\S]*定时输入[\s\S]*历史输出[\s\S]*手动输入/);
+  assert.doesNotMatch(by('#workflow-node-thread').textContent, /第一个输出/);
+  await by('#dialog-content').findAll('button').find(item => item.textContent === '加载更早的记录').emit('click');
+  assert.match(by('#workflow-node-thread').textContent, /第二个输出[\s\S]*历史输出[\s\S]*更早输出[\s\S]*更早输入/);
+  await by('#dialog-content').findAll('button').find(item => item.textContent === '核对原草稿').emit('click');
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(receiptRequest)),{botId:'w1',runId:'manual/2',nodeId:savedGraph.nodes[1].id});
+  assert.match(by('#workflow-node-thread').textContent,/原草稿全文已核实.*初次运行回执/);
+  assert.match(by('#workflow-node-thread').textContent,/更早输出/);
+  by('#dialog-content').findAll('button').find(item => item.textContent === '打开 Agent 会话').emit('click');
+  await tick();
+  assert.equal(by('#dialog-title').textContent, globalNode.name);
+  assert.ok(by('#bot-conversation-thread'));
+  assert.ok(by('[name="prompt"]'));
+  by('#dialog-content').findAll('button').find(item => item.textContent === '返回节点历史').emit('click');
+  await tick();
+  assert.match(by('#workflow-node-thread').textContent, /第二个输出/);
+  assert.ok(by('#workflow-node-thread').findAll('.fold').every(item => item.getAttribute('open') === null), 'node history starts folded');
+  by('#dialog').close();
+  by('.workflow-actions').findAll('button').find(item => item.textContent === '运行记录').emit('click');
+  await tick();
+  assert.equal(by('#dialog-content').findAll('[name="prompt"]').length, 0);
+  assert.match(by('#workflow-run-log').textContent, /总耗时 2 分 5 秒/);
+  assert.match(by('#workflow-run-log').textContent, /总耗时 —/);
+  by('#workflow-run-log').findAll('button')[1].emit('click');
+  await tick();
+  assert.match(by('#workflow-run-log').textContent, /第一个输出[\s\S]*第二个输出/);
+  assert.match(by('#dialog-content').textContent, /总耗时 2 分 5 秒/);
+  assert.match(by('#workflow-run-log').textContent, /耗时 1 分 0 秒[\s\S]*耗时 1 分 5 秒/);
+  const runFolds = by('#workflow-run-log').findAll('.fold');
+  assert.ok(runFolds.length >= 4);
+  assert.ok(runFolds.every(item => item.getAttribute('open') === null), 'run record outputs and inputs start folded');
+  const outputFields = by('#workflow-run-log').findAll('.output-fields')[0];
+  assert.deepEqual(outputFields.findAll('.field-line').map(line => line.textContent), ['status：ok', 'count：2']);
+  const digestBlock = outputFields.findAll('.field-block')[0];
+  assert.equal(digestBlock.findAll('summary')[0].textContent, 'digest（4 行）');
+  assert.equal(digestBlock.getAttribute('open'), '');
+  assert.equal(digestBlock.findAll('pre')[0].textContent, '【候选 1/2】甲\n类型：实操型\n\n【候选 2/2】乙');
+  assert.doesNotMatch(outputFields.textContent, /\\n|"digest"/);
+  by('#dialog').close();
+  desk.studio.canViewWorkflowNodeHistory = false;
+  by('[data-graph-id="step-1"]').emit('click');
+  await tick();
+  assert.match(by('#workflow-node-thread').textContent, /原服务手动输出[\s\S]*原服务手动输入[\s\S]*原服务定时输出[\s\S]*原服务定时输入/);
+  by('#dialog').close(); by('#workflow-dialog').close();
+  desk.studio.tools = [{id:'maitian.x-draft',name:'麦田 · 保存 X 草稿',inputs:['manuscript'],outputs:['postId','preparationId','state']}];
+  globalNode.execution = {task:'交稿',toolId:'maitian.x-draft',inputs:['manuscript'],outputs:['postId','preparationId','state']};
+  by('[data-studio-id="egg"]').emit('click');
+  assert.ok(eggButton('提交需求'));
+  by('#dialog').close();
+  desk.studio.canConsultEgg = true;
+  by('[data-studio-id="egg"]').emit('click'); await tick();
+  assert.ok(eggButton('发送'));
+  const parent = eggTurns.at(-1).id;
+  by('[name="prompt"]').value = '刚才那个可以怎么分组？';
+  await by('#dialog-content').findAll('form')[0].emit('submit');
+  assert.equal(eggTurns.at(-1).reply_to,parent);
+  assert.match(by('#egg-history').textContent,/可以按进度和阻塞分组。.*已查阅的技能.*weekly-review/s);
+  assert.equal(by('[name="prompt"]').value,'');
+  eggButton('新话题').emit('click');
+  by('[name="prompt"]').value = '另一个问题';
+  await by('#dialog-content').findAll('form')[0].emit('submit');
+  assert.equal(eggTurns.at(-1).reply_to,'');
+  eggButton('从这里继续').emit('click');
+  by('[name="prompt"]').value = '接回之前那条工作流';
+  await by('#dialog-content').findAll('form')[0].emit('submit');
+  assert.equal(eggTurns.at(-1).reply_to,parent);
+  by('#dialog').close();
+  clickCard('a1'); editTab();
+  const selector = by('#dialog-content').findAll('select').find(el => el.value === 'maitian.x-draft');
+  assert.ok(selector);
+  assert.equal(by('#dialog-content').findAll('input').find(el => el.value === 'manuscript').readOnly,true);
+  by('[name="prompt"]').value = '尚未发送';
+  by('#bot-view-chat').findAll('textarea')[0].value = '未提交的材料';
+  await by('#agent-settings-form').emit('submit');
+  const updated = requests.findLast(req => req.url === '/api/studio/agents').body;
+  assert.deepEqual(updated.execution,globalNode.execution);
+  assert.equal(by('[name="prompt"]').value, '尚未发送');
+  assert.equal(by('#bot-view-chat').findAll('textarea')[0].value, '未提交的材料');
+  by('#dialog').close();
+  desk.studio.canUseLocalAgents = true;
+  desk.studio.canViewWorkflowNodeHistory = true;
+  openFlowEditor();
+  const add = () => by('.graph-workspace').findAll('button').find(item => item.textContent === '添加节点').emit('click');
+  add();
+  const choices = by('#dialog-content').findAll('button');
+  assert.ok(choices.some(b=>b.textContent==='引用全局 Agent'));
+  choices.find(b=>b.textContent==='自定义局部 Agent').emit('click');
+  assert.equal(by('[name="share-agent"]').checked,false);
+  assert.equal(by('.graph-inspector').findAll('[aria-label="节点引用的 Agent"]').length,0);
+  const localName=by('[name="local-agent-name"]');
+  localName.value='画布写稿';localName.emit('input');
+  const localCli=by('[name="local-agent-cli"]');
+  localCli.value='dsh';localCli.emit('change');
+  workflowSaveError = '工作流已被修改，请重新打开';
+  await saveNode();
+  assert.equal(by('#dialog-error').textContent, workflowSaveError);
+  assert.equal(by('[name="local-agent-name"]').value,'画布写稿');
+  workflowSaveError = null;
+  deskUnavailable = true;
+  await saveNode();
+  deskUnavailable = false;
+  await tick();
+  assert.equal(by('#dialog').open, true);
+  assert.equal(by('#workflow-dialog').open, true);
+  assert.equal(by('[aria-controls="bot-view-chat"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(by('#dialog-title').textContent, '画布写稿');
+  assert.match(by('#message').textContent, /工作流已保存，工作室列表待刷新/);
+  const scoped=requests.findLast(req=>req.url==='/api/studio/workflows').body;
+  const last=scoped.graph.nodes.at(-1);
+  assert.equal(last.scope,'local');
+  assert.equal(last.localAgent.name,'画布写稿');
+  assert.equal(last.localAgent.cli,'dsh');
+  assert.equal(scoped.shareNodes,undefined);
+  assert.equal(scoped.revision,workflow.updated_at);
+  by('#dialog').close(); by('#workflow-dialog').close();
+  by('[data-studio-id="w1"]').emit('click');
+  by('[data-graph-id="'+last.id+'"]').emit('click');
+  await tick();
+  assert.ok(by('#workflow-node-thread'));
+  assert.ok(!by('#dialog-content').findAll('button').some(b=>b.textContent==='打开 Agent 会话'));
+  by('#dialog').close(); by('#workflow-dialog').close();
 });
