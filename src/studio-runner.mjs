@@ -68,6 +68,28 @@ function outputFieldSpecs(graph, node, agents) {
   return fields;
 }
 
+// Agent-to-Agent edges bind the full product (output). If the model also put a longer copy
+// in fields[input], use that so a short output does not drop the real content.
+export function boundProduct(parent, output, input) {
+  if (output !== 'output') return parent.fields?.[output];
+  // Typed structured products (objects, file refs) stay as-is. For text, prefer a longer
+  // fields[input] copy so a short output does not drop the real content.
+  if (parent.value != null && typeof parent.value !== 'string') return parent.value;
+  const recorded = parent.value ?? parent.output;
+  const field = typeof parent.fields?.[input] === 'string' ? parent.fields[input] : '';
+  if (field.trim() && String(recorded ?? '').trim().length < field.trim().length) return field;
+  return recorded;
+}
+
+function unmetRequirement(parent, rule) {
+  const actual = parent.fields?.[rule.field];
+  if (actual == null || String(actual).trim() === '')
+    return '上游「' + parent.name + '」没有字段 ' + rule.field;
+  if (rule.equals !== undefined && String(actual) !== rule.equals)
+    return '上游「' + parent.name + '」的 ' + rule.field + ' 是 ' + actual + '，需要 ' + rule.equals;
+  return null;
+}
+
 function upstreamInputs(graph, node, results, required) {
   const inputs = [];
   for (const edge of graph.edges.filter(edge => edge.to === node.id)) {
@@ -78,7 +100,7 @@ function upstreamInputs(graph, node, results, required) {
       if (output !== 'output' && !Object.hasOwn(parent.fields ?? {}, output))
         throw Error('上游「' + parent.name + '」缺少输出字段 ' + output);
       inputs.push({ input, node: parent.name, nodeId: parent.id, field: output,
-        value: output === 'output' ? (parent.value ?? parent.output) : parent.fields[output] });
+        value: boundProduct(parent, output, input) });
     }
   }
   const missing = required.filter(key => !inputs.some(item => item.input === key));
@@ -118,6 +140,12 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
     }
     if (blocked.length) {
       record(node, 'skipped', { output: '上游未完成：' + blocked.map(parent => parent.name).join('、') });
+      continue;
+    }
+    const unmet = graph.edges.filter(edge => edge.to === node.id).flatMap(edge =>
+      (edge.require ?? []).map(rule => unmetRequirement(results.get(edge.from), rule)).filter(Boolean));
+    if (unmet.length) {
+      record(node, 'failed', { output: unmet.join('；') + '。本步未执行。' });
       continue;
     }
     const agent = agents.get(node.agentId), profile = agentProfile(agent, rules, workspace);

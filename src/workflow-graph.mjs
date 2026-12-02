@@ -225,6 +225,18 @@ export function validateWorkflowGraph(graph, cleanText) {
         return { output, input };
       });
     }
+    if (edge.require !== undefined) {
+      if (!Array.isArray(edge.require) || edge.require.length > 8) throw Error('连线运行条件无效');
+      result.require = edge.require.map(item => {
+        if (!item || typeof item !== 'object') throw Error('连线运行条件无效');
+        const rule = { field: fieldName(item.field) };
+        if (item.equals !== undefined) {
+          if (typeof item.equals !== 'string' || item.equals.length > 100) throw Error('连线运行条件无效');
+          rule.equals = item.equals;
+        }
+        return rule;
+      });
+    }
     return result;
   });
   const result = { nodes, edges };
@@ -260,9 +272,14 @@ export function preserveGraphDetails(incoming, saved) {
   });
   const savedEdges = new Map((saved.edges ?? []).map(edge => [edge.from + '/' + edge.to, edge]));
   const edges = incoming.edges.map(edge => {
-    if (!edge || typeof edge !== 'object' || edge.bindings !== undefined) return edge;
+    if (!edge || typeof edge !== 'object') return edge;
     const previous = savedEdges.get(edge.from + '/' + edge.to);
-    return previous?.bindings ? { ...edge, bindings: structuredClone(previous.bindings) } : edge;
+    let merged = edge;
+    if (edge.bindings === undefined && previous?.bindings)
+      merged = { ...merged, bindings: structuredClone(previous.bindings) };
+    if (edge.require === undefined && previous?.require)
+      merged = { ...merged, require: structuredClone(previous.require) };
+    return merged;
   });
   return { ...incoming, nodes, edges };
 }
