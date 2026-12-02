@@ -1,0 +1,164 @@
+From a0d38914dbff8f991a9cd7e37e0b7feb26faedf5 Mon Sep 17 00:00:00 2001
+From: hzopc1031 <hzopc1031@gmail.com>
+Date: Wed, 2 Dec 2026 15:49:33 +0800
+Subject: [PATCH] Record each Autoloop CLI spawn next to command-N.json without
+ changing behavior.
+
+---
+ worker/run.ts    | 84 +++++++++++++++++++++++++++++++++++++-----------
+ worker/worker.ts | 28 ++++++++++++++++
+ 2 files changed, 94 insertions(+), 18 deletions(-)
+
+diff --git a/worker/run.ts b/worker/run.ts
+index be61351..79cf2a5 100644
+--- a/worker/run.ts
++++ b/worker/run.ts
+@@ -4,33 +4,70 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
+ import path from "node:path";
+ import { commandLine, POWERSHELL } from "../host/command.ts";
+ 
++// Record-only: write each actual spawn next to command-N.json. Must not change how the child is started or how exit is published.
++function writeSpawn(commandFile: string, layer: Record<string, unknown>) {
++  try {
++    const dest = commandFile.replace(/command-(\d+)\.json$/i, "spawn-$1.json");
++    if (dest === commandFile) return;
++    let list: Record<string, unknown>[] = [];
++    try {
++      const raw = JSON.parse(readFileSync(dest, "utf8"));
++      list = Array.isArray(raw) ? raw : [raw];
++    } catch {}
++    list.push({ ...layer, at: new Date().toISOString() });
++    writeFileSync(`${dest}.tmp`, JSON.stringify(list, null, 2), { mode: 0o600 });
++    renameSync(`${dest}.tmp`, dest);
++  } catch {
++    /* Recording must never change the turn. */
++  }
++}
++
+ if (process.argv[2] === "--supervise") {
+   // PowerShell cannot run detached; Node can. Its non-detached child is kept in Node's Windows job, so killing this
+   // supervisor also closes PowerShell's job and its entire Agent tree.
+-  const child = spawn(
+-    POWERSHELL,
+-    [
+-      "-NoLogo",
+-      "-NoProfile",
+-      "-NonInteractive",
+-      "-ExecutionPolicy",
+-      "Bypass",
+-      "-File",
+-      path.join(import.meta.dirname, "windows.ps1"),
+-      "-RunFile",
+-      process.argv[3],
+-      "-Marker",
+-      process.argv[4],
+-    ],
+-    { stdio: "inherit", windowsHide: true },
+-  );
++  const commandFile = process.argv[3];
++  const powershellArgs = [
++    "-NoLogo",
++    "-NoProfile",
++    "-NonInteractive",
++    "-ExecutionPolicy",
++    "Bypass",
++    "-File",
++    path.join(import.meta.dirname, "windows.ps1"),
++    "-RunFile",
++    commandFile,
++    "-Marker",
++    process.argv[4],
++  ];
++  const child = spawn(POWERSHELL, powershellArgs, { stdio: "inherit", windowsHide: true });
++  writeSpawn(commandFile, {
++    role: "run.ts --supervise → powershell",
++    file: POWERSHELL,
++    args: powershellArgs,
++    cwd: process.cwd(),
++    pid: child.pid ?? null,
++    startedAt: new Date().toISOString(),
++    stdin: null,
++    envRecorded: false,
++  });
+   child.on("error", (error) => {
+     console.error(error.message);
+     process.exit(1);
+   });
+   child.on("exit", (code) => process.exit(code ?? 1));
+ } else {
+-  const { argv, cwd, exit } = JSON.parse(readFileSync(process.argv[2], "utf8"));
++  const commandFile = process.argv[2];
++  const { argv, cwd, exit } = JSON.parse(readFileSync(commandFile, "utf8"));
++  writeSpawn(commandFile, {
++    role: "powershell → node run.ts（本进程）",
++    file: process.execPath,
++    args: process.argv.slice(1),
++    cwd: process.cwd(),
++    pid: process.pid,
++    startedAt: new Date().toISOString(),
++    stdin: null,
++    envRecorded: false,
++  });
+   const publish = (code: number) => {
+     writeFileSync(`${exit}.tmp`, String(code), { mode: 0o600 });
+     renameSync(`${exit}.tmp`, exit);
+@@ -44,6 +81,17 @@ if (process.argv[2] === "--supervise") {
+   try {
+     const [program, args] = commandLine(argv);
+     const child = spawn(program, args, { cwd, stdio: "inherit", windowsHide: true });
++    writeSpawn(commandFile, {
++      role: "commandLine(argv) 后的实际 spawn",
++      file: program,
++      args,
++      cwd,
++      pid: child.pid ?? null,
++      startedAt: new Date().toISOString(),
++      stdin: null,
++      envRecorded: false,
++      commandLineSource: "autoloop-commandLine",
++    });
+     child.on("error", (error) => {
+       console.error(said(error));
+       publish(127);
+diff --git a/worker/worker.ts b/worker/worker.ts
+index 7a67b5e..a196a67 100644
+--- a/worker/worker.ts
++++ b/worker/worker.ts
+@@ -267,6 +267,34 @@ export function createWorker({
+         child.on("error", (error) => log(`run ${entry.run}: ${error}`));
+         child.unref();
+         entry.pid = child.pid;
++        // Record-only: the actual supervisor spawn. Must not change start or stdio.
++        try {
++          const spawnFile = command.replace(/command-(\d+)\.json$/i, "spawn-$1.json");
++          if (spawnFile !== command) {
++            let list = [];
++            try {
++              const raw = JSON.parse(readFileSync(spawnFile, "utf8"));
++              list = Array.isArray(raw) ? raw : [raw];
++            } catch {}
++            list.unshift({
++              role: "Autoloop worker → node run.ts --supervise",
++              file: process.execPath,
++              args: [
++                "--disable-warning=ExperimentalWarning",
++                path.join(import.meta.dirname, "run.ts"),
++                "--supervise",
++                command,
++                marker(entry),
++              ],
++              cwd,
++              pid: child.pid ?? null,
++              startedAt: new Date().toISOString(),
++              stdin: null,
++              envRecorded: false,
++            });
++            writeFileSync(spawnFile, JSON.stringify(list, null, 2), { mode: 0o600 });
++          }
++        } catch {}
+       } finally {
+         closeSync(output);
+         closeSync(errors);
+-- 
+2.46.2.windows.1
+

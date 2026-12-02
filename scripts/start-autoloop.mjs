@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { autoloopBase, autoloopHome, autoloopCommit, autoloopWorker, emptyRules,
   readAutoloopJson, writeAutoloopJson, validateAutoloopRules } from '../src/autoloop.mjs';
 import path from 'node:path';
+import { applyVendorPatches } from './apply-vendor-patches.mjs';
 
 const listen = new URL(autoloopBase).host;
 const existing = await fetch(autoloopBase + '/healthz', { signal: AbortSignal.timeout(1200) }).catch(error => {
@@ -15,6 +16,7 @@ if (existing) {
 } else {
   if (!existsSync(new URL('../vendor/agent-autoloop/bin/agent-autoloop.ts', import.meta.url)))
     throw Error('Autoloop 固定版本源码未就绪');
+  applyVendorPatches();
   process.env.AGENT_AUTOLOOP_HOME = autoloopHome;
   process.env.AGENT_AUTOLOOP_RULES = path.join(autoloopHome, 'rules.json');
   const rules = readAutoloopJson(autoloopHome, 'rules.json') ?? emptyRules();

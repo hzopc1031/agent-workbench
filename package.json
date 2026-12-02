@@ -9,6 +9,8 @@
   "scripts": {
     "start": "node server.mjs",
     "autoloop": "node scripts/start-autoloop.mjs",
+    "remote": "node scripts/start-remote.mjs",
+    "vendor:patch": "node scripts/apply-vendor-patches.mjs",
     "test": "node --test tests/*.test.mjs"
   }
 }

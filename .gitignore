@@ -1,3 +1,12 @@
 /.local/
 /state/
 /runtime/
+# 本机私有内容不入库
+/evidence/
+/AGENTS.md
+/开发交接.md
+/Agent 自动化系统白皮书.md
+/无标题.png
+/docs/STATUS.md
+/docs/PROGRESS.md
+/docs/OPEN-SOURCE-REFERENCES.md
