@@ -731,4 +731,32 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.match(by('#view').textContent, /Antigravity \(AGY\)/);
   assert.match(by('#view').textContent, /插件管理/);
   assert.match(by('#view').textContent, /质量门/);
+
+  // Phase 2-4 UI upgrades: tab counts, workflow dock, History Center cards, Inbox KPI strip
+  desk.conversations = [{
+    bot_kind: 'agent', bot_id: 'a1', bot_name: '进度巡查', cli: 'codex', model: 'gpt-6.2-sol',
+    turns: 4, last_at: '2026-12-02T16:00:00Z', last_prompt: '总结今天阻塞项', last_output: '已整理', last_state: 'finished', last_source: 'chat'
+  }];
+  location.hash = '#overview';
+  listeners.get('hashchange')();
+  assert.equal(root.findAll('.tab-count').length, 3);
+  by('[data-studio-id="a1"]').emit('click');
+  await tick();
+  assert.ok(by('.bot-chat-toolbar'));
+  assert.ok(by('.chat-search-input'));
+  assert.ok(by('.chat-export-btn'));
+  assert.equal(root.findAll('.chat-filter-pill').length, 4);
+  by('#dialog').close();
+  by('[data-studio-id="w1"]').emit('click');
+  await tick();
+  assert.ok(by('.wf-dock'));
+  assert.ok(by('.wf-dock').findAll('button').some(b => b.textContent === '自动排版'));
+  by('#workflow-dialog').close();
+  location.hash = '#runs';
+  listeners.get('hashchange')();
+  assert.equal(by('#view').findAll('h1')[0].textContent, '历史中心');
+  assert.equal(root.findAll('.conv-history-card').length, 1);
+  location.hash = '#reports';
+  listeners.get('hashchange')();
+  assert.equal(root.findAll('.kpi-card').length, 5);
 });
