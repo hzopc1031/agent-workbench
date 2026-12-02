@@ -70,7 +70,8 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     const message = safeText(prompt.trim());
     const previous = conversationTurns(kind, botId).filter(turn => turn.state === 'finished').slice(0, 5);
     const sessionId = ['codex', 'agy'].includes(cli) && previous[0]?.cli === cli && uuid.test(previous[0].session_id ?? '') ? previous[0].session_id : null;
-    const history = sessionId ? [] : previous.reverse().map(turn => ({ user: turn.prompt.slice(0, 1200), bot: turn.output.slice(0, 2500) }));
+    const fallbackHistory = [...previous].reverse().map(turn => ({ user: turn.prompt.slice(0, 1200), bot: turn.output.slice(0, 2500) }));
+    const history = sessionId ? [] : fallbackHistory;
     const { existing, turn } = store.createChatTurn({ id, kind, botId, cli, prompt: message });
     if (existing) return { id, state: turn.state };
     async function complete() {
@@ -79,12 +80,20 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       try {
         capture(await autoloop.status());
         const automatic = store.chatAutomations(kind, botId).find(item => !running.has(item.state) && item.text);
-        result = await run({ kind, bot, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId,
+        const execOpts = {
+          kind, bot, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId,
           cwd: path.join(workspaces, bot.id), directoryFor: cli => store.cliDirectory(cli), onNode: stage => {
             if (kind !== 'workflow') return;
             stages.set(stage.id, stage);
             store.saveWorkflowNodes(botId, id + '/bot', [...stages.values()]);
-          } });
+          }
+        };
+        try {
+          result = await run(execOpts);
+        } catch (firstError) {
+          if (!sessionId || /超时|登录|凭据|unauthenticated/i.test(firstError?.message ?? '')) throw firstError;
+          result = await run({ ...execOpts, sessionId: null, history: fallbackHistory });
+        }
         if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('CLI 未发回结果');
       } catch (error) {
         store.finishChatTurn(id, 'failed', safeText(error?.message ?? '运行失败').slice(0, 4000));

@@ -3830,14 +3830,47 @@ button.kpi-card:hover {
   background-color: #0e1420;
   background-image: radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px);
 }
+:root[data-theme="dark"] .flow-stage,
+:root[data-theme="dark"] .graph-stage {
+  background-color: #0e1420;
+  background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+}
+:root[data-theme="dark"] .wf-topbar {
+  background: rgba(16, 23, 36, 0.94);
+}
 :root[data-theme="dark"] .wf-palette,
 :root[data-theme="dark"] .wf-drawer {
   background: #101724;
 }
 :root[data-theme="dark"] .wf-quick-add,
+:root[data-theme="dark"] .wf-quick-popover,
+:root[data-theme="dark"] .wf-empty-card,
 :root[data-theme="dark"] .wf-template-card {
-  background: #161f30;
+  background: rgba(22, 31, 48, 0.96);
   border-color: var(--line);
+}
+:root[data-theme="dark"] .wf-minimap-body {
+  background: #0c121e;
+}
+:root[data-theme="dark"] .wf-mm-node.is-selected {
+  box-shadow: 0 0 0 1.5px #f1f5f9;
+}
+:root[data-theme="dark"] .studio-utilities,
+:root[data-theme="dark"] .studio-empty {
+  background: rgba(20, 27, 41, 0.85);
+}
+:root[data-theme="dark"] .studio-card.is-pinned {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.14) 0%, var(--surface) 42%);
+}
+:root[data-theme="dark"] .chip {
+  background: rgba(99, 130, 255, 0.14);
+  border-color: rgba(99, 130, 255, 0.34);
+  color: var(--accent-dark);
+}
+:root[data-theme="dark"] .chip:hover {
+  background: rgba(99, 130, 255, 0.24);
+  border-color: rgba(99, 130, 255, 0.5);
 }
 :root[data-theme="dark"] .wf-dock,
 :root[data-theme="dark"] .wf-minimap,
@@ -3848,6 +3881,52 @@ button.kpi-card:hover {
   background: var(--accent-soft);
   color: var(--accent-dark);
   border-color: rgba(59, 91, 253, 0.25);
+}
+.chat-msg-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-msg-actions .chat-copy-btn {
+  margin-left: 0;
+}
+.chat-retry-btn {
+  border: 1px solid var(--danger-border);
+  border-radius: 6px;
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  line-height: 1.4;
+  transition: background 140ms var(--ease), border-color 140ms var(--ease);
+}
+.chat-retry-btn:hover {
+  border-color: #f87171;
+  filter: brightness(0.97);
+}
+.chat-meta-action {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  white-space: nowrap;
+  transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+.chat-meta-action:hover {
+  background: var(--accent-soft);
+  border-color: rgba(59, 91, 253, 0.35);
+  color: var(--accent-dark);
+}
+.wf-close-confirm {
+  background: var(--warning-bg) !important;
+  border-color: var(--warning-border) !important;
+  color: var(--warning-ink) !important;
 }
 :root[data-theme="dark"] .wf-node {
   background: #161f30;

@@ -318,12 +318,17 @@ export async function application({
       if (key === '/api/studio/agents') {
         const id = value(input, 'id', 80, true);
         if (id) assertAvailable('agent', id);
-        return send(res, id ? 200 : 201, store.saveStudioAgent({
+        const saved = store.saveStudioAgent({
           id, name: value(input, 'name', studioLimits.name), provider: choice(input, 'provider', agents),
           cli: choice(input, 'cli', executionClis, true),
           model: input.model !== undefined ? modelName(input, 'model') : undefined,
           description: value(input, 'description', studioLimits.description, true)
-        }));
+        });
+        if (id) {
+          const executable = eggSettings().choices.find(option => option.id === saved.cli)?.executable;
+          await autoloop.syncBotAgent?.({ kind: 'agent', bot: saved, executable }).catch(() => {});
+        }
+        return send(res, id ? 200 : 201, saved);
       }
       if (key === '/api/studio/run') return send(res, 201, await executeStudioAgent(input));
       if (key === '/api/studio/delete') return send(res, 200, await deleteStudioBot(input));
@@ -373,7 +378,12 @@ export async function application({
           options.agentIds.forEach(agentId => assertAvailable('agent', agentId));
           if (new Set(options.agentIds).size !== options.agentIds.length) throw failure(400, '全局 Agent 引用重复');
         }
-        return send(res, id ? 200 : 201, store.saveStudioWorkflow(options));
+        const saved = store.saveStudioWorkflow(options);
+        if (id && dbFile !== ':memory:') {
+          const workflowCommand = [process.execPath, path.join(root, 'scripts', 'run-bot-workflow.mjs'), path.resolve(dbFile), saved.id, '{prompt}'];
+          await autoloop.syncBotAgent?.({ kind: 'workflow', bot: saved, workflowCommand }).catch(() => {});
+        }
+        return send(res, id ? 200 : 201, saved);
       }
       if (key === '/api/studio/pin') {
         if (typeof input.pinned !== 'boolean') throw failure(400, '需要明确的置顶状态');

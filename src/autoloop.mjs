@@ -101,27 +101,46 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
     return saved;
   }
 
+  function buildAgentEntry({ kind, bot, executable, workflowCommand }) {
+    const codexModel = bot.model || process.env.CODEX_MODEL || 'gpt-6.2-sol';
+    const agyModel = bot.model || process.env.AGY_MODEL || '';
+    return kind === 'workflow'
+      ? { name: bot.name, worker: autoloopWorker, use: 'command', command: workflowCommand, access: 'read', maxActive: 1, timeout: 25 }
+      : bot.cli === 'agy'
+        ? { name: bot.name, worker: autoloopWorker, use: 'command',
+          command: [executable, '--print', '{prompt}', '--mode', 'plan', '--disable-slash-commands', ...(agyModel ? ['--model', agyModel] : [])],
+          access: 'read', maxActive: 1, timeout: 25 }
+        : { name: bot.name, worker: autoloopWorker, use: bot.cli, access: 'read',
+          ...(bot.cli === 'codex' && { model: codexModel }), program: executable, maxActive: 1 };
+  }
+
   function saveRule({ rule, kind, bot, executable, workflowCommand, cwd }) {
     return serialize(async () => {
       const file = readRules(), to = studioTarget(kind, bot.id);
       const existing = file.rules.find(candidate => candidate.name === rule.name);
       if (existing && existing.to !== to) throw failure(409, '已有同名规则，绑定到其他 Bot 或本地配置');
-      const codexModel = bot.model || process.env.CODEX_MODEL || 'gpt-6.2-sol';
-      const agyModel = bot.model || process.env.AGY_MODEL || '';
-      file.agents[to] = kind === 'workflow'
-        ? { name: bot.name, worker: autoloopWorker, use: 'command', command: workflowCommand, access: 'read', maxActive: 1, timeout: 25 }
-        : bot.cli === 'agy'
-          ? { name: bot.name, worker: autoloopWorker, use: 'command',
-            command: [executable, '--print', '{prompt}', '--mode', 'plan', '--disable-slash-commands', ...(agyModel ? ['--model', agyModel] : [])],
-            access: 'read', maxActive: 1, timeout: 25 }
-          : { name: bot.name, worker: autoloopWorker, use: bot.cli, access: 'read',
-            ...(bot.cli === 'codex' && { model: codexModel }), program: executable, maxActive: 1 };
+      file.agents[to] = buildAgentEntry({ kind, bot, executable, workflowCommand });
       const entry = { ...rule, to, cwd, ...((rule.prompt || bot.description) ? { prompt: rule.prompt || bot.description } : {}) };
       if (entry.prompt === '') delete entry.prompt;
       file.rules = existing ? file.rules.map(candidate => candidate === existing ? entry : candidate) : [...file.rules, entry];
       await validateAutoloopRules(file);
       writeAutoloopJson(home, 'rules.json', file);
       return { name: entry.name, ...studioBinding(to), when: entry.when };
+    });
+  }
+
+  function syncBotAgent({ kind, bot, executable, workflowCommand }) {
+    return serialize(async () => {
+      const file = readRules(), to = studioTarget(kind, bot.id);
+      if (!Object.hasOwn(file.agents, to)) return false;
+      if (kind === 'agent' && !executable) return false;
+      if (kind === 'workflow' && !workflowCommand) return false;
+      const next = buildAgentEntry({ kind, bot, executable, workflowCommand });
+      if (JSON.stringify(file.agents[to]) === JSON.stringify(next)) return false;
+      file.agents[to] = next;
+      await validateAutoloopRules(file);
+      writeAutoloopJson(home, 'rules.json', file);
+      return true;
     });
   }
 
@@ -167,5 +186,5 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
     });
   }
 
-  return { status, saveRule, removeBotRules, call, definitions, output, workflowNodes: run => readAutoloopWorkflowNodes(home, run) };
+  return { status, saveRule, syncBotAgent, removeBotRules, call, definitions, output, workflowNodes: run => readAutoloopWorkflowNodes(home, run) };
 }

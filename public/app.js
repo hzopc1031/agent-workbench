@@ -100,7 +100,7 @@ const button = (label, onclick, kind = 'secondary') => node('button', { type: 'b
 const linkButton = (label, onclick) => node('button', { type: 'button', class: 'link-button', onclick }, label);
 const directoryHref = id => '#directories/' + id;
 const directoryOptions = () => model.desk.projects.map(directory => [directory.id, directory.name]);
-const formatAgent = agent => agentName[agent] ?? (agent === 'autoloop' ? 'Autoloop' : '未指定');
+const formatAgent = agent => agentName[agent] ?? (agent === 'agy' ? 'Antigravity (AGY)' : agent === 'autoloop' ? 'Autoloop' : '未指定');
 const studioData = () => model.desk.studio ?? { agents: [], workflows: [] };
 const eggData = () => model.desk.egg ?? { cli: 'codex', choices: [] };
 const eggCliLabel = cli => eggData().choices.find(choice => choice.id === cli)?.label ?? 'CLI';
@@ -848,7 +848,7 @@ function chatRichBody(body) {
   return out.length ? out : [node('p', { class: 'preline' }, '')];
 }
 
-function chatMessage(message, nodeOutputs) {
+function chatMessage(message, nodeOutputs, onRetry) {
   const pretty = { finished: '已完成', running: '正在回复…', interrupted: '原回复未确认', ...autoRunState };
   const body = message.text || message.error || (message.state && pretty[message.state]) || '';
   const stateTone = ['running', 'queued', 'claimed'].includes(message.state) ? ' is-running'
@@ -856,9 +856,13 @@ function chatMessage(message, nodeOutputs) {
   const canCopy = message.role !== 'user' && Boolean(message.text?.trim());
   const copyBtn = canCopy && node('button', { type: 'button', class: 'chat-copy-btn',
     onclick: event => copyText(message.text, event.target) }, '复制');
+  const retryBtn = onRetry && ['failed', 'interrupted'].includes(message.state) && node('button', {
+    type: 'button', class: 'chat-retry-btn', onclick: onRetry
+  }, '重试');
   return node('article', { class: 'bot-chat-message ' + (message.role === 'user' ? 'is-user' : 'is-bot') + stateTone },
     node('header', {}, node('strong', {}, message.role === 'user' ? '你' : message.label),
-      message.at && node('time', { datetime: message.at }, date(message.at)), copyBtn),
+      message.at && node('time', { datetime: message.at }, date(message.at)),
+      (retryBtn || copyBtn) && node('span', { class: 'chat-msg-actions' }, retryBtn, copyBtn)),
     ...chatRichBody(body), Boolean(message.summaryOnly) && text('执行方只留有摘要。'),
     message.hasNodes && nodeOutputs(message));
 }
@@ -955,6 +959,12 @@ function openBotConversation(kind, bot, selectedRule) {
     }
     const items = [];
     let prevDay = '';
+    const userPromptByTurn = new Map();
+    for (const entry of lastData) {
+      if (entry.role === 'user' && typeof entry.id === 'string' && entry.id.endsWith('/user')) {
+        userPromptByTurn.set(entry.id.slice(0, -5), entry.text);
+      }
+    }
     for (const item of filtered) {
       if (item.at) {
         const bucket = dayBucket(item.at);
@@ -963,7 +973,14 @@ function openBotConversation(kind, bot, selectedRule) {
           items.push(node('div', { class: 'chat-date-divider', role: 'separator' }, node('span', {}, bucket.label)));
         }
       }
-      items.push(chatMessage(item, nodeOutputs));
+      const turnId = typeof item.id === 'string' && item.id.endsWith('/bot') ? item.id.slice(0, -4) : '';
+      const retryPrompt = turnId ? userPromptByTurn.get(turnId) : '';
+      const onRetry = retryPrompt ? () => {
+        prompt.value = retryPrompt;
+        prompt.focus?.();
+        form.requestSubmit?.();
+      } : null;
+      items.push(chatMessage(item, nodeOutputs, onRetry));
     }
     messages.replaceChildren(...items);
     if (follow) {
@@ -1046,10 +1063,12 @@ function openBotConversation(kind, bot, selectedRule) {
     startRule.disabled = false;
   } }, '运行预设任务');
 
+  let sentInSession = false;
   const form = dialogForm('发送', [prompt], async fields => {
     const value = fields.get('prompt').trim();
     if (!requestId || requestPrompt !== value) { requestPrompt = value; requestId = newId(); }
     awaitingAck = requestId + '/user';
+    sentInSession = true;
     update('正在思考并生成回复…', true); void refresh();
     try {
       await api(apiPath, { kind, botId: bot.id, id: requestId, prompt: value, ...(kind === 'workflow' && { background: true }) });
@@ -1066,11 +1085,20 @@ function openBotConversation(kind, bot, selectedRule) {
       form.requestSubmit?.();
     }
   });
+  const onChatClose = () => {
+    clearTimeout(timer);
+    dialog.removeEventListener?.('close', onChatClose);
+    if (sentInSession) void load().then(() => { if (!dialog.open) render(); }).catch(() => {});
+  };
+  dialog.addEventListener?.('close', onChatClose);
+  const quickEdit = kind === 'agent'
+    ? node('button', { type: 'button', class: 'chat-meta-action', onclick: () => openStudioAgent(bot) }, '配置 Agent')
+    : node('button', { type: 'button', class: 'chat-meta-action', onclick: () => { dialog.close(); editStudioWorkflow(bot, true); } }, '编辑画布');
   const chatMeta = kind === 'agent'
     ? node('div', { class: 'bot-chat-meta' }, badge(eggCliLabel(bot.cli), 'dim'), bot.model && badge(bot.model),
-      bot.description && node('span', { class: 'bot-chat-desc', title: bot.description }, bot.description))
+      bot.description && node('span', { class: 'bot-chat-desc', title: bot.description }, bot.description), quickEdit)
     : node('div', { class: 'bot-chat-meta' }, badge('工作流', 'dim'), badge((bot.agentNodes?.length ?? 0) + ' 个 Agent', 'dim'),
-      bot.description && node('span', { class: 'bot-chat-desc', title: bot.description }, bot.description));
+      bot.description && node('span', { class: 'bot-chat-desc', title: bot.description }, bot.description), quickEdit);
   openDialog(bot.name, node('section', { class: 'bot-chat' },
     chatMeta,
     chatToolbar,
@@ -1082,6 +1110,11 @@ function openBotConversation(kind, bot, selectedRule) {
 function studioCards() {
   const { agents, workflows, canChatBots, canRunAgents, botRules = [] } = studioData();
   const bound = (kind, id) => botRules.filter(rule => rule.botKind === kind && rule.botId === id);
+  const convByKey = new Map((model.desk.conversations ?? []).map(item => [item.bot_kind + '/' + item.bot_id, item]));
+  const convHint = (kind, id) => {
+    const conv = convByKey.get(kind + '/' + id);
+    return conv ? conv.turns + ' 轮对话' : '';
+  };
   if (model.studioKind === 'agent') return agents.map(agent => ({
     id: agent.id, title: agent.name, kind: agent.builtin ? '创建助手' : '全局 Agent',
     type: agent.builtin ? eggCliLabel(eggData().cli) : canRunAgents ? eggCliLabel(agent.cli) : formatAgent(agent.provider),
@@ -1091,7 +1124,7 @@ function studioCards() {
     rules: bound('agent', agent.id),
     run: !canChatBots && !agent.builtin && canRunAgents && (() => bound('agent', agent.id).length > 1
       ? botRulesDialog('agent', agent) : openStudioAgent(agent, true)),
-    note: agent.builtin ? '' : agent.reference_count + ' 个工作流引用',
+    note: agent.builtin ? '' : [convHint('agent', agent.id), agent.reference_count + ' 个工作流引用'].filter(Boolean).join(' · '),
     edit: canChatBots && (agent.builtin ? () => openEggCliSettings() : () => openStudioAgent(agent)),
     action: () => agent.builtin ? openEggBot() : canChatBots ? openBotConversation('agent', agent)
       : canRunAgents ? openStudioAgent(agent) : editStudioAgent(agent)
@@ -1102,6 +1135,7 @@ function studioCards() {
     run: !canChatBots && model.desk.autoloop && (() => botRulesDialog('workflow', flow)),
     type: flow.agentNodes.length ? flow.agentNodes.length + ' 个 Agent 引用' : '未配置 Agent',
     body: flow.description || flow.agentNodes.map(agent => agent.name).join('、'),
+    note: convHint('workflow', flow.id),
     at: flow.updated_at, edit: canChatBots && (() => editStudioWorkflow(flow, true)),
     action: () => canChatBots ? openBotConversation('workflow', flow) : openWorkflow({ id: flow.id })
   }));

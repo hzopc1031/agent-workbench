@@ -1166,6 +1166,30 @@ export function openWorkflowStudio(workflow, deps) {
     }
   }, '试运行');
 
+  let confirmCloseTimer = null;
+  let armedClose = false;
+  const closeBtn = node('button', {
+    type: 'button',
+    class: 'button secondary',
+    onclick: () => {
+      if (dirty && !armedClose) {
+        armedClose = true;
+        closeBtn.textContent = '未保存 · 再次点击关闭';
+        closeBtn.classList?.toggle?.('wf-close-confirm', true);
+        clearTimeout(confirmCloseTimer);
+        confirmCloseTimer = setTimeout(() => {
+          armedClose = false;
+          closeBtn.textContent = '关闭';
+          closeBtn.classList?.toggle?.('wf-close-confirm', false);
+        }, 3500);
+        return;
+      }
+      clearTimeout(confirmCloseTimer);
+      clearTimeout(runState.timer);
+      workflowDialog.close();
+    }
+  }, '关闭');
+
   const form = node('form', {
     class: 'graph-form wf-studio-form',
     onsubmit: async event => {
@@ -1188,7 +1212,7 @@ export function openWorkflowStudio(workflow, deps) {
       workflow && model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
       workflow && node('button', { type: 'button', class: 'button danger-outline', onclick: () => confirmDeleteBot('workflow', workflow) }, '删除'),
       save,
-      button('关闭', () => { clearTimeout(runState.timer); workflowDialog.close(); }))),
+      closeBtn)),
   node('div', { class: 'graph-editor wf-studio-body' },
     node('section', { class: 'graph-workspace wf-workspace', 'aria-label': '工作流编排画布' },
       paletteDock,
@@ -1213,6 +1237,7 @@ export function openWorkflowStudio(workflow, deps) {
   };
   document.addEventListener?.('keydown', onKeydown);
   const cleanup = () => {
+    clearTimeout(confirmCloseTimer);
     clearTimeout(runState.timer);
     document.removeEventListener?.('keydown', onKeydown);
     workflowDialog.removeEventListener?.('close', cleanup);

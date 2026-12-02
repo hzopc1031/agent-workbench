@@ -544,3 +544,44 @@ test('Antigravity (AGY) CLI and per-agent model selection persist across restart
   assert.equal(conv.last_prompt, '你好');
   assert.equal(conv.last_output, 'ran:agy:claude-opus-5-5-high');
 });
+
+test('stale conversation session falls back to SQLite history and Agent edits sync Autoloop rules', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'agent-workbench-sync-test-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const autoloop = createAutoloop({ home, request: async () => Response.json({ lines: [], runs: [] }) });
+  const calls = [];
+  const staleSession = randomUUID();
+  const freshSession = randomUUID();
+  const app = await fixture(t, {
+    autoloop,
+    listEggClis: () => [
+      { id: 'codex', label: 'Codex CLI', available: true, executable: process.execPath, models: ['gpt-6.2-sol'] },
+      { id: 'agy', label: 'Antigravity (AGY)', available: true, executable: process.execPath, models: ['gemini-4-neon-high', 'claude-opus-5-5-high'] }
+    ],
+    conversationText: async turn => {
+      calls.push([turn.sessionId, turn.history.length]);
+      if (turn.sessionId === staleSession) throw new Error('session expired');
+      return { text: 'ok:' + calls.length, sessionId: turn.sessionId === null && calls.length > 1 ? freshSession : staleSession };
+    }
+  });
+  const agent = (await app.request('/api/studio/agents', { name: '巡检员', provider: 'codex', cli: 'codex', model: 'gpt-6.2-sol' })).data;
+  await app.request('/api/autoloop/rules', {
+    botKind: 'agent', botId: agent.id,
+    rule: { name: '巡检定时', when: { cron: '0 9 * * *' }, prompt: '巡检', tell: 'always' }
+  });
+  // Update Agent to AGY + claude-opus-5-5-high and verify rules.json auto-syncs
+  const updated = await app.request('/api/studio/agents', {
+    id: agent.id, name: '巡检员Pro', provider: 'codex', cli: 'agy', model: 'claude-opus-5-5-high', description: '升级后'
+  });
+  assert.equal(updated.status, 200);
+  const rulesFile = JSON.parse(await readFile(path.join(home, 'rules.json'), 'utf8'));
+  const boundAgent = rulesFile.agents['agent-workbench-agent-' + agent.id];
+  assert.equal(boundAgent.name, '巡检员Pro');
+  assert.equal(boundAgent.use, 'command');
+  assert.ok(boundAgent.command.includes('claude-opus-5-5-high'));
+
+  // Verify stale sessionId automatically falls back to SQLite history
+  assert.equal((await app.request('/api/studio/conversation', { kind: 'agent', botId: agent.id, id: randomUUID(), prompt: '第一轮' })).data.state, 'finished');
+  assert.equal((await app.request('/api/studio/conversation', { kind: 'agent', botId: agent.id, id: randomUUID(), prompt: '第二轮' })).data.state, 'finished');
+  assert.deepEqual(calls, [[null, 0], [staleSession, 0], [null, 1]]);
+});
