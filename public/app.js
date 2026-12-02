@@ -71,10 +71,33 @@ const panel = (label, ...children) => node('section', { class: 'panel' },
   node('div', { class: 'panel-heading' }, node('h2', {}, label)), ...children);
 const heading = (title, subtitle, ...actions) => node('div', { class: 'heading' },
   node('div', {}, node('h1', {}, title), text(subtitle)), node('div', { class: 'actions' }, actions));
+let notifyTimer;
 function notify(value, error = false) {
+  if (typeof clearTimeout === 'function') clearTimeout(notifyTimer);
   message.textContent = value;
   message.hidden = !value;
   message.classList.toggle('error', error);
+  if (value && !error) notifyTimer = setTimeout(() => { if (message.textContent === value) message.hidden = true; }, 4500);
+}
+message.addEventListener?.('click', () => { message.hidden = true; });
+function copyText(value, trigger) {
+  const done = () => {
+    const prev = trigger.textContent;
+    trigger.textContent = '已复制';
+    setTimeout(() => { trigger.textContent = prev; }, 1400);
+  };
+  if (globalThis.navigator?.clipboard?.writeText) {
+    globalThis.navigator.clipboard.writeText(value).then(done).catch(() => {});
+    return;
+  }
+  const box = document.createElement('textarea');
+  box.value = value;
+  box.style.position = 'fixed';
+  box.style.opacity = '0';
+  document.body?.append(box);
+  box.select?.();
+  try { document.execCommand?.('copy'); done(); } catch { /* ignore */ }
+  box.remove?.();
 }
 async function api(path, payload) {
   const options = payload === undefined ? {} : {
@@ -405,8 +428,10 @@ function agentSettingsForm(agent, editInPlace = false) {
   name.value = agent?.name ?? '';
   const provider = select(Object.entries(agentName), agent?.provider ?? 'codex', { name: 'provider' });
   const choices = eggData().choices;
+  const defaultCli = agent?.cli ?? (choices.find(option => option.id === 'codex' && option.available)?.id
+    ?? choices.find(option => option.available)?.id ?? 'codex');
   const cli = select(choices.map(option => [option.id, option.label + (option.available ? '' : '（未找到）')]),
-    agent?.cli ?? 'codex', { name: 'cli', required: true });
+    defaultCli, { name: 'cli', required: true });
   const modelPicker = modelSelect(choices, cli.value, agent?.model ?? '');
   const pathText = text('', 'muted wrap');
   const updatePath = () => { pathText.textContent = choices.find(option => option.id === cli.value)?.executable ?? '请在「CLI 设置」中确认启动文件。'; };
@@ -445,6 +470,17 @@ function editStudioAgent(agent) {
   openDialog(agent ? 'Bot 设置' : '新建 Agent 项目', agentSettingsForm(agent));
 }
 
+function confirmDeleteBot(kind, bot, boundCount) {
+  const hint = boundCount !== undefined
+    ? '删除「' + bot.name + '」及绑定的 ' + boundCount + ' 条规则。运行记录保留。'
+    : '删除「' + bot.name + '」及其绑定的所有自动化规则。历史运行记录将保留。';
+  openDialog('删除 Bot', dialogForm('确认删除', [text(hint)], async () => {
+    const result = await api('/api/studio/delete', { kind, id: bot.id, confirmed: true });
+    if (kind === 'workflow') workflowDialog.close();
+    await saved('已删除 Bot 和 ' + result.removedRules.length + ' 条绑定规则');
+  }));
+}
+
 function openStudioAgent(agent, openRun = false) {
   const cli = eggData().choices.find(option => option.id === (agent.cli ?? agent.provider));
   const status = node('div', { class: 'stack agent-run-result', role: 'status', id: 'agent-run-result' });
@@ -479,8 +515,11 @@ function openStudioAgent(agent, openRun = false) {
     await load(); render();
   });
   const hasConversation = studioData().canChatBots;
+  const deleteAction = !agent.builtin && node('div', { class: 'bot-danger-zone' },
+    node('button', { type: 'button', class: 'button danger-outline', onclick: () => confirmDeleteBot('agent', agent) }, '删除 Bot'));
   openDialog(agent.name, agentSettingsForm(agent, true), model.desk.autoloop && ruleStatus,
-    !hasConversation && node('details', { class: 'bot-manual', open: openRun }, node('summary', {}, '手动运行临时任务'), runForm));
+    !hasConversation && node('details', { class: 'bot-manual', open: openRun }, node('summary', {}, '手动运行临时任务'), runForm),
+    deleteAction);
   if (openRun && !hasConversation) prompt.focus();
   async function refresh() {
     try {
@@ -539,12 +578,23 @@ function openEggBot(draft = '') {
   const { cli, model: eggModel = '' } = eggData();
   const label = eggCliLabel(cli);
   const prompt = node('textarea', { name: 'prompt', required: true, maxlength: 2000, rows: 5,
-    placeholder: '例如：建一个项目周报工作流，先用 Codex 整理项目进展，再用 DSH 汇总阻塞。' });
+    placeholder: '描述想要创建的 Agent 或工作流，支持同时写明定时周期（Ctrl/Cmd + Enter 快捷创建）' });
   prompt.value = draft;
+  const examples = [
+    ['每日 AI 简报（定时）', '创建一个每天早上 9 点整理 AI 行业关键动态并给出行动建议的助手，使用 Antigravity (AGY) 执行。'],
+    ['代码评审专家', '创建一个严谨的代码审查助手，负责找出潜在 Bug、性能隐患和可维护性改进点。'],
+    ['双节点研究工作流', '建一个资料分析工作流：先由研究助手梳理背景与关键事实，再由总结助手提炼可执行结论。']
+  ];
   const status = node('p', { id: 'egg-status', role: 'status', class: 'muted', hidden: true });
-  openDialog('Egg Bot', dialogForm('生成并创建', [
+  const form = dialogForm('生成并创建', [
     node('div', { class: 'row-label' }, text('生成 CLI · ' + label + (eggModel ? ' · ' + eggModel : '')), linkButton('配置 CLI', () => openEggCliSettings(prompt.value))),
-    field('描述要创建的 Agent 或工作流', prompt), status
+    field('描述要创建的 Agent 或工作流', prompt),
+    node('div', { class: 'query-examples', 'aria-label': '创建示例' },
+      examples.map(([title, sample]) => node('button', { type: 'button', class: 'chip', onclick: () => {
+        prompt.value = sample;
+        prompt.focus();
+      } }, title))),
+    status
   ], async form => {
     status.hidden = false;
     status.textContent = label + ' 正在生成项目…';
@@ -566,7 +616,14 @@ function openEggBot(draft = '') {
     } finally {
       status.hidden = true;
     }
-  }));
+  });
+  prompt.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      form.requestSubmit?.();
+    }
+  });
+  openDialog('Egg Bot', form);
 }
 
 function editCliDirectory(cli) {
@@ -664,8 +721,45 @@ function openWorkflowGraph(workflow) {
     item.y = Math.max(0, Math.min(4000, Math.round(y)));
     tilePosition(tile, item); draw();
   }
+  function autoLayout() {
+    if (!nodes.length) return;
+    const incoming = new Map(nodes.map(item => [item.id, []]));
+    for (const edge of graph.edges) incoming.get(edge.to)?.push(edge.from);
+    const depth = new Map();
+    const resolveDepth = (id, visiting = new Set()) => {
+      if (depth.has(id)) return depth.get(id);
+      if (visiting.has(id)) return 0;
+      visiting.add(id);
+      const parents = incoming.get(id) ?? [];
+      const level = parents.length ? Math.max(...parents.map(parent => resolveDepth(parent, visiting) + 1)) : 0;
+      depth.set(id, level);
+      return level;
+    };
+    const columns = new Map();
+    for (const item of nodes) {
+      const col = resolveDepth(item.id);
+      if (!columns.has(col)) columns.set(col, []);
+      columns.get(col).push(item);
+    }
+    for (const [col, group] of columns.entries()) {
+      group.forEach((item, rowIndex) => {
+        item.x = 32 + col * 244;
+        item.y = 32 + rowIndex * 116;
+      });
+    }
+    renderGraph();
+  }
   function renderGraph() {
+    if (!nodes.length) {
+      cards.replaceChildren(node('div', { class: 'graph-empty' },
+        node('strong', {}, agents.length ? '画布还没有节点' : '还没有可添加的全局 Agent'),
+        text(agents.length ? '从上方选择一个 Agent 并点击「添加节点」，即可拖拽和连线编排。' : '请先在工作室新建至少一个全局 Agent，再回到画布编排工作流。')));
+      draw();
+      inspector.replaceChildren(text('添加并选择节点后可配置任务与上游连线。'));
+      return;
+    }
     cards.replaceChildren(...nodes.map(item => {
+      const ref = byId.get(item.agentId);
       const tile = node('article', { class: 'graph-node' + (item.id === selected ? ' is-selected' : '') });
       const handle = node('button', { type: 'button', class: 'graph-handle', 'aria-label': '移动 ' + nodeName(item),
         title: '拖动，或用方向键移动', onpointerdown: event => {
@@ -678,10 +772,14 @@ function openWorkflowGraph(workflow) {
           const delta = { ArrowUp: [0, -20], ArrowDown: [0, 20], ArrowLeft: [-20, 0], ArrowRight: [20, 0] }[event.key];
           if (delta) { event.preventDefault(); move(item, tile, item.x + delta[0], item.y + delta[1]); }
         } }, '⋮⋮');
-      tile.append(node('button', { type: 'button', class: 'graph-node-name', 'data-graph-id': item.id,
+      const metaLabel = [ref ? eggCliLabel(ref.cli).replace(' CLI', '').replace('Antigravity (AGY)', 'AGY') : '',
+        item.instructions ? '已设任务' : ''].filter(Boolean).join(' · ');
+      const mainButton = node('button', { type: 'button', class: 'graph-node-name', 'data-graph-id': item.id,
         'aria-pressed': String(item.id === selected), onclick: () => {
           selected = item.id; renderGraph(); cards.querySelector('[data-graph-id="' + item.id + '"]')?.focus();
-        } }, nodeName(item)), handle);
+        } }, node('span', { class: 'graph-node-title' }, nodeName(item)),
+        metaLabel && node('span', { class: 'graph-node-sub' }, metaLabel));
+      tile.append(mainButton, handle);
       tilePosition(tile, item);
       return tile;
     }));
@@ -692,7 +790,8 @@ function openWorkflowGraph(workflow) {
     nickname.value = item.name;
     nickname.addEventListener('input', () => {
       item.name = nickname.value.trim();
-      const tileLabel = cards.querySelector('[data-graph-id="' + item.id + '"]');
+      const tileLabel = cards.querySelector('[data-graph-id="' + item.id + '"] .graph-node-title')
+        ?? cards.querySelector('[data-graph-id="' + item.id + '"]');
       if (tileLabel) tileLabel.textContent = nodeName(item);
     });
     const instructions = node('textarea', { name: 'node-instructions', rows: 3, maxlength: 500 });
@@ -733,14 +832,17 @@ function openWorkflowGraph(workflow) {
     finally { save.disabled = false; }
   } }, node('div', { class: 'workflow-top' }, node('h2', { id: 'workflow-title' }, workflow?.name ?? '新建工作流'),
     node('div', { class: 'workflow-actions' }, workflow && model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
+      workflow && node('button', { type: 'button', class: 'button danger-outline', onclick: () => confirmDeleteBot('workflow', workflow) }, '删除'),
       save, button('关闭', () => workflowDialog.close()))),
   node('div', { class: 'graph-editor' }, node('section', { class: 'graph-workspace', 'aria-label': '工作流编排画布' },
     node('div', { class: 'graph-add actions' }, palette, button('添加节点', () => {
-      if (!palette.value || nodes.length >= 20) return;
+      if (!palette.value) { error.textContent = '请先在下拉框选择一个要添加的 Agent。'; error.hidden = false; return; }
+      if (nodes.length >= 20) { error.textContent = '单个工作流最多支持 20 个节点。'; error.hidden = false; return; }
+      error.hidden = true;
       const index = nodes.length;
       const item = { id: newId(), name: '', agentId: palette.value, x: 24 + (index % 3) * 220, y: 24 + Math.floor(index / 3) * 105 };
       nodes.push(item); selected = item.id; renderGraph();
-    })), node('div', { class: 'graph-scroll' }, plane)),
+    }), button('自动排版', autoLayout)), node('div', { class: 'graph-scroll' }, plane)),
   node('aside', { class: 'graph-settings stack' }, field('工作流名称', name), field('说明', description), error, inspector)));
   model.editingGraph = true; model.workflowId = workflow?.id ?? '';
   workflowContent.replaceChildren(form);
@@ -757,13 +859,37 @@ function newStudioProject() {
 }
 
 function chatText(body) {
-  const spans = body.split(/(\[[^\]\r\n]{1,160}\]\(https?:\/\/[^\s<>()]+\)|\*\*[^*\r\n]{1,320}\*\*|https?:\/\/[^\s<>()\[\]{}"，。、！？；]+[^\s<>()\[\]{}"，。、！？；.,])/g);
+  const spans = body.split(/(\[[^\]\r\n]{1,160}\]\(https?:\/\/[^\s<>()]+\)|\*\*[^*\r\n]{1,320}\*\*|`[^`\r\n]{1,160}`|https?:\/\/[^\s<>()\[\]{}"，。、！？；]+[^\s<>()\[\]{}"，。、！？；.,])/g);
   return spans.map((part, index) => {
     if (index % 2 === 0) return part;
     if (part.startsWith('**')) return node('strong', {}, part.slice(2, -2));
+    if (part.startsWith('`')) return node('code', { class: 'inline-code' }, part.slice(1, -1));
     const link = /^\[([^\]]+)\]\((https?:\/\/.+)\)$/.exec(part);
     return node('a', { href: link?.[2] ?? part, target: '_blank', rel: 'noopener noreferrer' }, link?.[1] ?? part);
   });
+}
+
+function chatRichBody(body) {
+  const blocks = String(body ?? '').split(/(```[A-Za-z0-9_-]*\r?\n[\s\S]*?```)/g);
+  const out = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const chunk = blocks[i];
+    if (!chunk) continue;
+    if (i % 2 === 1) {
+      const match = /^```([A-Za-z0-9_-]*)\r?\n([\s\S]*?)```$/.exec(chunk);
+      const lang = match?.[1] || 'code';
+      const code = (match?.[2] ?? '').replace(/\n$/, '');
+      const copyBtn = node('button', { type: 'button', class: 'code-copy', onclick: event => copyText(code, event.target) }, '复制');
+      out.push(node('div', { class: 'chat-code-block' },
+        node('div', { class: 'chat-code-head' }, node('span', {}, lang), copyBtn),
+        node('pre', {}, node('code', {}, code))));
+      continue;
+    }
+    const textChunk = chunk.replace(/^\n+|\n+$/g, '');
+    if (!textChunk) continue;
+    out.push(node('p', { class: 'preline' }, chatText(textChunk)));
+  }
+  return out.length ? out : [node('p', { class: 'preline' }, '')];
 }
 
 function chatMessage(message, nodeOutputs) {
@@ -771,10 +897,13 @@ function chatMessage(message, nodeOutputs) {
   const body = message.text || message.error || (message.state && pretty[message.state]) || '';
   const stateTone = ['running', 'queued', 'claimed'].includes(message.state) ? ' is-running'
     : ['failed', 'interrupted'].includes(message.state) ? ' is-failed' : '';
+  const canCopy = message.role !== 'user' && Boolean(message.text?.trim());
+  const copyBtn = canCopy && node('button', { type: 'button', class: 'chat-copy-btn',
+    onclick: event => copyText(message.text, event.target) }, '复制');
   return node('article', { class: 'bot-chat-message ' + (message.role === 'user' ? 'is-user' : 'is-bot') + stateTone },
     node('header', {}, node('strong', {}, message.role === 'user' ? '你' : message.label),
-      message.at && node('time', { datetime: message.at }, date(message.at))),
-    node('p', { class: 'preline' }, chatText(body)), Boolean(message.summaryOnly) && text('执行方只留有摘要。'),
+      message.at && node('time', { datetime: message.at }, date(message.at)), copyBtn),
+    ...chatRichBody(body), Boolean(message.summaryOnly) && text('执行方只留有摘要。'),
     message.hasNodes && nodeOutputs(message));
 }
 
@@ -782,12 +911,16 @@ function openBotConversation(kind, bot, selectedRule) {
   const apiPath = '/api/studio/conversation';
   const endpoint = apiPath + '?' + new URLSearchParams({ kind, id: bot.id });
   const messages = node('div', { id: 'bot-conversation-thread', class: 'bot-chat-thread', role: 'log', 'aria-label': 'Bot 会话' }, text('正在读取会话…'));
-  const feedback = node('p', { class: 'muted', role: 'status', hidden: true });
+  const feedback = node('p', { class: 'muted chat-feedback', role: 'status', hidden: true });
   const prompt = node('textarea', { name: 'prompt', rows: 2, maxlength: 2000, required: true, 'aria-label': '消息', placeholder: '发消息或接着提问（Ctrl/Cmd + Enter 快捷发送）' });
   const rules = (studioData().botRules ?? []).filter(rule => rule.botKind === kind && rule.botId === bot.id);
   const ruleSelect = select(rules.map(rule => [rule.name, rule.name]), selectedRule ?? rules[0]?.name, { 'aria-label': '预设任务' });
   const visible = () => dialog.open && $('#bot-conversation-thread') === messages;
-  function update(note) { feedback.textContent = note; feedback.hidden = !note; }
+  function update(note, busy = false) {
+    feedback.textContent = note;
+    feedback.hidden = !note;
+    feedback.classList.toggle('is-busy', busy);
+  }
   let timer, pendingRead = 0, lastView, requestId, requestPrompt, awaitingAck;
   const openRuns = new Set();
 
@@ -869,7 +1002,7 @@ function openBotConversation(kind, bot, selectedRule) {
     const value = fields.get('prompt').trim();
     if (!requestId || requestPrompt !== value) { requestPrompt = value; requestId = newId(); }
     awaitingAck = requestId + '/user';
-    update('正在发送…'); void refresh();
+    update('正在思考并生成回复…', true); void refresh();
     try {
       await api(apiPath, { kind, botId: bot.id, id: requestId, prompt: value, ...(kind === 'workflow' && { background: true }) });
       if (!visible()) return;
@@ -886,8 +1019,10 @@ function openBotConversation(kind, bot, selectedRule) {
     }
   });
   const chatMeta = kind === 'agent'
-    ? node('div', { class: 'bot-chat-meta' }, badge(eggCliLabel(bot.cli), 'dim'), bot.model && badge(bot.model))
-    : node('div', { class: 'bot-chat-meta' }, badge('工作流', 'dim'), badge((bot.agentNodes?.length ?? 0) + ' 个 Agent', 'dim'));
+    ? node('div', { class: 'bot-chat-meta' }, badge(eggCliLabel(bot.cli), 'dim'), bot.model && badge(bot.model),
+      bot.description && node('span', { class: 'bot-chat-desc', title: bot.description }, bot.description))
+    : node('div', { class: 'bot-chat-meta' }, badge('工作流', 'dim'), badge((bot.agentNodes?.length ?? 0) + ' 个 Agent', 'dim'),
+      bot.description && node('span', { class: 'bot-chat-desc', title: bot.description }, bot.description));
   openDialog(bot.name, node('section', { class: 'bot-chat' },
     chatMeta,
     rules.length > 0 && node('div', { class: 'bot-chat-tools actions' }, rules.length > 1 && ruleSelect, startRule),
@@ -1009,13 +1144,14 @@ function overview() {
   for (const [control, state] of [[sort, 'studioSort'], [search, 'studioSearch']])
     control.addEventListener(control === search ? 'input' : 'change', () => { model[state] = control.value; drawCards(); });
   drawCards();
+  const counts = { agent: studioData().agents.length, workflow: studioData().workflows.length };
   const tab = (id, title) => node('button', { type: 'button', class: 'studio-tab', 'data-studio-kind': id,
     'aria-pressed': String(model.studioKind === id), onclick: () => {
       if (model.studioKind === id) return;
       model.studioKind = id;
       model.studioSearch = '';
       render();
-    } }, title);
+    } }, title, node('span', { class: 'tab-count' }, counts[id]));
   return [
     heading('工作室', '', button('新建 Bot', newStudioProject, 'primary')),
     node('div', { class: 'studio-navigation' }, node('div', { class: 'studio-tabs', 'aria-label': '工作室分类' },
@@ -1028,13 +1164,22 @@ function overview() {
   ];
 }
 function inbox() {
+  const unreadReports = model.desk.reports.filter(r => !r.read_at);
   const visible = model.desk.reports.filter(r => (!model.reportKind || r.kind === model.reportKind) && (!model.unreadOnly || !r.read_at));
   const kind = select([['', '全部类型'], ...Object.entries(kinds)], model.reportKind, { 'aria-label': '筛选汇报类型' });
   kind.addEventListener('change', () => { model.reportKind = kind.value; render(); });
   const unread = input('unread', { type: 'checkbox', checked: model.unreadOnly, onchange: e => {
     model.unreadOnly = e.target.checked; render();
   } });
-  return [heading('汇报收件箱', '同一轮的阶段进展合并展示，点开可查看完整时间线'),
+  const markAllBtn = unreadReports.length > 0 && button('全部标为已读', async event => {
+    const btn = event.target;
+    btn.disabled = true;
+    try {
+      await Promise.all(unreadReports.map(r => api('/api/reports/read', { id: r.id })));
+      await load(); render(); notify('已将 ' + unreadReports.length + ' 条汇报标为已读');
+    } catch (error) { notify(error.message, true); btn.disabled = false; }
+  });
+  return [heading('汇报收件箱', '同一轮的阶段进展合并展示，点开可查看完整时间线', markAllBtn),
     panel('汇报', node('div', { class: 'filters' }, kind, node('label', { class: 'checkline' }, unread, '只看未读')),
       node('div', { class: 'list detail' }, visible.length ? visible.map(reportRow) : empty('没有符合条件的汇报。')))];
 }
@@ -1121,6 +1266,30 @@ async function loadAutoloop() {
   if (route().page === 'autoloop') render();
 }
 
+function describeCron(expr) {
+  const textExpr = expr.trim();
+  const presets = {
+    '0 * * * *': '每小时整点执行（北京时间）',
+    '*/30 * * * *': '每隔 30 分钟执行（北京时间）',
+    '*/15 * * * *': '每隔 15 分钟执行（北京时间）',
+    '0 9 * * *': '每天 09:00 执行（北京时间）',
+    '0 21 * * *': '每天 21:00 执行（北京时间）',
+    '0 9 * * 1-5': '工作日（周一至周五）09:00 执行（北京时间）',
+    '0 9 * * 1': '每周一 09:00 执行（北京时间）'
+  };
+  if (presets[textExpr]) return presets[textExpr];
+  const parts = textExpr.split(/\s+/);
+  if (parts.length !== 5) return '标准 5 段 Cron：分 时 日 月 周（北京时间）';
+  const [m, h, dom, mon, dow] = parts;
+  if (/^\d+$/.test(m) && /^\d+$/.test(h) && dom === '*' && mon === '*') {
+    const timeStr = h.padStart(2, '0') + ':' + m.padStart(2, '0');
+    if (dow === '*') return '每天 ' + timeStr + ' 执行（北京时间）';
+    if (dow === '1-5') return '工作日（周一至周五）' + timeStr + ' 执行（北京时间）';
+    return '按周计划（周 ' + dow + '）' + timeStr + ' 执行（北京时间）';
+  }
+  return '自定义 5 段 Cron 计划（北京时间）';
+}
+
 function editAutoRule(rule, preset) {
   const configuration = model.automation?.configuration;
   const botOptions = [
@@ -1134,11 +1303,24 @@ function editAutoRule(rule, preset) {
   const trigger = select([['cron', '定时'], ['event', '事件']], rule?.when?.source ? 'event' : 'cron', { name: 'trigger' });
   const cron = input('cron', { maxlength: 80, placeholder: '0 * * * *' });
   cron.value = rule?.when?.cron ?? '0 * * * *';
+  const cronHint = text(describeCron(cron.value));
+  cron.addEventListener('input', () => { cronHint.textContent = describeCron(cron.value); });
+  const cronPresets = [
+    ['每小时', '0 * * * *'], ['每天 09:00', '0 9 * * *'], ['每天 21:00', '0 21 * * *'],
+    ['工作日 09:00', '0 9 * * 1-5'], ['每周一 09:00', '0 9 * * 1'], ['每 30 分钟', '*/30 * * * *']
+  ];
   const sources = configuration?.sources ?? ['local'];
   const source = select(sources.map(id => [id, id === 'local' ? '工作台' : id]), rule?.when?.source ?? 'local', { name: 'source' });
   const types = input('types', { placeholder: '例如 topic.new 或 topic.*' });
   types.value = rule?.when?.types?.join(', ') ?? '';
-  const cronField = field('Cron 表达式', cron);
+  const cronField = node('div', { class: 'stack cron-group' },
+    field('Cron 表达式', cron),
+    cronHint,
+    node('div', { class: 'query-examples', 'aria-label': '常用定时预设' },
+      cronPresets.map(([label, expr]) => node('button', { type: 'button', class: 'chip', onclick: () => {
+        cron.value = expr;
+        cronHint.textContent = describeCron(expr);
+      } }, label))));
   const eventFields = node('div', { class: 'stack' }, field('事件来源', source), field('事件类型，多个用逗号分隔', types));
   function updateTrigger() {
     cronField.hidden = trigger.value !== 'cron';
@@ -1187,11 +1369,7 @@ async function botRulesDialog(kind, bot) {
     const bound = (snapshot.configuration?.rules ?? []).filter(rule => rule.botKind === kind && rule.botId === bot.id);
     const lines = new Map((snapshot.state?.lines ?? []).map(line => [line.name, line]));
     function remove() {
-      openDialog('删除 Bot', dialogForm('确认删除', [text('删除「' + bot.name + '」及绑定的 ' + bound.length + ' 条规则。运行记录保留。')], async () => {
-        const result = await api('/api/studio/delete', { kind, id: bot.id, confirmed: true });
-        if (kind === 'workflow') workflowDialog.close();
-        await saved('已删除 Bot 和 ' + result.removedRules.length + ' 条绑定规则');
-      }));
+      confirmDeleteBot(kind, bot, bound.length);
     }
     openDialog(title,
       bound.length ? node('div', { class: 'list' }, bound.map(rule => {

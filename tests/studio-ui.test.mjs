@@ -179,6 +179,7 @@ test('studio separates created workflows from global Agents and opens each refer
   by('[data-studio-id="egg"]').emit('click');
   assert.equal(by('#dialog-title').textContent, 'Egg Bot');
   assert.match(by('#dialog-content').textContent, /描述要创建的 Agent 或工作流/);
+  assert.ok(by('#dialog-content').findAll('.chip').length >= 3);
   const eggButton = label => by('#dialog-content').findAll('button').find(button => button.textContent === label);
   assert.ok(eggButton('生成并创建'));
   by('[name="prompt"]').value = '保留这一条草稿';
@@ -306,6 +307,7 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.equal(by('[name="name"]').value, '进度巡查');
   assert.equal(by('[name="cli"]').value, 'codex');
   assert.ok(by('#bot-schedule-preview').findAll('button').some(item => item.textContent === '定时规则'));
+  assert.ok(by('#dialog-content').findAll('button').some(item => item.textContent === '删除 Bot'));
   assert.equal(by('#bot-conversation-thread'), undefined);
   by('#dialog').close();
   by('[aria-label="编辑 Egg Bot"]').emit('click');
@@ -315,6 +317,7 @@ test('studio separates created workflows from global Agents and opens each refer
   await tick();
   assert.equal(location.hash, '#overview');
   assert.match(by('#bot-conversation-thread').textContent, /手动运行 · #8.*完整输出/);
+  assert.ok(by('.chat-copy-btn'));
   assert.ok(by('[href="https://x.com/example/status/1"]'));
   assert.ok(!by('#dialog-content').findAll('button').some(item => item.textContent === '设置'));
   const startRule = by('#dialog-content').findAll('button').find(item => item.textContent === '运行预设任务');
@@ -362,6 +365,8 @@ test('studio separates created workflows from global Agents and opens each refer
   by('.workflow-node-outputs').emit('toggle');
   await tick();
   assert.match(by('.workflow-node-outputs').textContent, /第一个输出.*第二个输出/);
+  assert.ok(by('.graph-workspace').findAll('button').some(item => item.textContent === '自动排版'));
+  assert.equal(by('.tab-count')?.textContent !== undefined, true);
   by('#dialog').close();
   location.hash = '#guide';
   listeners.get('hashchange')();

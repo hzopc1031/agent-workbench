@@ -1991,6 +1991,196 @@ a.button { text-decoration: none; }
 a.button:hover { color: #fff; }
 
 /* ==========================================================================
+   Scenario UX Enhancements (Markdown, Copy, Counts, Danger, Auto-Layout)
+   ========================================================================== */
+
+.message { cursor: pointer; }
+
+.studio-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--muted);
+}
+.studio-tab[aria-pressed="true"] .tab-count {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.bot-danger-zone {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  justify-content: flex-end;
+}
+.button.danger-outline {
+  background: var(--surface);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+  box-shadow: var(--shadow-xs);
+}
+.button.danger-outline:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: #f87171;
+  color: var(--danger-ink);
+  box-shadow: var(--shadow-xs);
+}
+
+.bot-chat-desc {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  flex: 1 1 180px;
+}
+
+.bot-chat-message > header {
+  align-items: center;
+}
+.chat-copy-btn {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 560;
+  padding: 2px 8px;
+  line-height: 1.4;
+  transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.chat-copy-btn:hover {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-well);
+  color: #1e293b;
+  border: 1px solid var(--line);
+}
+
+.chat-code-block {
+  margin: 8px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #1e293b;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+.chat-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 11px;
+  background: #1e293b;
+  color: #94a3b8;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.code-copy {
+  border: 1px solid #334155;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #cbd5e1;
+  font-size: 11.5px;
+  padding: 2px 8px;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.code-copy:hover {
+  background: #334155;
+  color: #fff;
+}
+.chat-code-block pre {
+  margin: 0;
+  padding: 11px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.chat-feedback.is-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-dark);
+  font-weight: 560;
+}
+.chat-feedback.is-busy::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse-dot 1.1s ease-in-out infinite;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.graph-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+}
+.graph-empty strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.graph-node-name {
+  display: grid;
+  gap: 2px;
+  align-content: center;
+}
+.graph-node-title {
+  font-size: 13.5px;
+  font-weight: 660;
+  line-height: 1.25;
+}
+.graph-node-sub {
+  font-size: 11px;
+  font-weight: 540;
+  color: var(--muted);
+}
+
+.cron-group {
+  gap: 8px;
+}
+.cron-group .query-examples {
+  margin-top: 0;
+}
+
+/* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
 
