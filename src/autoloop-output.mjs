@@ -24,7 +24,12 @@ function finalReply(raw, kind) {
   });
   if (events.some(event => event?.type === 'turn.completed'))
     return events.findLast(event => event?.type === 'item.completed' && event.item?.type === 'agent_message')?.item.text;
-  return events.findLast(event => event?.type === 'final' && event.reason?.kind === 'completed')?.text;
+  const dshFinal = events.findLast(event => event?.type === 'final' && event.reason?.kind === 'completed')?.text;
+  if (dshFinal) return dshFinal;
+  const envelope = events.findLast(event => typeof event?.response === 'string' && event.response.trim());
+  if (envelope) return envelope.response;
+  if (!events.length && raw.trim()) return raw;
+  return undefined;
 }
 
 function readLogs(home, runId, stream, decode) {

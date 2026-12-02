@@ -3,7 +3,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { agents, failure, openStore, reportKinds, safeText, taskStates } from './src/store.mjs';
+import { agents, executionClis, failure, openStore, reportKinds, safeText, taskStates } from './src/store.mjs';
 import { collect, pushCodex } from './src/sources.mjs';
 import { eggClis, generateEggPlan } from './src/egg-bot.mjs';
 import { studioCreation, studioLimits } from './src/studio-contract.mjs';
@@ -30,6 +30,11 @@ function choice(data, field, options, optional = false) {
   const input = value(data, field, 32, optional);
   if (input && !options.includes(input)) throw failure(400, '无法识别字段 ' + field);
   return input || null;
+}
+function modelName(data, field) {
+  const input = value(data, field, 80, true);
+  if (input && !/^[A-Za-z0-9._:/-]{1,80}$/.test(input)) throw failure(400, '模型名称格式无效');
+  return input;
 }
 function object(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw failure(400, '需要 JSON 对象');
@@ -73,7 +78,7 @@ export async function application({
   }
   const conversation = studioConversation({ store, autoloop, run: conversationText, assertAvailable,
     workspaces: path.resolve(path.dirname(dbFile), 'bot-conversations') });
-  const cliDirectories = () => Object.fromEntries(['codex', 'dsh'].map(cli => [cli, store.cliDirectory(cli)]));
+  const cliDirectories = () => Object.fromEntries(executionClis.map(cli => [cli, store.cliDirectory(cli)]));
   async function refresh(options) {
     // Each query or sync must retain its own scope.
     while (scanning) await scanning;
@@ -88,7 +93,10 @@ export async function application({
     }).finally(() => { scanning = null; });
     return scanning;
   }
-  const eggSettings = () => ({ cli: store.eggCli(), choices: listEggClis(cliDirectories()) });
+  const eggSettings = () => {
+    const model = store.eggModel();
+    return { cli: store.eggCli(), choices: listEggClis(cliDirectories()), ...(model ? { model } : {}) };
+  };
   const automations = automationRoutes({ autoloop, store, defaultProjectId: studioProjectId, assertAvailable,
     executableFor: cli => eggSettings().choices.find(option => option.id === cli)?.executable,
     workflowCommandFor: id => {
@@ -127,7 +135,7 @@ export async function application({
     creatingEgg = true;
     try {
       const availableAgents = studioCatalog();
-      const plan = object(await eggPlan({ cli, prompt, availableAgents, cliDirectory: store.cliDirectory(cli) }));
+      const plan = object(await eggPlan({ cli, model: store.eggModel(), prompt, availableAgents, cliDirectory: store.cliDirectory(cli) }));
       const kind = choice(plan, 'kind', ['agent', 'workflow', 'clarify']);
       const clarification = value(plan, 'clarification', studioLimits.description, true);
       if (kind === 'clarify' || clarification) throw failure(422, clarification || '请补充要创建的项目用途。');
@@ -146,7 +154,7 @@ export async function application({
       }
       if (kind === 'agent') {
         const project = store.saveStudioAgent({ name, description, provider: choice(plan, 'provider', agents),
-          cli: choice(plan, 'cli', ['codex', 'dsh'], true) });
+          cli: choice(plan, 'cli', executionClis, true) });
         return await created(project);
       }
       if (!Array.isArray(plan.steps) || plan.steps.length < studioCreation.workflow.minimumGeneratedSteps)
@@ -164,7 +172,7 @@ export async function application({
           return { id };
         }
         return { name: value(step, 'name', studioLimits.name), description: value(step, 'description', studioLimits.description),
-          provider: choice(step, 'provider', agents), cli: choice(step, 'cli', ['codex', 'dsh'], true) };
+          provider: choice(step, 'provider', agents), cli: choice(step, 'cli', executionClis, true) };
       });
       return await created(store.saveEggWorkflow({ name, description, steps }));
     } finally {
@@ -311,7 +319,8 @@ export async function application({
         if (id) assertAvailable('agent', id);
         return send(res, id ? 200 : 201, store.saveStudioAgent({
           id, name: value(input, 'name', studioLimits.name), provider: choice(input, 'provider', agents),
-          cli: choice(input, 'cli', ['codex', 'dsh'], true),
+          cli: choice(input, 'cli', executionClis, true),
+          model: input.model !== undefined ? modelName(input, 'model') : undefined,
           description: value(input, 'description', studioLimits.description, true)
         }));
       }
@@ -324,8 +333,11 @@ export async function application({
         const { choices } = eggSettings();
         const cli = choice(input, 'cli', choices.map(option => option.id));
         if (!choices.find(option => option.id === cli).available) throw failure(409, '本机未找到该 CLI。');
+        const previousCli = store.eggCli();
         store.setEggCli(cli);
-        return send(res, 200, { cli, choices });
+        if (input.model !== undefined) store.setEggModel(modelName(input, 'model'));
+        else if (cli !== previousCli) store.setEggModel('');
+        return send(res, 200, eggSettings());
       }
       if (key === '/api/cli/directory') {
         const { choices } = eggSettings();
@@ -418,6 +430,7 @@ export async function application({
         store.recoverDispatches();
         store.recoverStudioRuns(studioProjectId);
         store.recoverChatTurns();
+        listEggClis(cliDirectories());
         autoloopTimer = setInterval(syncAutoloopReports, 12000).unref();
         resolve('http://' + host + ':' + server.address().port);
       } catch (error) {

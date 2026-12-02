@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCodexConversation, runCodexText } from './codex-exec.mjs';
+import { runAgyConversation, runAgyText } from './agy-exec.mjs';
 import { dshEggText } from './egg-dsh.mjs';
+import { runGeminiConversation, runGeminiText } from './gemini-exec.mjs';
 import { linearWorkflow, orderedWorkflow } from './workflow-graph.mjs';
 import { safeText } from './store.mjs';
 
@@ -12,8 +14,10 @@ export async function runStudioText({ agent, prompt, cliDirectory }) {
     + '如果缺少资料或需要外部操作，明确说明缺少什么。\n'
     + JSON.stringify({ name: agent.name, role: agent.description, task: prompt });
   try {
-    const run = agent.cli === 'dsh' ? dshEggText : runCodexText;
-    return await run(cwd, input, cliDirectory);
+    if (agent.cli === 'dsh') return await dshEggText(cwd, input, cliDirectory);
+    if (agent.cli === 'agy') return await runAgyText(cwd, input, cliDirectory, undefined, agent.model);
+    if (agent.cli === 'gemini') return await runGeminiText(cwd, input, cliDirectory, agent.model);
+    return await runCodexText(cwd, input, cliDirectory, undefined, agent.model);
   } finally {
     await rmdir(cwd).catch(() => {});
   }
@@ -64,5 +68,7 @@ export async function runStudioConversation({ kind, bot, prompt, history, automa
   if (kind === 'workflow') return runStudioWorkflow({ workflow: bot, prompt: input, directoryFor, onNode });
   if (bot.cli === 'dsh') return { text: await runStudioText({ agent: bot, prompt: input, cliDirectory: directoryFor('dsh') }) };
   await mkdir(cwd, { recursive: true });
-  return runCodexConversation(cwd, input, directoryFor('codex'), sessionId);
+  if (bot.cli === 'agy') return runAgyConversation(cwd, input, directoryFor('agy'), sessionId, bot.model);
+  if (bot.cli === 'gemini') return runGeminiConversation(cwd, input, directoryFor('gemini'), sessionId, bot.model);
+  return runCodexConversation(cwd, input, directoryFor('codex'), sessionId, bot.model);
 }

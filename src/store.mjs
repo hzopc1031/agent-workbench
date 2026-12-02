@@ -12,6 +12,7 @@ export const projectKey = cwd => {
 };
 
 export const agents = ['codex', 'dsh', 'grok'];
+export const executionClis = ['codex', 'agy', 'dsh', 'gemini'];
 export const taskStates = ['pending', 'running', 'blocked', 'review', 'done'];
 export const reportKinds = ['stage', 'blocked', 'decision', 'finished'];
 const eggBotId = 'system-egg-bot';
@@ -98,7 +99,11 @@ export function openStore(file, { readOnly = false } = {}) {
     );
     CREATE TABLE IF NOT EXISTS studio_agent_cli (
       agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
-      cli TEXT NOT NULL CHECK(cli IN ('codex','dsh'))
+      cli TEXT NOT NULL CHECK(cli IN ('codex','agy','dsh','gemini'))
+    );
+    CREATE TABLE IF NOT EXISTS studio_agent_model (
+      agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
+      model TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS studio_agent_runs (
       id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES studio_agents(id),
@@ -124,6 +129,20 @@ export function openStore(file, { readOnly = false } = {}) {
     CREATE INDEX IF NOT EXISTS reports_group ON reports(project_id, agent, run_id, kind, received_at);
     CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project_id, updated_at);
   `);
+    const cliTableSql = q("SELECT sql FROM sqlite_master WHERE type='table' AND name='studio_agent_cli'").get()?.sql ?? '';
+    if (cliTableSql && !cliTableSql.includes("'agy'")) {
+      db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE studio_agent_cli_v2 (
+          agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
+          cli TEXT NOT NULL CHECK(cli IN ('codex','agy','dsh','gemini'))
+        );
+        INSERT INTO studio_agent_cli_v2(agent_id, cli) SELECT agent_id, cli FROM studio_agent_cli;
+        DROP TABLE studio_agent_cli;
+        ALTER TABLE studio_agent_cli_v2 RENAME TO studio_agent_cli;
+        COMMIT;
+      `);
+    }
     q('INSERT OR IGNORE INTO studio_agents(id,name,provider,description,updated_at) VALUES (?,?,?,?,?)')
       .run(eggBotId, 'Egg Bot', 'codex', eggDescription, now());
     q('UPDATE studio_agents SET description=? WHERE id=? AND description=?')
@@ -306,12 +325,13 @@ export function openStore(file, { readOnly = false } = {}) {
     q('UPDATE targets SET state=?,receipt=? WHERE dispatch_id=? AND project_id=?').run(state, receipt, id, projectId);
   }
 
-  const selectedCli = "COALESCE(c.cli, CASE WHEN a.provider='dsh' THEN 'dsh' ELSE 'codex' END) AS cli";
+  const selectedCli = "COALESCE(c.cli, CASE WHEN a.provider='dsh' THEN 'dsh' ELSE 'codex' END) AS cli, COALESCE(m.model, '') AS model";
   const studioAgentRow = agent => ({ ...agent, builtin: agent.id === eggBotId });
 
   function studioAgent(id) {
     const agent = q(`SELECT a.*, ${selectedCli} FROM studio_agents a
       LEFT JOIN studio_agent_cli c ON c.agent_id=a.id
+      LEFT JOIN studio_agent_model m ON m.agent_id=a.id
       WHERE a.id=? AND NOT EXISTS (SELECT 1 FROM studio_deleted_agents d WHERE d.agent_id=a.id)`).get(id);
     if (!agent) throw failure(404, '全局 Agent 不存在');
     return studioAgentRow(agent);
@@ -321,12 +341,13 @@ export function openStore(file, { readOnly = false } = {}) {
     return q(`SELECT a.*, ${selectedCli}, p.pinned_at, COUNT(w.workflow_id) AS reference_count
       FROM studio_agents a LEFT JOIN workflow_agents w ON w.agent_id=a.id
       LEFT JOIN studio_agent_cli c ON c.agent_id=a.id
+      LEFT JOIN studio_agent_model m ON m.agent_id=a.id
       LEFT JOIN studio_pins p ON p.agent_id=a.id
       WHERE NOT EXISTS (SELECT 1 FROM studio_deleted_agents d WHERE d.agent_id=a.id) GROUP BY a.id ORDER BY a.name`).all()
       .map(studioAgentRow);
   }
 
-  function writeStudioAgent({ id, name, provider, description, cli }) {
+  function writeStudioAgent({ id, name, provider, description, cli, model }) {
     if (id) studioAgent(id);
     const duplicate = q('SELECT id FROM studio_agents WHERE name=?').get(name);
     if (duplicate && duplicate.id !== id) throw failure(409, '已存在同名 Agent：' + name);
@@ -336,12 +357,18 @@ export function openStore(file, { readOnly = false } = {}) {
        description=excluded.description,updated_at=excluded.updated_at`).run(key, name, provider, description, now());
     if (cli) q(`INSERT INTO studio_agent_cli VALUES (?,?) ON CONFLICT(agent_id)
       DO UPDATE SET cli=excluded.cli`).run(key, cli);
+    if (model !== undefined) {
+      if (model) q(`INSERT INTO studio_agent_model VALUES (?,?) ON CONFLICT(agent_id)
+        DO UPDATE SET model=excluded.model`).run(key, model);
+      else q('DELETE FROM studio_agent_model WHERE agent_id=?').run(key);
+    }
     return studioAgent(key);
   }
 
   function withAgentRefs(workflow) {
     const agentNodes = q(`SELECT a.*, ${selectedCli} FROM workflow_agents wa JOIN studio_agents a ON a.id=wa.agent_id
-      LEFT JOIN studio_agent_cli c ON c.agent_id=a.id WHERE wa.workflow_id=? ORDER BY wa.position`).all(workflow.id)
+      LEFT JOIN studio_agent_cli c ON c.agent_id=a.id
+      LEFT JOIN studio_agent_model m ON m.agent_id=a.id WHERE wa.workflow_id=? ORDER BY wa.position`).all(workflow.id)
       .map(studioAgentRow);
     const saved = q('SELECT definition FROM workflow_graphs WHERE workflow_id=?').get(workflow.id);
     return { ...workflow, agentNodes, graph: saved ? JSON.parse(saved.definition) : linearWorkflow(agentNodes.map(agent => agent.id)) };
@@ -534,6 +561,8 @@ export function openStore(file, { readOnly = false } = {}) {
     studioRuns: id => q('SELECT * FROM studio_agent_runs WHERE agent_id=? ORDER BY created_at DESC,rowid DESC LIMIT 12').all(id),
     eggCli: () => studioSetting('egg_cli') ?? 'codex',
     setEggCli: cli => setStudioSetting('egg_cli', cli),
+    eggModel: () => studioSetting('egg_model') ?? '',
+    setEggModel: model => setStudioSetting('egg_model', model ?? ''),
     cliDirectory: cli => studioSetting('cli_directory/' + cli) ?? '',
     setCliDirectory: (cli, directory) => setStudioSetting('cli_directory/' + cli, directory),
     saveStudioAgent: input => tx(() => writeStudioAgent(input)),

@@ -106,10 +106,21 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
       const file = readRules(), to = studioTarget(kind, bot.id);
       const existing = file.rules.find(candidate => candidate.name === rule.name);
       if (existing && existing.to !== to) throw failure(409, '已有同名规则，绑定到其他 Bot 或本地配置');
+      const codexModel = bot.model || process.env.CODEX_MODEL || 'gpt-6.2-sol';
+      const agyModel = bot.model || process.env.AGY_MODEL || '';
+      const geminiModel = bot.model || process.env.GEMINI_MODEL || '';
       file.agents[to] = kind === 'workflow'
         ? { name: bot.name, worker: autoloopWorker, use: 'command', command: workflowCommand, access: 'read', maxActive: 1, timeout: 25 }
-        : { name: bot.name, worker: autoloopWorker, use: bot.cli, access: 'read',
-          ...(bot.cli === 'codex' && { model: 'gpt-6.2-sol' }), program: executable, maxActive: 1 };
+        : bot.cli === 'agy'
+          ? { name: bot.name, worker: autoloopWorker, use: 'command',
+            command: [executable, '--print', '{prompt}', '--mode', 'plan', '--disable-slash-commands', ...(agyModel ? ['--model', agyModel] : [])],
+            access: 'read', maxActive: 1, timeout: 25 }
+          : bot.cli === 'gemini'
+            ? { name: bot.name, worker: autoloopWorker, use: 'command',
+              command: [executable, ...(geminiModel ? ['-m', geminiModel] : []), '--approval-mode', 'plan', '--skip-trust', '-p', '{prompt}'],
+              access: 'read', maxActive: 1, timeout: 25 }
+            : { name: bot.name, worker: autoloopWorker, use: bot.cli, access: 'read',
+              ...(bot.cli === 'codex' && { model: codexModel }), program: executable, maxActive: 1 };
       const entry = { ...rule, to, cwd, ...((rule.prompt || bot.description) ? { prompt: rule.prompt || bot.description } : {}) };
       if (entry.prompt === '') delete entry.prompt;
       file.rules = existing ? file.rules.map(candidate => candidate === existing ? entry : candidate) : [...file.rules, entry];

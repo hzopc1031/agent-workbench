@@ -497,3 +497,42 @@ test('Bot conversations retain both rule-triggered runs, accept a new prompt, an
   assert.ok(reopened.some(message => message.text === '本轮回答 2'));
   assert.ok(reopened.some(message => message.text === loaded[1].text));
 });
+
+test('Gemini CLI and per-agent model selection persist across restart', async t => {
+  const seen = [];
+  const app = await fixture(t, {
+    listEggClis: () => [
+      { id: 'codex', label: 'Codex CLI', available: true, models: ['gpt-6.2-sol', 'gpt-6.1-sol'] },
+      { id: 'dsh', label: 'DSH CLI', available: false, models: [] },
+      { id: 'gemini', label: 'Gemini CLI', available: true, models: ['gemini-2.5-pro', 'gemini-2.5-flash'] }
+    ],
+    eggPlan: async ({ cli, model }) => {
+      seen.push([cli, model]);
+      return { kind: 'agent', name: 'Gemini 助手', description: '使用 Gemini 模型', provider: 'codex', cli: 'gemini' };
+    },
+    studioText: async ({ agent }) => `ran:${agent.cli}:${agent.model}`
+  });
+  const { request } = app;
+  const egg = await request('/api/studio/egg/settings', { cli: 'gemini', model: 'gemini-2.5-pro' });
+  assert.equal(egg.status, 200);
+  assert.equal(egg.data.cli, 'gemini');
+  assert.equal(egg.data.model, 'gemini-2.5-pro');
+  const created = await request('/api/studio/egg', { cli: 'gemini', prompt: '创建一个 Gemini 助手' });
+  assert.equal(created.status, 201);
+  assert.deepEqual(seen, [['gemini', 'gemini-2.5-pro']]);
+  assert.equal(created.data.project.cli, 'gemini');
+  const updated = await request('/api/studio/agents', {
+    id: created.data.project.id, name: 'Gemini 助手', provider: 'codex', cli: 'gemini', model: 'gemini-2.5-flash', description: '使用 Gemini 模型'
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.model, 'gemini-2.5-flash');
+  const run = await request('/api/studio/run', { id: randomUUID(), agentId: updated.data.id, prompt: '你好' });
+  assert.equal(run.data.output, 'ran:gemini:gemini-2.5-flash');
+  const after = await app.restart();
+  const desk = (await after('/api/desk')).data;
+  assert.equal(desk.egg.cli, 'gemini');
+  assert.equal(desk.egg.model, 'gemini-2.5-pro');
+  const persisted = desk.studio.agents.find(a => a.id === updated.data.id);
+  assert.equal(persisted.cli, 'gemini');
+  assert.equal(persisted.model, 'gemini-2.5-flash');
+});

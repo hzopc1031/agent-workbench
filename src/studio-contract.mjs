@@ -1,10 +1,10 @@
-import { agents } from './store.mjs';
+import { agents, executionClis } from './store.mjs';
 
 export const studioLimits = { prompt: 2000, name: 100, description: 600, references: 20 };
 
 export const studioCreation = {
-  agent: { fields: ['name', 'description', 'provider', 'cli'], providers: agents, defaultProvider: 'codex',
-    scope: '全局 Agent 可被多个工作流引用。provider 表示采集来源。普通 Agent 可在自己的卡片按 cli 执行文字任务。cli 默认随来源选 Codex 或 DSH，其他来源默认 Codex。' },
+  agent: { fields: ['name', 'description', 'provider', 'cli', 'model'], providers: agents, clis: executionClis, defaultProvider: 'codex',
+    scope: '全局 Agent 可被多个工作流引用。provider 表示采集来源。普通 Agent 可按 cli（codex / agy / dsh / gemini）和可选 model 执行任务。' },
   workflow: { fields: ['name', 'description', 'steps'], minimumGeneratedSteps: 1,
     references: '按描述保存初始执行顺序。已有全局 Agent 用真实 ID 引用，也可在同一次创建中添加新节点。保存后可在工作流编辑器调整布局和连线。',
     runtime: '按连线执行节点，向下一步传递其直接上游输出；逐节点结果写入同一轮会话。',

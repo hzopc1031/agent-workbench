@@ -362,4 +362,9 @@ test('studio separates created workflows from global Agents and opens each refer
   by('.workflow-node-outputs').emit('toggle');
   await tick();
   assert.match(by('.workflow-node-outputs').textContent, /第一个输出.*第二个输出/);
+  by('#dialog').close();
+  location.hash = '#guide';
+  listeners.get('hashchange')();
+  assert.equal(by('#view').findAll('h1')[0].textContent, '使用指南');
+  assert.match(by('#view').textContent, /Antigravity \(AGY\)/);
 });

@@ -69,7 +69,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     const cli = kind === 'agent' ? bot.cli : 'workflow';
     const message = safeText(prompt.trim());
     const previous = conversationTurns(kind, botId).filter(turn => turn.state === 'finished').slice(0, 5);
-    const sessionId = cli === 'codex' && previous[0]?.cli === cli && uuid.test(previous[0].session_id ?? '') ? previous[0].session_id : null;
+    const sessionId = ['codex', 'agy'].includes(cli) && previous[0]?.cli === cli && uuid.test(previous[0].session_id ?? '') ? previous[0].session_id : null;
     const history = sessionId ? [] : previous.reverse().map(turn => ({ user: turn.prompt.slice(0, 1200), bot: turn.output.slice(0, 2500) }));
     const { existing, turn } = store.createChatTurn({ id, kind, botId, cli, prompt: message });
     if (existing) return { id, state: turn.state };
