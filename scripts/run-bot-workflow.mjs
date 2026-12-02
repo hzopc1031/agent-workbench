@@ -1,19 +1,47 @@
 import path from 'node:path';
-import { openStore } from '../src/store.mjs';
-import { runStudioWorkflow } from '../src/studio-runner.mjs';
+import { readFileSync } from 'node:fs';
+import { executionClis, openStore } from '../src/store.mjs';
+import { runStudioText, runStudioWorkflow } from '../src/studio-runner.mjs';
+import { agentProfile, manualAgentInputs } from '../src/studio-agent.mjs';
 import { workflowEventPrefix } from '../src/workflow-graph.mjs';
+import { autoloopHome, createAutoloop } from '../src/autoloop.mjs';
 
 try {
-  const [location, id, prompt] = process.argv.slice(2);
+  const [location, id, dispatch = '', kind = 'workflow'] = process.argv.slice(2);
   if (!location || !path.isAbsolute(location) || !id) throw Error('工作流参数无效');
   const store = openStore(location, { readOnly: true });
-  let workflow, directories;
+  let bot, directories;
   try {
-    workflow = store.studioWorkflow(id);
-    directories = Object.fromEntries(['codex', 'agy', 'dsh'].map(cli => [cli, store.cliDirectory(cli)]));
+    bot = kind === 'agent' ? store.studioAgent(id) : store.studioWorkflow(id);
+    directories = Object.fromEntries(executionClis.map(cli => [cli, store.cliDirectory(cli)]));
   } finally { store.close(); }
-  const result = await runStudioWorkflow({ workflow, prompt, directoryFor: cli => directories[cli],
-    onNode: node => console.error(workflowEventPrefix + JSON.stringify(node)) });
+  const rules = createAutoloop({ home: process.env.AGENT_AUTOLOOP_HOME || autoloopHome }).definitions().rules;
+  const trigger = rules.find(rule => rule.botKind === kind && rule.botId === id &&
+    dispatch.split('\n').includes('Agent 自动化中台按规则「' + rule.name + '」把这件活派给你。发生了：'));
+  const contextFile = process.env.AGENT_AUTOLOOP_CONTEXT;
+  const context = contextFile ? JSON.parse(readFileSync(contextFile, 'utf8')) : {};
+  const materials = Object.fromEntries(['events','answers','timers','waiting','open','decided']
+    .filter(key => Array.isArray(context[key]) && context[key].length).map(key => [key, context[key]]));
+  const triggerInput = [trigger?.prompt !== bot.description && trigger?.prompt,
+    Object.keys(materials).length && JSON.stringify(materials)].filter(Boolean).join('\n\n');
+  let result;
+  if (kind === 'agent') {
+    const profile = agentProfile(bot, rules);
+    const eventInputs = [];
+    for (const event of context.events ?? []) {
+      // Autoloop's event.detail is a string. Only an explicit input envelope
+      // supplies materials; a timer or the dispatch prompt cannot become a draft.
+      let detail;
+      try { detail = JSON.parse(event.detail); } catch { continue; }
+      if (detail?.inputs != null) eventInputs.push(detail.inputs);
+    }
+    if (eventInputs.length > 1) throw Error('本轮收到多组材料，请按单稿触发');
+    const inputs = manualAgentInputs(profile, eventInputs[0]);
+    result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli] }) };
+  } else {
+    result = await runStudioWorkflow({ workflow: bot, rules, triggerInput, workspace: process.cwd(), directoryFor: cli => directories[cli],
+      onNode: node => console.error(workflowEventPrefix + JSON.stringify(node)) });
+  }
   console.log(result.text);
   if (result.failed) {
     console.error(result.text.split('\n')[0]);

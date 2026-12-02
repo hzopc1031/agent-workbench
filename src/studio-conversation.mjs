@@ -1,11 +1,16 @@
 import path from 'node:path';
 import { failure, safeText } from './store.mjs';
 import { workflowEventPrefix } from './workflow-graph.mjs';
+import { studioTargetPattern } from './autoloop.mjs';
+import { agentProfile, manualAgentInputs } from './studio-agent.mjs';
+import { pendingDraft, verifyRecordedDraft } from './studio-runner.mjs';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const validSession = (cli, id) => uuid.test(id ?? '') || (cli === 'dsh' && /^session-[a-z0-9-]{4,96}$/i.test(id ?? ''));
 const running = new Set(['queued', 'claimed']);
 
-export function studioConversation({ store, autoloop, run, assertAvailable, workspaces }) {
+export function studioConversation({ store, autoloop, run, assertAvailable, workspaces, workspace, verifyReceipt = verifyRecordedDraft }) {
+  const capturedWorkflowRuns = new Set();
   function find(kind, id) {
     if (typeof id !== 'string' || id.length > 80 || !['agent', 'workflow'].includes(kind))
       throw failure(400, 'Bot 不正确');
@@ -17,19 +22,28 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
   function capture(current) {
     if (!current.online) return;
     for (const item of current.state.runs) {
-      const binding = /^agent-workbench-(agent|workflow)-(.+)$/.exec(item.agent);
+      const binding = studioTargetPattern.exec(item.agent);
       if (!binding || !uuid.test(binding[2])) continue;
       const [, kind, botId] = binding;
       const output = autoloop.output?.(item, kind);
       const id = 'autoloop/' + item.id;
-      const nodes = kind === 'workflow' ? autoloop.workflowNodes?.(item) : null;
-      if (nodes) store.saveWorkflowNodes(botId, id, nodes);
+      const terminalKey = item.finishedAt && id + '/' + item.finishedAt;
+      if (kind === 'workflow' && !capturedWorkflowRuns.has(terminalKey)) {
+        const nodes = autoloop.workflowNodes?.(item);
+        if (nodes) {
+          store.saveWorkflowNodes(botId, id, nodes);
+          if (terminalKey) {
+            if (capturedWorkflowRuns.size >= 500) capturedWorkflowRuns.delete(capturedWorkflowRuns.values().next().value);
+            capturedWorkflowRuns.add(terminalKey);
+          }
+        }
+      }
       const error = safeText(item.error ?? '');
       store.saveChatAutomation(kind, botId, {
         id, role: 'bot', at: item.finishedAt ?? item.createdAt, state: item.state,
         label: (item.manual ? '手动运行' : '自动运行') + ' · #' + item.id,
         text: output ?? safeText(item.summary ?? ''), summaryOnly: !output && Boolean(item.summary),
-        error: nodes && error.includes(workflowEventPrefix) ? '工作流未完成，请查看节点输出。' : error
+        error: kind === 'workflow' && error.includes(workflowEventPrefix) ? '工作流未完成，请查看节点输出。' : error
       });
     }
   }
@@ -43,7 +57,8 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     const bot = find(kind, id);
     const messages = conversationTurns(kind, id).flatMap(turn => [
       { id: turn.id + '/user', role: 'user', at: turn.created_at, text: turn.prompt },
-      { id: turn.id + '/bot', role: 'bot', at: turn.updated_at, text: turn.output, state: turn.state, label: '对话回复' }
+      { id: turn.id + '/bot', role: 'bot', at: turn.updated_at, text: turn.output, state: turn.state, label: '对话回复',
+        ...(turn.invocation && { invocation: JSON.parse(turn.invocation) }) }
     ]);
     const upstream = await autoloop.status();
     capture(upstream);
@@ -55,21 +70,83 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       active: messages.some(item => item.state === 'running') || (upstream.online && automatic.some(item => running.has(item.state))) };
   }
 
-  function nodes(id, run) {
-    find('workflow', id);
-    if (typeof run !== 'string' || run.length > 100) throw failure(400, '轮次编号无效');
-    return { nodes: store.workflowNodes(id, run) };
+  function withRunTiming(run, nodes) {
+    const active = (nodes ?? []).filter(item => item.state && item.state !== 'waiting');
+    if (active.length && active.every(item => item.startedAt && item.finishedAt)) {
+      const startedAt = active.map(item => item.startedAt).sort()[0];
+      const finishedAt = active.map(item => item.finishedAt).sort().at(-1);
+      return { ...run, startedAt, finishedAt };
+    }
+    return { ...run, startedAt: run.startedAt ?? null, finishedAt: run.finishedAt ?? null };
   }
 
-  async function send({ kind, botId, id, prompt, background }) {
-    if (typeof id !== 'string' || !uuid.test(id)) throw failure(400, '消息编号无效');
-    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 2000) throw failure(400, '请输入 1 至 2000 字');
+    async function nodes(id, run, node) {
+    find('workflow', id);
+    if (run == null) {
+      capture(await autoloop.status());
+      return { runs: store.workflowRunHistory(id).map(item => withRunTiming(item, store.workflowNodes(id, item.id))) };
+    }
+    if (!run || run.length > 100 || (node != null && !/^[\w-]{1,80}$/.test(node))) throw failure(400, '轮次或节点编号无效');
+    const detail = store.workflowNodes(id, run);
+    return { nodes: (node == null ? detail : detail.filter(item => item.id === node)).map(item => receiptAction(item, run)) };
+  }
+
+  function receiptAction(node, run) {
+    return run.endsWith('/bot') && pendingDraft(node) ? { ...node, canVerifyReceipt: true } : node;
+  }
+
+  async function verifyNode({ botId, runId, nodeId }) {
+    find('workflow', botId);
+    if (typeof runId !== 'string' || !runId.endsWith('/bot') || !uuid.test(runId.slice(0, -4))
+      || typeof nodeId !== 'string') throw failure(400, '请选择已记录的手动运行节点');
+    const original = store.workflowNodes(botId, runId).find(item => item.id === nodeId);
+    if (original?.receiptCheckedAt) return { node: original };
+    const draft = pendingDraft(original);
+    if (!draft) throw failure(409, '此节点没有待核验的草稿回执');
+    const receipt = await verifyReceipt(draft, runId);
+    if (receipt.fields?.state !== 'draft_saved' || receipt.fields.postId !== draft.postId) throw failure(409, '原稿的保存结果仍待核验');
+    return { node: store.recordNodeVerification(botId, runId, nodeId, original, receipt) };
+  }
+
+  async function nodeHistory(id, node, cursor) {
+    const bot = find('workflow', id);
+    if (!bot.graph.nodes.some(item => item.id === node)) throw failure(404, '工作流节点不存在');
+    let at = null, run = null;
+    if (cursor != null) {
+      const match = /^(\d{4}-\d{2}-\d{2}T[^|]{1,43})\|([\w/-]{1,100})$/.exec(cursor);
+      if (!match || !Number.isFinite(Date.parse(match[1]))) throw failure(400, '历史分页位置无效');
+      [, at, run] = match;
+    } else capture(await autoloop.status());
+    const pageSize = 12;
+    const rows = store.workflowNodeHistory(id, node, at, run, pageSize + 1);
+    const page = rows.slice(0, pageSize);
+    const last = page.at(-1);
+    return { entries: page.map(({ detail, ...entry }) => ({ ...entry, node: receiptAction(JSON.parse(detail), entry.id) })),
+      next: rows.length > pageSize ? last.at + '|' + last.id : null };
+  }
+
+  async function send({ kind, botId, id, prompt, background, revision, preset = false, inputs }, workflowRun = false) {
+    if (typeof id !== 'string' || !uuid.test(id)) throw failure(400, '请求编号无效');
     const bot = find(kind, botId);
     assertAvailable(kind, botId);
+    const rules = autoloop.definitions?.()?.rules ?? [];
+    if (preset && (preset !== true || kind !== 'agent')) throw failure(400, '请选择普通 Agent 的预设任务');
+    if (workflowRun) {
+      if (revision !== bot.updated_at) throw failure(409, '工作流配置已更新，请重新打开画布');
+      if (!bot.graph.nodes.length || bot.agentNodes.some(agent => agent.builtin)) throw failure(400, '请先保存至少一个可执行节点');
+    } else if (preset) {
+      if (prompt != null && (typeof prompt !== 'string' || prompt.length > 16000)) throw failure(400, '补充材料最多 16000 字');
+      prompt = safeText(prompt?.trim() ?? '');
+      inputs = manualAgentInputs(agentProfile(bot, rules, workspace), inputs, prompt);
+      if (Object.values(inputs).includes(prompt)) prompt = '';
+    } else if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 16000) throw failure(400, '请输入 1 至 16000 字');
     const cli = kind === 'agent' ? bot.cli : 'workflow';
-    const message = safeText(prompt.trim());
-    const previous = conversationTurns(kind, botId).filter(turn => turn.state === 'finished').slice(0, 5);
-    const sessionId = ['codex', 'agy'].includes(cli) && previous[0]?.cli === cli && uuid.test(previous[0].session_id ?? '') ? previous[0].session_id : null;
+    const message = workflowRun ? safeText(bot.description || '按已保存的节点配置执行工作流。')
+      : preset ? ['运行预设任务', prompt, ...Object.entries(inputs).map(([name,value]) => name + '：'
+        + (typeof value === 'string' ? value : JSON.stringify(value)))].filter(Boolean).join('\n') : safeText(prompt.trim());
+    const previous = workflowRun || preset ? [] : conversationTurns(kind, botId)
+      .filter(turn => turn.state === 'finished' || (bot.execution?.toolId && turn.state === 'failed')).slice(0, 5);
+    const sessionId = previous[0]?.cli === cli && validSession(cli, previous[0].session_id) ? previous[0].session_id : null;
     const fallbackHistory = [...previous].reverse().map(turn => ({ user: turn.prompt.slice(0, 1200), bot: turn.output.slice(0, 2500) }));
     const history = sessionId ? [] : fallbackHistory;
     const { existing, turn } = store.createChatTurn({ id, kind, botId, cli, prompt: message });
@@ -78,37 +155,41 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       const stages = new Map();
       let result;
       try {
-        capture(await autoloop.status());
-        const automatic = store.chatAutomations(kind, botId).find(item => !running.has(item.state) && item.text);
-        const execOpts = {
-          kind, bot, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId,
+        let automatic;
+        if (!workflowRun && !preset) {
+          capture(await autoloop.status());
+          automatic = store.chatAutomations(kind, botId).find(item => !running.has(item.state) && item.text);
+        }
+        const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun,
+          workspace, rules, preset, inputs, provided: preset ? prompt : undefined,
           cwd: path.join(workspaces, bot.id), directoryFor: cli => store.cliDirectory(cli), onNode: stage => {
             if (kind !== 'workflow') return;
-            stages.set(stage.id, stage);
+            stages.set(stage.id, { ...stages.get(stage.id), ...stage });
             store.saveWorkflowNodes(botId, id + '/bot', [...stages.values()]);
-          }
-        };
+          } };
         try {
           result = await run(execOpts);
         } catch (firstError) {
+          // A stale CLI session falls back to a fresh session with the recent history; timeouts and login errors do not.
           if (!sessionId || /超时|登录|凭据|unauthenticated/i.test(firstError?.message ?? '')) throw firstError;
           result = await run({ ...execOpts, sessionId: null, history: fallbackHistory });
         }
         if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('CLI 未发回结果');
       } catch (error) {
-        store.finishChatTurn(id, 'failed', safeText(error?.message ?? '运行失败').slice(0, 4000));
+        store.finishChatTurn(id, 'failed', safeText(error?.message ?? '运行失败').slice(0, 4000), null, error?.invocation ?? result?.invocation ?? null);
         return { id, state: 'failed' };
       }
       const reply = safeText(result.text.trim());
       const state = result.failed ? 'failed' : 'finished';
-      store.finishChatTurn(id, state, reply.length > 24000 ? reply.slice(0, 24000) + '\n\n（结果过长，已截断）' : reply,
-        uuid.test(result.sessionId ?? '') ? result.sessionId : null);
+      store.finishChatTurn(id, state, reply,
+        validSession(cli, result.sessionId) ? result.sessionId : null, result.invocation ?? null);
       return { id, state };
     }
-    if (kind !== 'workflow' || background !== true) return complete();
+    if (background !== true) return complete();
     void complete().catch(error => console.error('工作流结果写入失败：' + safeText(error.message)));
     return { id, state: 'running' };
   }
 
-  return { get, send, capture, nodes };
+  return { get, send, capture, nodes, nodeHistory, verifyNode,
+    runWorkflow: ({ botId, id, revision }) => send({ kind: 'workflow', botId, id, revision, background: true }, true) };
 }
