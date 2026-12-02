@@ -10,7 +10,7 @@ try {
   let workflow, directories;
   try {
     workflow = store.studioWorkflow(id);
-    directories = Object.fromEntries(['codex', 'agy', 'dsh', 'gemini'].map(cli => [cli, store.cliDirectory(cli)]));
+    directories = Object.fromEntries(['codex', 'agy', 'dsh'].map(cli => [cli, store.cliDirectory(cli)]));
   } finally { store.close(); }
   const result = await runStudioWorkflow({ workflow, prompt, directoryFor: cli => directories[cli],
     onNode: node => console.error(workflowEventPrefix + JSON.stringify(node)) });

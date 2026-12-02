@@ -12,7 +12,7 @@ export const projectKey = cwd => {
 };
 
 export const agents = ['codex', 'dsh', 'grok'];
-export const executionClis = ['codex', 'agy', 'dsh', 'gemini'];
+export const executionClis = ['codex', 'agy', 'dsh'];
 export const taskStates = ['pending', 'running', 'blocked', 'review', 'done'];
 export const reportKinds = ['stage', 'blocked', 'decision', 'finished'];
 const eggBotId = 'system-egg-bot';
@@ -99,7 +99,7 @@ export function openStore(file, { readOnly = false } = {}) {
     );
     CREATE TABLE IF NOT EXISTS studio_agent_cli (
       agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
-      cli TEXT NOT NULL CHECK(cli IN ('codex','agy','dsh','gemini'))
+      cli TEXT NOT NULL CHECK(cli IN ('codex','agy','dsh'))
     );
     CREATE TABLE IF NOT EXISTS studio_agent_model (
       agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
@@ -130,16 +130,19 @@ export function openStore(file, { readOnly = false } = {}) {
     CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project_id, updated_at);
   `);
     const cliTableSql = q("SELECT sql FROM sqlite_master WHERE type='table' AND name='studio_agent_cli'").get()?.sql ?? '';
-    if (cliTableSql && !cliTableSql.includes("'agy'")) {
+    if (cliTableSql && (!cliTableSql.includes("'agy'") || cliTableSql.includes("'gemini'"))) {
       db.exec(`
         BEGIN IMMEDIATE;
         CREATE TABLE studio_agent_cli_v2 (
           agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
-          cli TEXT NOT NULL CHECK(cli IN ('codex','agy','dsh','gemini'))
+          cli TEXT NOT NULL CHECK(cli IN ('codex','agy','dsh'))
         );
-        INSERT INTO studio_agent_cli_v2(agent_id, cli) SELECT agent_id, cli FROM studio_agent_cli;
+        INSERT INTO studio_agent_cli_v2(agent_id, cli)
+          SELECT agent_id, CASE WHEN cli='gemini' THEN 'agy' ELSE cli END FROM studio_agent_cli;
         DROP TABLE studio_agent_cli;
         ALTER TABLE studio_agent_cli_v2 RENAME TO studio_agent_cli;
+        UPDATE studio_settings SET value='agy' WHERE key='egg_cli' AND value='gemini';
+        DELETE FROM studio_settings WHERE key='cli_directory/gemini';
         COMMIT;
       `);
     }

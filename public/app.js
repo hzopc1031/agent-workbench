@@ -902,7 +902,7 @@ function studioCards() {
     id: agent.id, title: agent.name, kind: agent.builtin ? '创建助手' : '全局 Agent',
     type: agent.builtin ? eggCliLabel(eggData().cli) : canRunAgents ? eggCliLabel(agent.cli) : formatAgent(agent.provider),
     model: agent.builtin ? eggData().model : agent.model,
-    icon: agent.builtin ? 'egg' : ['agy', 'gemini'].includes(agent.cli) ? agent.cli : agent.provider,
+    icon: agent.builtin ? 'egg' : agent.cli === 'agy' ? 'agy' : agent.provider,
     pinnedAt: agent.pinned_at, body: agent.description, at: agent.updated_at,
     rules: bound('agent', agent.id),
     run: !canChatBots && !agent.builtin && canRunAgents && (() => bound('agent', agent.id).length > 1
@@ -1464,7 +1464,7 @@ function guidePage() {
 
     panel('三步快速上手',
       node('div', { class: 'guide-steps' },
-        stepCard('01', '确认 CLI 执行引擎', '前往「CLI 设置」确认 Codex CLI、Antigravity (AGY)、Gemini CLI 或 DSH CLI 显示「已找到」。系统会自动从环境变量或指定目录识别可执行文件。', '#cli', '打开 CLI 设置'),
+        stepCard('01', '确认 CLI 执行引擎', '前往「CLI 设置」确认 Codex CLI、Antigravity (AGY) 或 DSH CLI 显示「已找到」。系统会自动从环境变量或指定目录识别可执行文件。', '#cli', '打开 CLI 设置'),
         stepCard('02', '创建你的第一个 Bot', '在「工作室」点击「新建 Bot → Agent」手动选择执行 CLI 与模型；或直接打开内置的 Egg Bot，输入一句自然语言自动生成 Agent / 工作流与定时规则。', '#overview', '前往工作室'),
         stepCard('03', '对话、编排与自动化', '点击 Bot 卡片即可多轮对话（支持 Ctrl/Cmd + Enter 快捷发送）；工作流点「编辑」进入画布连线；如需定时运行，在 Bot 编辑弹窗或「自动化」页面绑定 Cron 规则。', '#autoloop', '查看自动化'))),
 
@@ -1481,7 +1481,6 @@ function guidePage() {
       node('div', { class: 'list' },
         engineRow('Antigravity (AGY)', '直接使用 Google Antigravity 订阅账号，无需配置 AI Studio API Key。自动同步订阅内全部模型（Gemini 4 Neon / Carbon / Hydrogen、Claude Opus 5.5 / Sonnet 5.5 等），支持原生多轮续会话（--conversation）和只读模式。', '推荐 · Google 订阅'),
         engineRow('Codex CLI', '使用 ChatGPT / OpenAI 账号，自动同步可用模型（如 gpt-6.2-sol、gpt-6.2-astra 等），支持原生会话续接与本机项目会话采集。', 'ChatGPT 订阅'),
-        engineRow('Gemini CLI', '独立开源版 Gemini CLI，支持 auto、gemini-2.5-pro、gemini-3.5-flash 等模型，适合配置了 GEMINI_API_KEY 或 Google Cloud 授权的环境。', '可选引擎'),
         engineRow('DSH CLI', 'DeepSeek Harness 命令行工具，适合国内直连 DeepSeek 模型与日志来源采集场景。', 'DeepSeek'))),
 
     panel('常用配置与常见问题（FAQ）',

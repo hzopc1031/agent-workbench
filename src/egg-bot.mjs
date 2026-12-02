@@ -6,7 +6,6 @@ import { findCli } from './sources.mjs';
 import { runCodexText } from './codex-exec.mjs';
 import { getCachedAgyModels, runAgyText } from './agy-exec.mjs';
 import { dshEggText } from './egg-dsh.mjs';
-import { runGeminiText } from './gemini-exec.mjs';
 import { agents, executionClis, failure } from './store.mjs';
 import { studioCreation } from './studio-contract.mjs';
 
@@ -52,7 +51,6 @@ async function agyEggText(cwd, input, cliDirectory, model) {
 }
 
 const defaultCodexModels = ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra', 'gpt-5.6-sol'];
-const defaultGeminiModels = ['auto', 'gemini-2.5-pro', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'];
 
 function readCodexModels() {
   const seen = new Set([process.env.CODEX_MODEL || 'gpt-6.2-sol']);
@@ -72,10 +70,7 @@ const adapters = {
   codex: { label: 'Codex CLI', extension: '.exe', models: readCodexModels, generate: codexEggText },
   agy: { label: 'Antigravity (AGY)', extension: '.exe', models: dir => [...new Set([process.env.AGY_MODEL, ...getCachedAgyModels(dir)].filter(Boolean))], generate: agyEggText },
   dsh: { label: 'DSH CLI', extension: '.cmd', models: () => [], generate: (cwd, input, cliDirectory) => dshEggText(cwd,
-    instructions + '\nJSON Schema：' + JSON.stringify(schema) + '\n输入：' + input, cliDirectory) },
-  gemini: { label: 'Gemini CLI', extension: '.cmd', models: () => [...new Set([process.env.GEMINI_MODEL, ...defaultGeminiModels].filter(Boolean))],
-    generate: (cwd, input, cliDirectory, model) => runGeminiText(cwd,
-      instructions + '\n只输出合法 JSON 对象，不要包含 Markdown 代码块或多余说明。\nJSON Schema：' + JSON.stringify(schema) + '\n输入：' + input, cliDirectory, model) }
+    instructions + '\nJSON Schema：' + JSON.stringify(schema) + '\n输入：' + input, cliDirectory) }
 };
 
 export const eggClis = (directories = {}) => Object.entries(adapters).map(([id, { label, extension, models }]) => {
