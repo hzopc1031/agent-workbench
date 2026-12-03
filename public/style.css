@@ -1723,6 +1723,11 @@ dialog.workflow-dialog {
 .plugin-tool summary { cursor: pointer; font-weight: 600; }
 .plugin-permissions p { margin: 2px 0; font-size: 13px; }
 .plugin-log > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; }
+.clawbot-settings { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.clawbot-settings h4 { margin: 0; color: inherit; font-size: 14px; }
+.clawbot-settings [role="alert"]:empty { display: none; }
+.clawbot-qr { display: block; width: min(224px, 100%); height: auto; background: #fff; }
+.clawbot-pin { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 
 /* Usage Guide (#guide) */
 .guide-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }

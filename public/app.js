@@ -3869,11 +3869,79 @@ async function pluginAction(plugin, action) {
 function pluginButtons(item, inDialog = false) {
   return node('div', { class: 'actions plugin-card-actions' },
     inDialog && button('重新登记', () => registerPluginDialog(item.manifest)),
-    !inDialog && button('详情', () => pluginDetails(item)),
+    !inDialog && button(item.id === 'clawbot' && item.state === 'ok' ? '微信连接' : '详情', () => pluginDetails(item)),
     item.enabled
       ? button('停用', () => pluginAction(item, 'disable').catch(e => inDialog ? showDialogError(e.message) : notify(e.message, true)))
       : button('启用', () => pluginAction(item, 'enable').catch(e => inDialog ? showDialogError(e.message) : notify(e.message, true))),
     button('删除', () => pluginAction(item, 'remove'), 'danger'));
+}
+function clawbotSettings() {
+  const body = node('div', { class: 'stack', 'aria-live': 'polite' }, text('正在读取微信连接…'));
+  const problem = node('div', { role: 'alert' });
+  const endpoint = '/api/plugins/clawbot';
+  let timer, sequence = 0, rendered;
+  const active = () => dialog.open && body.isConnected;
+
+  function show(state) {
+    const fingerprint = JSON.stringify(state);
+    if (rendered === fingerprint) return;
+    rendered = fingerprint;
+    const message = {
+      loading: '正在读取微信连接…',
+      starting: '正在获取微信二维码…',
+      scan: '用接收通知的微信账号扫描二维码，在手机上确认。',
+      pin: '请输入手机微信显示的绑定验证码。',
+      verifying: '正在等待微信确认…',
+      failed: state.active ? '微信收发进程未能启动，请重试。' : '绑定未完成，请重新获取二维码。',
+      unavailable: '微信 ClawBot 插件不可用，请检查登记状态。'
+    }[state.phase] ?? (state.active ? state.running
+      ? state.ready ? '已连接，可以接收通知。' : '已绑定，请在微信的 ClawBot 会话里先发一条消息。'
+      : '已绑定，收发进程未运行。'
+      : state.bound ? '微信连接已失效，请重新扫码。' : '尚未绑定微信。');
+    const qr = state.qrRevision && node('img', { class: 'clawbot-qr',
+      src: './api/plugins/clawbot/qr?v=' + state.qrRevision, alt: '微信 ClawBot 绑定二维码', width: 224, height: 224 });
+    const pin = state.phase === 'pin' && input('pin', { inputmode: 'numeric', autocomplete: 'one-time-code',
+      pattern: '[0-9]{4,8}', maxlength: 8, required: true });
+    const pinForm = pin && node('form', { class: 'clawbot-pin', onsubmit: event => {
+      event.preventDefault();
+      const code = pin.value.trim();
+      pin.value = '';
+      void update({ action: 'pin', pin: code });
+    } }, field('绑定验证码', pin), node('button', { type: 'submit', class: 'button primary' }, '确认'));
+    const waiting = ['starting', 'scan', 'pin', 'verifying'].includes(state.phase);
+    const actionable = ['idle', 'failed'].includes(state.phase);
+    body.replaceChildren(...[
+      text(message), qr, pinForm,
+      waiting && node('div', { class: 'actions' }, button('取消绑定', () => update({ action: 'cancel' }))),
+      actionable && !state.active && node('div', { class: 'actions' },
+        button(state.bound ? '重新扫码' : '扫码绑定', () => update({ action: 'bind' }), 'primary')),
+      actionable && state.active && !state.running && node('div', { class: 'actions' },
+        button('启动微信连接', () => update({ action: 'resume' }), 'primary'))
+    ].filter(Boolean));
+  }
+
+  async function update(payload) {
+    if (!active()) return;
+    const id = ++sequence;
+    clearTimeout(timer);
+    if (payload) {
+      problem.textContent = '';
+      for (const button of body.querySelectorAll('button')) button.disabled = true;
+    }
+    try {
+      const state = await pluginApi(endpoint, payload && { ...payload, confirmed: true });
+      if (active() && id === sequence) show(state);
+    } catch (error) {
+      if (active() && id === sequence) problem.textContent = error.message;
+    } finally {
+      if (active() && id === sequence) {
+        if (payload) for (const button of body.querySelectorAll('button')) button.disabled = false;
+        timer = setTimeout(update, 1200);
+      }
+    }
+  }
+  setTimeout(update, 0);
+  return node('section', { class: 'clawbot-settings stack' }, node('h4', {}, '微信连接'), body, problem);
 }
 async function pluginDetails(plugin) {
   openDialog('插件详情 · ' + plugin.id, text('正在读取…'));
@@ -3887,6 +3955,7 @@ async function pluginDetails(plugin) {
       pluginButtons(detail, true),
       detail.description && text(detail.description),
       detail.error && node('div', { class: 'callout warning' }, detail.error),
+      detail.id === 'clawbot' && detail.state === 'ok' && clawbotSettings(),
       more('', '清单与登记', detail.registeredAt ? '登记 ' + date(detail.registeredAt) : '',
         text('清单：' + detail.manifest),
         text('登记摘要：' + detail.digest + (detail.currentDigest && detail.currentDigest !== detail.digest ? '｜当前包摘要：' + detail.currentDigest : '')),

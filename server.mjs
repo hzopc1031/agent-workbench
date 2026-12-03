@@ -82,7 +82,8 @@ function send(res, status, payload, type = 'application/json') {
     'Content-Type': type + '; charset=utf-8',
     'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+    'Content-Security-Policy': type === 'image/svg+xml' ? "default-src 'none'; frame-ancestors 'none'; sandbox"
+      : "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
   });
   res.end(type === 'application/json' ? json(payload) : payload);
 }
@@ -98,7 +99,8 @@ export function defaultDbFile(base = root, env = process.env) {
 export async function application({
   dbFile = defaultDbFile(), port = 3351,
   getSource = collect, sendCodex = pushCodex, eggPlan = generateEggPlan, listEggClis = eggClis, skillsDirectory,
-  studioText = runStudioText, conversationText = runStudioConversation, verifyReceipt, workspace = root, autoloop = createAutoloop()
+  studioText = runStudioText, conversationText = runStudioConversation, verifyReceipt, workspace = root, autoloop = createAutoloop(),
+  clawbot, resumeClawbot = false
 } = {}) {
   if (dbFile !== ':memory:') await mkdir(path.dirname(dbFile), { recursive: true });
   const store = openStore(dbFile);
@@ -160,7 +162,7 @@ export async function application({
     .map(({ id, name, provider, cli, description, execution, updated_at }) => ({ id, name, provider, cli, description, execution, updated_at }));
   const workflowCatalog = () => store.studio().workflows.map(({ id, name, description, graph, updated_at }) =>
     ({ id, name, description, graph, updated_at }));
-  const plugins = pluginRoutes({ usage: () => {
+  const plugins = pluginRoutes({ clawbot, usage: () => {
     const { agents: globals, workflows } = store.studio();
     const used = [];
     for (const agent of globals) if (!agent.builtin && agent.execution?.toolId)
@@ -496,6 +498,7 @@ export async function application({
         if (key === '/api/studio/skills') return send(res, 200, { skills: await skillCatalog(skillsDirectory) });
         if (key === '/api/health') return send(res, 200, { ok: true, service: 'agent-workbench' });
         if (key === '/api/studio/tool-plugins') return send(res, 200, toolPluginStatus());
+        if (key === '/api/plugins/clawbot/qr') return send(res, 200, plugins.clawbotQr(), 'image/svg+xml');
         if (plugins.handles(key)) return send(res, 200, plugins.get(req, key, url.searchParams));
         if (key === '/api/studio/egg/history') {
           const before = url.searchParams.get('before');
@@ -714,7 +717,7 @@ export async function application({
       if (!res.headersSent) send(res, status, { error: status === 500 ? '处理失败，请查看本机运行日志' : error.message, ...(error.usedBy ? { usedBy: error.usedBy } : {}), ...(error.impact ? { impact: error.impact } : {}) });
     }
   });
-  server.on('close', () => { clearInterval(autoloopTimer); store.close(); });
+  server.on('close', () => { clearInterval(autoloopTimer); plugins.close(); store.close(); });
   return { server, listen: () => new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => {
@@ -731,6 +734,7 @@ export async function application({
         if (rules?.length) store.importAgentPresets(rules);
         applyPendingAgentMove();
         autoloopTimer = setInterval(syncAutoloopReports, 12000).unref();
+        if (resumeClawbot) plugins.resumeClawbot();
         resolve('http://' + host + ':' + server.address().port);
       } catch (error) {
         server.close();
@@ -740,7 +744,7 @@ export async function application({
   }) };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { listen } = await application();
+  const { listen } = await application({ resumeClawbot: true });
   try { console.log('Agent 工作台已启动 ' + await listen()); }
   catch (error) { console.error('启动失败：' + error.message); process.exitCode = 1; }
 }
