@@ -97,3 +97,18 @@ test('建稿回执丢失后下一时段也不会重投同一来源', async t=>{
   o.placement.schedule.at='2026-06-02T08:00:00.000Z'; o.now=()=>Date.parse(o.placement.schedule.at);
   await assert.rejects(deliverColumn(o),/历史/); assert.equal(f.writes.length,0);
 });
+test('回执恢复不建新稿，仅允许查询已经投递的原编号',async t=>{
+ const f=setup(t,'publish'),placement={...f.opts.placement,reconcileOnly:true};
+ assert.equal((await deliverColumn({...f.opts,placement})).fields.state,'not_attempted');assert.equal(f.writes.length,0);
+ await deliverColumn(f.opts);
+ const request=(route,body)=>{assert.equal(body,undefined);return f.opts.request(route);};
+ assert.equal((await deliverColumn({...f.opts,request,placement})).fields.state,'published');
+});
+test('仅全文显示差异时核实发布回执，不重新 fill',async t=>{
+ const f=setup(t,'publish'),url='https://x.com/demo/status/123';
+ const request=async(route,b)=>{const v=await f.opts.request(route,b);if(b?.type==='fill') Object.assign(v.post.editions.x,{state:'unknown',record:{id:'A',operations:[{kind:'publish'}],
+   evidence:{submitted:true,publicVerified:false,candidateUrls:[url],verificationCheck:{issues:['full_text']}}}});return v;};
+ const readPublic=async({account,url,imageCount})=>({account,url,imageCount,publicVerified:true});
+ assert.equal((await deliverColumn({...f.opts,request,readPublic})).fields.state,'published');
+ assert.equal(JSON.parse(readFileSync(f.history)).runs[0].maitianState,'unknown');assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
+});

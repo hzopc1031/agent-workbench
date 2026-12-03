@@ -5,6 +5,8 @@ import { runStudioText, runStudioWorkflow } from '../src/studio-runner.mjs';
 import { agentProfile, manualAgentInputs } from '../src/studio-agent.mjs';
 import { workflowEventPrefix } from '../src/workflow-graph.mjs';
 import { autoloopHome, createAutoloop } from '../src/autoloop.mjs';
+import { readAutoloopWorkflowNodes } from '../src/autoloop-output.mjs';
+import { recoverTerminalReceipt } from '../src/workflow-receipt.mjs';
 
 try {
   const [location, id, dispatch = '', kind = 'workflow'] = process.argv.slice(2);
@@ -45,8 +47,14 @@ try {
     const tick = trigger && context.events?.length === 1 && context.events[0];
     const schedule = tick?.source === 'schedule' && tick.type === 'schedule.tick' && typeof tick.id === 'string' && tick.id.startsWith(trigger.name + '@')
       ? { rule: trigger.name, at: tick.id.slice(trigger.name.length + 1) } : { rule: trigger?.name, at: null };
-    result = await runStudioWorkflow({ workflow: bot, rules, triggerInput, schedule, workspace: process.cwd(), directoryFor: cli => directories[cli],
-      onNode: node => console.error(workflowEventPrefix + JSON.stringify(node)) });
+    const onNode=node=>console.error(workflowEventPrefix + JSON.stringify(node));
+    const attempt = contextFile && /^(\d+)-(\d+)$/.exec(path.basename(path.dirname(contextFile)));
+    if (attempt && attempt[1] === process.env.AGENT_AUTOLOOP_RUN && Number(attempt[2]) > 1) {
+      const previous=readAutoloopWorkflowNodes(process.env.AGENT_AUTOLOOP_HOME || autoloopHome,
+        {id:Number(attempt[1]),state:'done'},Number(attempt[2])-1);
+      result=await recoverTerminalReceipt({workflow:bot,previous,schedule,onNode});
+    }
+    result ??= await runStudioWorkflow({ workflow: bot, rules, triggerInput, schedule, workspace: process.cwd(), directoryFor: cli => directories[cli],onNode });
   }
   console.log(result.text);
   if (result.failed) {

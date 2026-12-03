@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readMaitianXDraft } from './maitian-draft-reader.mjs';
+import { readMaitianPublicPost } from './maitian-public-reader.mjs';
 
 const policyFile = fileURLToPath(new URL('../.local/maitian-columns.json', import.meta.url));
 const origin = 'http://127.0.0.1:8787';
@@ -23,7 +24,7 @@ async function api(route, body) {
 
 // Only the native scheduler supplies placement.schedule. None of the publishing
 // authority (account, mode, time, destination directory) comes from model output.
-export async function deliverColumn({ inputs, placement, runId, policies, request = api, readDraft = readMaitianXDraft, now = Date.now, pause = delay }) {
+export async function deliverColumn({ inputs, placement, runId, policies, request = api, readDraft = readMaitianXDraft, readPublic = readMaitianPublicPost, now = Date.now, pause = delay }) {
   const { submission: s, decision } = inputs ?? {};
   if (decision !== 'approved') throw Error('上游未核准，本次未投递');
   if (!s || typeof s !== 'object' || typeof s.title !== 'string' || !s.title.trim() || typeof s.content !== 'string' || !s.content.trim() ||
@@ -36,7 +37,7 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   if (!placement.schedule) return { text: '手动预览，未投递。\n\n' + s.content, fields: { state: 'preview', postId: '' } };
   const { at, rule } = placement.schedule;
   const time = Date.parse(at);
-  if (!Number.isFinite(time) || rule !== p.rule || time > now() + 30000 || now() - time > 60 * 60 * 1000) throw Error('定时触发无效或本轮已过期，不补发');
+  if (!Number.isFinite(time) || rule !== p.rule || time > now() + 30000 || (!placement.reconcileOnly && now() - time > 60 * 60 * 1000)) throw Error('定时触发无效或本轮已过期，不补发');
   const [day, clock] = new Intl.DateTimeFormat('sv-SE', { timeZone: p.timezone, year:'numeric', month:'2-digit', day:'2-digit',
     hour:'2-digit', minute:'2-digit', hourCycle:'h23' }).format(time).split(' ');
   if (!p.times.includes(clock) || read(p.activationFile).active !== true) throw Error('此时段或栏目尚未启用');
@@ -75,6 +76,9 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   }
   let saved;
   try { saved = read(receipt); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (placement.reconcileOnly && !saved) return { text:'此时段没有投递意向',fields:{state:'not_attempted',postId:''} };
+  if (placement.reconcileOnly && (!saved.postId || !saved.preparationId || saved.stage === 'created'))
+    throw Error('本时段已经开始交稿，缺少可核验的准备编号；没有重复投递');
   if (saved && (saved.digest !== digest || saved.mode !== mode || saved.runKey !== runKey)) throw Error('本时段已有另一份交稿记录，不重复提交');
   if (!saved) {
     const history = read(historyFile);
@@ -120,7 +124,8 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   }
   for (let i = 0; i < 100; i++) {
     x = edition((await request(route)).post);
-    const r = x.record, e = r?.evidence, url = r?.url || e?.url || '';
+    const r = x.record, e = r?.evidence;
+    let url = r?.url || e?.url || '';
     if (!saved.preparationId || x.preparationId !== saved.preparationId || r?.id !== saved.preparationId) throw Error('准备记录编号不符，沿原 ID 核查');
     let readback;
     if (mode === 'draft' && x.state === 'unknown' && r.error === '草稿列表未读到唯一全文匹配的记录' &&
@@ -131,12 +136,18 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     }
     const draft = mode === 'draft' && ((x.state === 'draft_saved' && e?.savedAsDraft === true && e.submitted === false && e.imageCount === images.length) ||
       (readback?.account === p.handle && readback.textMatches === true && readback.imageCount === images.length));
-    const published = mode === 'publish' && x.state === 'published' && e?.publicVerified === true && e.submitted === true &&
+    if (mode==='publish' && x.state==='unknown' && e?.submitted===true && e.publicVerified!==true && e.candidateUrls?.length===1 &&
+      r.operations?.length===1 && r.operations[0].kind==='publish' && e.verificationCheck?.issues?.length===1 && e.verificationCheck.issues[0]==='full_text') {
+      readback=await readPublic({account:p.handle,manuscript:s.content,imageCount:images.length,url:e.candidateUrls[0],submissionIntentAt:e.submissionIntentAt});
+      if (readback?.publicVerified===true && readback.account===p.handle && readback.imageCount===images.length && readback.url===e.candidateUrls[0]) url=readback.url;
+      else throw Error('未核实本篇唯一公开链接和完整文图');
+    }
+    const published = mode === 'publish' && ((x.state === 'published' && e?.publicVerified === true) || readback?.publicVerified===true) && e?.submitted === true &&
       new URL('https://x.com/' + p.handle + '/status/').href === url.replace(/\d+$/, '') && /\d+$/.test(url);
     if (draft || published) {
       const state = draft ? 'awaiting-user-review' : 'published';
       saved.stage = state; saved.evidence = readback ?? e; saved.maitianState = x.state; save(receipt, saved);
-      journal(saved,state,{published,url:published ? url : null});
+      journal(saved,state,{published,url:published ? url : null,maitianState:x.state});
       return { text: (published ? '已发布：' + url : '已存草稿，等待审核。草稿箱入口 https://x.com/compose/post/unsent/drafts') +
         '\n麦田稿件：' + id + '\n\n' + s.content, fields:{ postId:id, state } };
     }

@@ -33,13 +33,14 @@ function finalReply(raw, kind) {
   return undefined;
 }
 
-function readLogs(home, runId, stream, decode) {
+function readLogs(home, runId, stream, decode, attempt) {
   if (!Number.isSafeInteger(runId) || runId < 1) return null;
   try {
     const root = realpathSync(path.join(home, 'worker', 'runs'));
     const prefix = runId + '-';
     const attempts = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()
-      && entry.name.startsWith(prefix) && /^\d+$/.test(entry.name.slice(prefix.length)));
+      && entry.name.startsWith(prefix) && /^\d+$/.test(entry.name.slice(prefix.length))
+      && (attempt == null || entry.name === prefix + attempt));
     attempts.sort((a, b) => Number(b.name.slice(prefix.length)) - Number(a.name.slice(prefix.length)));
     if (!attempts.length) return null;
     const directory = path.join(root, attempts[0].name);
@@ -67,7 +68,7 @@ export function readAutoloopOutput(home, run, kind) {
   });
 }
 
-export function readAutoloopWorkflowNodes(home, run) {
+export function readAutoloopWorkflowNodes(home, run, attempt) {
   if (run.state === 'queued') return null;
   return readLogs(home, run.id, 'stderr', file => {
     const nodes = new Map();
@@ -105,5 +106,5 @@ export function readAutoloopWorkflowNodes(home, run) {
       consume(rest + decoder.end());
     } finally { closeSync(fd); }
     return nodes.size ? [...nodes.values()] : null;
-  });
+  }, attempt);
 }
