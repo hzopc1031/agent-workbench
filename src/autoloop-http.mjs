@@ -22,6 +22,7 @@ export function automationRoutes({ autoloop, store, defaultProjectId, executable
     const kind = input.botKind ?? 'agent', id = name(input.botId ?? input.agentId, 80);
     if (!['agent', 'workflow'].includes(kind)) throw failure(400, '无法识别 Bot 类型');
     assertAvailable(kind, id);
+    store.assertBotRunnable(kind,id);
     const bot = kind === 'agent' ? store.studioAgent(id) : store.studioWorkflow(id);
     if (bot.builtin) throw failure(400, '请选择执行任务的普通 Bot');
     const project = store.assertProject(projectId ? name(projectId, 80) : defaultProjectId);
@@ -45,6 +46,10 @@ export function automationRoutes({ autoloop, store, defaultProjectId, executable
     if (input.confirmed !== true || !Object.hasOwn(nativeActions, input.target) || !nativeActions[input.target].includes(input.action))
       throw failure(400, '请确认 Autoloop 操作');
     const target = input.target, id = target === 'rule' ? encodeURIComponent(name(input.id)) : positiveId(input.id);
+    if (target === 'rule' && ['resume','replay','run'].includes(input.action)) {
+      const rule = autoloop.definitions().rules.find(r => r.name === input.id);
+      if (rule?.botId) store.assertBotRunnable(rule.botKind,rule.botId);
+    }
     const optionalFields = { pause: ['reason', 'until'], run: ['reason', 'subject'], replay: ['since'],
       answer: ['choice', 'text'], resolve: ['reason'] };
     const fields = Object.fromEntries((Object.hasOwn(optionalFields, input.action) ? optionalFields[input.action] : [])

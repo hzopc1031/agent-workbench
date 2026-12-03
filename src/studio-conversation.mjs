@@ -129,6 +129,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     if (typeof id !== 'string' || !uuid.test(id)) throw failure(400, '请求编号无效');
     const bot = find(kind, botId);
     assertAvailable(kind, botId);
+    store.assertBotRunnable(kind, botId);
     const rules = autoloop.definitions?.()?.rules ?? [];
     if (preset && (preset !== true || kind !== 'agent')) throw failure(400, '请选择普通 Agent 的预设任务');
     if (workflowRun) {
@@ -162,16 +163,22 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
         }
         const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun,
           workspace, skillsDirectory, rules, preset, inputs, provided: preset ? prompt : undefined,
+          checkRunnable: agentId => {
+            store.assertBotRunnable(kind, botId);
+            if (agentId) store.assertBotRunnable('agent',agentId);
+          },
           cwd: path.join(workspaces, bot.id), directoryFor: cli => store.cliDirectory(cli), onNode: stage => {
             if (kind !== 'workflow') return;
             stages.set(stage.id, { ...stages.get(stage.id), ...stage });
             store.saveWorkflowNodes(botId, id + '/bot', [...stages.values()]);
           } };
         try {
+          execOpts.checkRunnable();
           result = await run(execOpts);
         } catch (firstError) {
           // A stale CLI session falls back to a fresh session with the recent history; timeouts and login errors do not.
           if (!sessionId || /超时|登录|凭据|unauthenticated/i.test(firstError?.message ?? '')) throw firstError;
+          execOpts.checkRunnable();
           result = await run({ ...execOpts, sessionId: null, history: fallbackHistory });
         }
         if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('CLI 未发回结果');

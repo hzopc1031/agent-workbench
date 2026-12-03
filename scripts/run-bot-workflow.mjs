@@ -8,15 +8,18 @@ import { autoloopHome, createAutoloop } from '../src/autoloop.mjs';
 import { readAutoloopWorkflowNodes } from '../src/autoloop-output.mjs';
 import { recoverTerminalReceipt } from '../src/workflow-receipt.mjs';
 
+let store;
 try {
   const [location, id, dispatch = '', kind = 'workflow'] = process.argv.slice(2);
   if (!location || !path.isAbsolute(location) || !id) throw Error('工作流参数无效');
-  const store = openStore(location, { readOnly: true });
-  let bot, directories;
-  try {
-    bot = kind === 'agent' ? store.studioAgent(id) : store.studioWorkflow(id);
-    directories = Object.fromEntries(executionClis.map(cli => [cli, store.cliDirectory(cli)]));
-  } finally { store.close(); }
+  store = openStore(location, { readOnly: true });
+  const checkRunnable = agentId => {
+    store.assertBotRunnable(kind,id);
+    if (agentId) store.assertBotRunnable('agent',agentId);
+  };
+  checkRunnable();
+  const bot = kind === 'agent' ? store.studioAgent(id) : store.studioWorkflow(id);
+  const directories = Object.fromEntries(executionClis.map(cli => [cli, store.cliDirectory(cli)]));
   const rules = createAutoloop({ home: process.env.AGENT_AUTOLOOP_HOME || autoloopHome }).definitions().rules;
   const trigger = rules.find(rule => rule.botKind === kind && rule.botId === id &&
     dispatch.split('\n').includes('Agent 自动化中台按规则「' + rule.name + '」把这件活派给你。发生了：'));
@@ -42,7 +45,7 @@ try {
     const inputs = manualAgentInputs(profile, eventInputs[0]);
     const prompt = usesSkills
       ? [profile.task, triggerInput && '本轮定时规则与资料：\n' + triggerInput].filter(Boolean).join('\n\n') : undefined;
-    result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli], prompt }) };
+    result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli], prompt, checkRunnable }) };
   } else {
     const tick = trigger && context.events?.length === 1 && context.events[0];
     const schedule = tick?.source === 'schedule' && tick.type === 'schedule.tick' && typeof tick.id === 'string' && tick.id.startsWith(trigger.name + '@')
@@ -54,7 +57,7 @@ try {
         {id:Number(attempt[1]),state:'done'},Number(attempt[2])-1);
       result=await recoverTerminalReceipt({workflow:bot,previous,schedule,onNode});
     }
-    result ??= await runStudioWorkflow({ workflow: bot, rules, triggerInput, schedule, workspace: process.cwd(), directoryFor: cli => directories[cli],onNode });
+    result ??= await runStudioWorkflow({ workflow: bot, rules, triggerInput, schedule, workspace: process.cwd(), directoryFor: cli => directories[cli],onNode,checkRunnable });
   }
   console.log(result.text);
   if (result.failed) {
@@ -62,6 +65,6 @@ try {
     process.exitCode = 1;
   }
 } catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
-}
+  if (error.status === 409 && /任务已暂停/.test(error.message)) console.log('没事可做：任务已暂停。');
+  else { console.error(error.message); process.exitCode = 1; }
+} finally { store?.close(); }

@@ -2178,8 +2178,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   } }, '运行');
   function updateRunButton() {
     const available = studioData().canRunWorkflows;
-    runButton.disabled = !available || !workflow?.graph?.nodes.length || dirty || activeRun || submitting;
-    runButton.title = !available ? '工作流运行后端尚未加载' : dirty || !workflow?.graph?.nodes.length ? '请先保存已配置的节点' : '';
+    runButton.disabled = !!workflow?.paused || !available || !workflow?.graph?.nodes.length || dirty || activeRun || submitting;
+    runButton.title = workflow?.paused ? '任务已暂停，可在工作室卡片恢复' : !available ? '工作流运行后端尚未加载' : dirty || !workflow?.graph?.nodes.length ? '请先保存已配置的节点' : '';
+    if (workflow?.paused) runButton.textContent = '任务已暂停';
   }
   function showNodeStatus(id) {
     const element = statusElements.get(id), duration = durationElements.get(id), stageInfo = nodeRunStates.get(id);
@@ -3027,9 +3028,10 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
     (canRunPreset || rules.length > 0 || backToNode) && node('div', { class: 'bot-chat-tools actions' },
       rules.length >= (canRunPreset ? 1 : 2) && ruleSelect, (canRunPreset || rules.length > 0) && startRule,
       backToNode && button('返回节点历史', backToNode)),
-    stage, feedback, form), () => [studioPinControl('agent', bot),
+    stage, feedback, bot.paused ? text('任务已暂停。可以查看历史或编辑配置，在工作室卡片上恢复运行。') : form), () => [studioPinControl('agent', bot),
     agentSettingsForm(bot, updated => openAgentConversation(updated, ruleSelect.value, backToNode,
       { prompt: prompt.value, inputs: inputValues() })), model.desk.autoloop && agentSchedulePreview(bot)]);
+  if (bot.paused) startRule.disabled = true;
   void refresh();
 }
 
@@ -3068,7 +3070,7 @@ function studioCards() {
     return conv ? conv.turns + ' 轮对话' : '';
   };
   const agentCards = agents.map(agent => ({
-    id: agent.id, title: agent.name, botKind: 'agent', builtin: agent.builtin,
+    id: agent.id, title: agent.name, botKind: 'agent', builtin: agent.builtin, paused: !!agent.paused, pausePending: agent.pausePending,
     type: agent.builtin ? eggCliLabel(eggData().cli) : canRunAgents ? eggCliLabel(agent.cli) : formatAgent(agent.provider),
     model: agent.builtin ? eggData().model : agent.model,
     icon: agent.builtin ? 'egg' : agent.cli === 'agy' ? 'agy' : agent.provider,
@@ -3079,7 +3081,7 @@ function studioCards() {
       : canRunAgents ? openStudioAgent(agent) : editStudioAgent(agent)
   }));
   const workflowCards = workflows.map(flow => ({
-    id: flow.id, title: flow.name, botKind: 'workflow', pinnedAt: flow.pinned_at,
+    id: flow.id, title: flow.name, botKind: 'workflow', pinnedAt: flow.pinned_at, paused: !!flow.paused, pausePending: flow.pausePending,
     rules: bound('workflow', flow.id),
     type: flow.agentNodes.length ? (flow.graph?.nodes.length ?? flow.agentNodes.length) + ' 个 Agent 节点' : '未配置 Agent',
     body: flow.description || flow.agentNodes.map(agent => agent.name).join('、'),
@@ -3112,6 +3114,7 @@ function renderStudioCard(card, startsNewRow) {
   node('span', { class: 'studio-card-body' }, card.body),
   node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), badge(card.type, 'dim'),
     card.model && badge(card.model),
+    card.paused && badge(card.pausePending ? '任务已锁定 · 定时待同步' : '任务已暂停', 'warning'),
     pinned && node('span', { class: 'badge studio-pin-state' }, '已置顶'),
     card.rules?.length > 0 && node('span', { class: 'studio-schedules' }, card.rules.map(rule =>
       node('span', { class: 'badge studio-schedule' + (rule.paused ? ' warning' : ''), title: rule.name },
@@ -3120,6 +3123,19 @@ function renderStudioCard(card, startsNewRow) {
     node('span', { class: 'studio-card-meta' }, [card.at && date(card.at), card.note].filter(Boolean).join(' · ')),
     node('span', { class: 'studio-card-cta', 'aria-hidden': 'true' }, botKind === 'workflow' ? '进入画布 →' : '打开会话 →'))),
   !card.builtin && node('div', { class: 'studio-card-actions' },
+    studioData().canPauseBots && button(card.paused ? '恢复任务' : '暂停任务', async event => {
+      const control = event.currentTarget || event.target;
+      if (control.disabled) return;
+      control.disabled = true;
+      try {
+        await api('/api/studio/pause', {kind: card.botKind, id: card.id, paused: !card.paused});
+        await load(); render();
+        notify(card.paused ? '任务已恢复，定时从下一次开始，不补跑' : '任务已暂停，手动运行和定时触发均已停用');
+      } catch (error) {
+        try { await load(); render(); } catch {}
+        notify(error.message,true);
+      } finally { control.disabled = false; }
+    }),
     button('删除', () => deleteStudioCard(card), 'danger')));
 }
 

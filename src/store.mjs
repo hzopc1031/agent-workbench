@@ -340,7 +340,19 @@ export function openStore(file, { readOnly = false } = {}) {
 
   const selectedCli = "COALESCE(c.cli, CASE WHEN a.provider='dsh' THEN 'dsh' ELSE 'codex' END) AS cli, COALESCE(m.model, '') AS model";
   const defaultAgentCli = () => studioSetting('default_agent_cli') ?? 'codex';
-  const studioAgentRow = agent => ({ ...agent, scope: 'global', builtin: agent.id === eggBotId,
+  const botPause = (kind,id) => JSON.parse(studioSetting('bot_pause/'+kind+'/'+id) ?? 'null');
+  function setBotPause(kind,id,state) {
+    if (kind==='workflow') studioWorkflow(id); else if (kind==='agent') studioAgent(id); else throw failure(400,'未知 Bot 类型');
+    setStudioSetting('bot_pause/'+kind+'/'+id,JSON.stringify(state));
+  }
+  function assertBotRunnable(kind,id) {
+    if (botPause(kind,id)) throw failure(409,'任务已暂停，请先在工作室恢复');
+  }
+  function pauseFlags(kind,id) {
+    const pause = botPause(kind,id);
+    return pause ? {paused:true, ...(pause.pending && {pausePending:true})} : {};
+  }
+  const studioAgentRow = agent => ({ ...agent, ...pauseFlags('agent',agent.id), scope: 'global', builtin: agent.id === eggBotId,
     execution: agentDefinition(JSON.parse(studioSetting('agent_execution/' + agent.id) ?? '{}'), { allowUnavailableTool: true }),
     presetContext: JSON.parse(studioSetting('agent_context/' + agent.id) ?? 'null') });
 
@@ -417,7 +429,7 @@ export function openStore(file, { readOnly = false } = {}) {
       const agent = node.scope === 'local' ? { ...node.localAgent, id: node.agentId, scope: 'local' } : byId.get(node.agentId);
       if (agent) definitions.set(agent.id, agent);
     }
-    return { ...workflow, agentNodes: [...definitions.values()], graph };
+    return { ...workflow, ...pauseFlags('workflow',workflow.id), agentNodes: [...definitions.values()], graph };
   }
 
   function latestStudioRun(agentId) {
@@ -830,7 +842,7 @@ export function openStore(file, { readOnly = false } = {}) {
     queryHistory: () => q(`SELECT id,input,created_at,json_extract(result,'$.workflow.id') AS workflow_id,
       json_extract(result,'$.workflow.name') AS workflow_name FROM queries ORDER BY created_at DESC,rowid DESC LIMIT 30`).all(),
     makeDispatch, readDispatch, setTarget, recoverDispatches,
-    studioAgent, studioWorkflow, setStudioPin, latestStudioRun, makeStudioRun, finishStudioRun, recoverStudioRuns,
+    studioAgent, studioWorkflow, botPause, setBotPause, assertBotRunnable, setStudioPin, latestStudioRun, makeStudioRun, finishStudioRun, recoverStudioRuns,
     startEggTurn, finishEggTurn, recordEggProject, saveEggProject, recoverEggTurns, eggTurn, eggHistory,
     assertBotDeletable, botImpact, deleteStudioBot, moveAgentIntoNode,
     chatTurns, createChatTurn, finishChatTurn, recoverChatTurns, saveChatAutomation, chatAutomations, recentConversations, recordNodeVerification,

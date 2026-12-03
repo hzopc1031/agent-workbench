@@ -5,6 +5,7 @@ import { existsSync, readFileSync, renameSync, statSync, mkdirSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { botPauseControl } from './src/bot-pause.mjs';
 import { agents, executionClis, failure, openStore, reportKinds, safeText, taskStates } from './src/store.mjs';
 import { collect, pushCodex } from './src/sources.mjs';
 import { eggClis, generateEggPlan } from './src/egg-bot.mjs';
@@ -101,6 +102,7 @@ export async function application({
 } = {}) {
   if (dbFile !== ':memory:') await mkdir(path.dirname(dbFile), { recursive: true });
   const store = openStore(dbFile);
+  const changeBotPause = botPauseControl(store,autoloop);
   const studioProjectId = store.project({ name: 'Agent 工作台', cwd: path.resolve(workspace) });
   let scanning, creatingEgg = false, autoloopTimer, importingAutoloop = false;
   const deletingBots = new Set();
@@ -149,6 +151,7 @@ export async function application({
       if (server.listening) {
         observeAutoloop(snapshot);
         conversation.capture(snapshot);
+        await changeBotPause.reconcile(snapshot);
       }
     } catch (error) { pausedRules.clear(); console.error('Autoloop 汇报同步失败：' + error.message); }
     finally { importingAutoloop = false; }
@@ -196,7 +199,7 @@ export async function application({
   }
   const data = () => ({
     projects: store.projects(), sources: store.sources(), tasks: store.tasks(), reports: store.reportGroups(),
-    queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), ...studioSchedule(), canChatBots: true,
+    queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), ...studioSchedule(), canChatBots: true, canPauseBots:true,
       canEditWorkflowGraph: true, canInspectWorkflowNodes: true, canViewWorkflowNodeHistory: true, canRunWorkflows: true,
       canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools(),
       defaultCli: store.defaultAgentCli(), canConfigureSkills: true },
@@ -356,6 +359,7 @@ export async function application({
       throw failure(400, '无效的运行编号');
     const agent = store.studioAgent(value(input, 'agentId', 80));
     assertAvailable('agent', agent.id);
+    store.assertBotRunnable('agent',agent.id);
     if (agent.builtin) throw failure(400, '请选择普通 Agent，Egg Bot 使用创建入口。');
     const prompt = value(input, 'prompt', studioLimits.prompt, true);
     const profile = agentProfile(agent, autoloop.definitions?.()?.rules, workspace);
@@ -366,6 +370,7 @@ export async function application({
     let state = 'finished', output;
     try {
       const result = await studioText({ agent, profile, inputs, runId: id, prompt: prompt || profile.task,
+        checkRunnable: () => store.assertBotRunnable('agent',agent.id),
         cliDirectory: store.cliDirectory(agent.cli), skillsDirectory });
       if (typeof result !== 'string' || !result.trim()) throw new Error('执行 CLI 未返回结果。');
       output = safeText(result.trim());
@@ -576,6 +581,15 @@ export async function application({
       }
       if (key === '/api/studio/run') return send(res, 201, await executeStudioAgent(input));
       if (key === '/api/studio/delete') return send(res, 200, await deleteStudioBot(input));
+      if (key === '/api/studio/pause') {
+        const kind=choice(input,'kind',['agent','workflow']),id=value(input,'id',80);
+        if(typeof input.paused!=='boolean')throw failure(400,'请指定暂停或恢复');
+        assertAvailable(kind,id);
+        if (automations.isSavingRule(kind,id)) throw failure(409,'正在保存定时规则，请稍后重试');
+        const changed = await changeBotPause(kind,id,input.paused);
+        if (changed.rules) observeAutoloop(await autoloop.status());
+        return send(res,200,changed);
+      }
       if (key === '/api/studio/delete-preview') return send(res, 200, cardImpact(choice(input, 'kind', ['agent', 'workflow']), value(input, 'id', 80)));
       if (key === '/api/studio/delete-card') return send(res, 200, await deleteStudioCard(input));
       if (key === '/api/studio/egg') {

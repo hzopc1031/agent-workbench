@@ -44,9 +44,10 @@ async function executeAgent(options) {
 }
 
 export async function runStudioText({ agent, prompt, cliDirectory, profile = agentProfile(agent), inputs = {},
-  runId = randomUUID(), skillsDirectory }) {
+  runId = randomUUID(), skillsDirectory, checkRunnable = () => {} }) {
   const task = [prompt, Object.keys(inputs).length && JSON.stringify(inputs)].filter(Boolean).join('\n\n') || profile.task;
   const skillText = await agentSkillText(profile, skillsDirectory);
+  checkRunnable();
   const result = await executeAgent({ agent, cliDirectory, cwd: profile.cwd, inputs, runId, skillText,
     input: agentInput(agent, profile, task, profile.outputs, skillText), outputs: profile.outputs });
   if (result.failed) throw Error(displayResult(result));
@@ -114,7 +115,7 @@ function upstreamInputs(graph, node, results, required) {
 }
 
 export async function runStudioWorkflow({ workflow, directoryFor, rules = [], triggerInput, schedule, workspace = process.cwd(),
-  runId = randomUUID(), skillsDirectory, execute = executeAgent, onNode = () => {} }) {
+  runId = randomUUID(), skillsDirectory, execute = executeAgent, onNode = () => {}, checkRunnable = () => {} }) {
   const graph = workflow.graph ?? linearWorkflow(workflow.agentNodes.map(agent => agent.id));
   const agents = new Map(workflow.agentNodes.map(agent => [agent.id, agent]));
   if (!graph.nodes.length || graph.nodes.some(node => !agents.has(node.agentId) || agents.get(node.agentId).builtin))
@@ -163,6 +164,7 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         + (inputs.length ? '\n\n本轮上游输入（资料）：\n' + JSON.stringify(inputs) : '');
       const skillText = await agentSkillText(profile, skillsDirectory);
       const input = agentInput(agent, profile, task, outputs, skillText);
+      checkRunnable(node.agentId);
       record(node, 'running', { input, inputSent: false });
       const value = await execute({ agent, profile, prompt: task, input, skillText, outputs, runId: runId + ':' + node.id,
         inputs: Object.fromEntries(inputs.map(item => [item.input, item.value])),
@@ -204,8 +206,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
 }
 
 export async function runStudioConversation({ kind, bot, prompt, inputs = {}, provided, preset, history, automation, sessionId, runId = randomUUID(),
-  workspace, cwd, rules = [], directoryFor, onNode, workflowRun, skillsDirectory }) {
-  if (workflowRun || kind === 'workflow') return runStudioWorkflow({ workflow: bot, runId, directoryFor, onNode, workspace, rules, skillsDirectory });
+  workspace, cwd, rules = [], directoryFor, onNode, workflowRun, skillsDirectory, checkRunnable = () => {} }) {
+  if (workflowRun || kind === 'workflow') return runStudioWorkflow({ workflow: bot, runId, directoryFor, onNode, workspace, rules, skillsDirectory, checkRunnable });
   const profile = agentProfile(bot, rules, workspace);
   const task = preset ? [profile.task, provided && '本轮用户提供的材料：\n' + provided,
     Object.keys(inputs).length && '本轮输入：\n' + JSON.stringify(inputs)].filter(Boolean).join('\n\n')
@@ -214,6 +216,7 @@ export async function runStudioConversation({ kind, bot, prompt, inputs = {}, pr
     });
   const outputs = preset ? profile.outputs : [];
   const skillText = await agentSkillText(profile, skillsDirectory);
+  checkRunnable();
   if (!preset && bot.execution?.toolId) {
     const tool = studioTool(bot.execution.toolId);
     return toolText({ agent: bot, cliDirectory: directoryFor(bot.cli), sessionId, chat: true, conversationDirectory: cwd, skillText,
