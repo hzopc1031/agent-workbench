@@ -258,6 +258,27 @@ async function api(path, payload) {
   if (!response.ok) throw new Error(json.error ?? '请求失败');
   return json;
 }
+function openXReplyLink() {
+  const fragment = location.hash;
+  if (!fragment.startsWith('#reply/')) return false;
+  const token = fragment.slice('#reply/'.length);
+  const expired = '回复链接无效或已过期。';
+  if (!/^[A-Za-z0-9_-]{22}$/.test(token)) {
+    view.replaceChildren(empty(expired));
+    return true;
+  }
+  view.replaceChildren(empty('正在打开 X 回复编辑器…'));
+  void api('/api/x-reply-links/' + token).then(result => {
+    if (location.hash !== fragment) return;
+    const target = new URL(result.url);
+    if (target.origin !== 'https://x.com' || target.pathname !== '/intent/tweet') throw new Error(expired);
+    view.replaceChildren(node('a', { class: 'button', href: target.href, rel: 'noreferrer' }, '打开 X 回复编辑器'));
+    location.replace(target.href);
+  }).catch(error => {
+    if (location.hash === fragment) view.replaceChildren(empty(error.message));
+  });
+  return true;
+}
 async function load() {
   model.desk = await api('/api/desk');
   if (model.desk.studio?.botRules?.some(rule => rule.paused && !rule.pauseReason)) {
@@ -4368,29 +4389,34 @@ $('#sync').addEventListener('click', async () => {
   catch (error) { notify(error.message, true); }
   finally { model.syncing = false; render(); }
 });
+async function showCurrentPage() {
+  if (!model.loaded) {
+    try {
+      await load();
+      if (model.desk.queries[0]) model.result = await api('/api/query?id=' + encodeURIComponent(model.desk.queries[0].id));
+    } catch (error) { model.loadError = error.message; }
+  }
+  if (location.hash.startsWith('#reply/')) return;
+  render();
+  if (route().page === 'autoloop') void loadAutoloop();
+  if (route().page === 'plugins') void loadPlugins();
+}
 window.addEventListener('hashchange', () => {
+  if (openXReplyLink()) return;
   if (dialog.open) dialog.close();
   if (workflowDialog.open) workflowDialog.close();
   if (cmdkDialog?.open) cmdkDialog.close();
   notify('');
-  render();
-  if (route().page === 'autoloop') void loadAutoloop();
-  if (route().page === 'plugins') void loadPlugins();
+  void showCurrentPage();
 });
 workflowDialog.addEventListener('close', () => {
   model.editingGraph = false;
   if (route().page === 'overview' && model.workflowId)
     [...document.querySelectorAll('[data-studio-id]')].find(card => card.getAttribute('data-studio-id') === model.workflowId)?.focus();
 });
-try {
-  await load();
-  if (model.desk.queries[0]) model.result = await api('/api/query?id=' + encodeURIComponent(model.desk.queries[0].id));
-} catch (error) { model.loadError = error.message; }
-render();
-if (route().page === 'autoloop') void loadAutoloop();
-if (route().page === 'plugins') void loadPlugins();
+if (!openXReplyLink()) await showCurrentPage();
 setInterval(async () => {
-  if (!model.loaded || document.hidden || model.querying || model.syncing || dialog.open || workflowDialog.open || cmdkDialog?.open) return;
+  if (!model.loaded || document.hidden || location.hash.startsWith('#reply/') || model.querying || model.syncing || dialog.open || workflowDialog.open || cmdkDialog?.open) return;
   const active = document.activeElement;
   if (active?.matches('input,select,textarea')) return;
   if (route().page === 'autoloop') { await loadAutoloop(); return; }

@@ -98,6 +98,9 @@ export function openStore(file, { readOnly = false } = {}) {
     CREATE TABLE IF NOT EXISTS studio_settings (
       key TEXT PRIMARY KEY, value TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS x_reply_links (
+      token TEXT PRIMARY KEY, post_id TEXT NOT NULL, draft TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS studio_egg_turns (
       seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, reply_to TEXT REFERENCES studio_egg_turns(id),
       cli TEXT NOT NULL, prompt TEXT NOT NULL, state TEXT NOT NULL, reply TEXT NOT NULL DEFAULT '',
@@ -837,6 +840,13 @@ export function openStore(file, { readOnly = false } = {}) {
 
   return {
     close: () => db.close(), project, projects, assertProject, saveSource, sources, task, updateTask,
+    saveXReplyLink({ token, postId, draft, expiresAt }) {
+      q('DELETE FROM x_reply_links WHERE expires_at<=?').run(Date.now());
+      q('INSERT INTO x_reply_links VALUES (?,?,?,?)').run(token, postId, draft, expiresAt);
+    },
+    findXReplyLink(token) {
+      return q('SELECT post_id, draft FROM x_reply_links WHERE token=? AND expires_at>?').get(token, Date.now());
+    },
     tasks: () => q('SELECT * FROM tasks ORDER BY updated_at DESC LIMIT 1000').all(),
     addReport, reportGroups, timeline, markRead, answer, findAnswer, saveQuery, getQuery,
     queryHistory: () => q(`SELECT id,input,created_at,json_extract(result,'$.workflow.id') AS workflow_id,
