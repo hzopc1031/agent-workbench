@@ -1,0 +1,46 @@
+diff --git a/kernel/cron.ts b/kernel/cron.ts
+index 44819d4..ab36a70 100644
+--- a/kernel/cron.ts
++++ b/kernel/cron.ts
+@@ -27,7 +27,15 @@ function field(text: string, min: number, max: number) {
+ }
+ 
+ export function parseCron(text: string) {
+-  const parts = text.trim().split(/\s+/);
++  const raw = text.trim();
++  let slots: Set<number> | undefined;
++  let parts = raw.split(/\s+/);
++  if (parts[0] === "@daily") {
++    if (parts.length !== 2 || !/^(?:[01]\d|2[0-3]):[0-5]\d(?:,(?:[01]\d|2[0-3]):[0-5]\d)*$/.test(parts[1])) return null;
++    const times = parts[1].split(",").map(time => time.split(":").map(Number));
++    slots = new Set(times.map(([h, m]) => 60 * h + m));
++    parts = [times.map(t => t[1]).join(","), times.map(t => t[0]).join(","), "*", "*", "*"];
++  }
+   if (parts.length !== 5) return null;
+   const sets = parts.map((part, index) => field(part, LOWEST[index], HIGHEST[index]));
+   if (sets.some((set) => set === null)) return null;
+@@ -36,7 +44,7 @@ export function parseCron(text: string) {
+   const sorted = (set: Set<number>) => [...set].sort((a, b) => a - b);
+   const anyDay = parts[2].startsWith("*");
+   const anyWeekday = parts[4].startsWith("*");
+-  return { minutes: sorted(minutes), hours: sorted(hours), days, months, weekdays, anyDay, anyWeekday };
++  return { slots, minutes: sorted(minutes), hours: sorted(hours), days, months, weekdays, anyDay, anyWeekday };
+ }
+ 
+ export type Cron = NonNullable<ReturnType<typeof parseCron>>;
+@@ -82,6 +90,7 @@ export function nextRun(cron: Cron, after: number, zone: string): number | null
+     for (const hour of cron.hours) {
+       if (dayIndex === 0 && hour < start.hour) continue;
+       for (const minute of cron.minutes) {
++        if (cron.slots && !cron.slots.has(hour * 60 + minute)) continue;
+         // Earlier on the first day has already happened: a moment counts the first time the clock reads it.
+         if (dayIndex === 0 && hour === start.hour && minute < start.minute) continue;
+         const at = moment(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, zone);
+@@ -118,6 +127,7 @@ const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六", "日"];
+ 
+ /** A common schedule in plain words (每天 18:00, 每周日 06:00, 工作日 09:00, 每月 1 日 04:00); any other as written. */
+ export function describeCron(text: string) {
++  if (text.trim().startsWith("@daily ") && parseCron(text)) return "每天 " + [...new Set(text.trim().split(/\s+/)[1].split(","))].sort().join("、");
+   const [minute, hour, day, month, weekday] = text.trim().split(/\s+/);
+   const number = /^\d+$/;
+   if (!number.test(minute) || !number.test(hour) || month !== "*" || !parseCron(text)) return text;

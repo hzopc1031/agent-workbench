@@ -32,5 +32,8 @@ if (existing) {
   }
   if (config.url !== autoloopBase || config.hub?.listen !== listen) throw Error('Autoloop 仅使用原定的 3350 回环端口');
   const { up } = await import('../vendor/agent-autoloop/host/up.ts');
-  await up();
+  const running = up();
+  const { applyPendingDailyMerge } = await import('../src/daily-schedule-merge.mjs');
+  await applyPendingDailyMerge(autoloopHome).catch(error => console.error('定时合并：' + error.message));
+  await running;
 }

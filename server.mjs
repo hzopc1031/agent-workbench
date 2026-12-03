@@ -135,10 +135,10 @@ export async function application({
   const automations = automationRoutes({ autoloop, store, defaultProjectId: studioProjectId, assertAvailable,
     executableFor: cli => eggSettings().choices.find(option => option.id === cli)?.executable,
     workflowCommandFor });
-  let pausedRuleNames = new Set();
+  let pausedRules = new Map();
   function observeAutoloop(snapshot) {
-    pausedRuleNames = new Set((snapshot.online ? snapshot.state?.lines ?? [] : [])
-      .filter(line => line.paused).map(line => line.name));
+    pausedRules = new Map((snapshot.online ? snapshot.state?.lines ?? [] : [])
+      .filter(line => line.paused).map(line => [line.name, line.paused.reason || '']));
     importAutoloopRuns(snapshot, store, studioProjectId);
   }
   async function syncAutoloopReports() {
@@ -150,7 +150,7 @@ export async function application({
         observeAutoloop(snapshot);
         conversation.capture(snapshot);
       }
-    } catch (error) { pausedRuleNames.clear(); console.error('Autoloop 汇报同步失败：' + error.message); }
+    } catch (error) { pausedRules.clear(); console.error('Autoloop 汇报同步失败：' + error.message); }
     finally { importingAutoloop = false; }
   }
   const studioCatalog = () => store.studio().agents.filter(agent => !agent.builtin)
@@ -170,7 +170,7 @@ export async function application({
     try {
       const { rules, timezone } = autoloop.definitions();
       return { scheduleTimezone: timezone, botRules: rules.filter(rule => rule.botId)
-        .map(({ name, botKind, botId, when }) => ({ name, botKind, botId, when, ...(pausedRuleNames.has(name) && { paused: true }) })) };
+        .map(({ name, botKind, botId, when }) => ({ name, botKind, botId, when, ...(pausedRules.has(name) && { paused: true, ...(pausedRules.get(name) && { pauseReason: pausedRules.get(name) }) }) })) };
     } catch { return { botRules: [] }; }
   }
   function moveAgentIntoNode(input) {

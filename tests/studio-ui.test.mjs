@@ -240,6 +240,7 @@ test('studio separates created workflows from global Agents and opens each refer
     ['30 8-19/3 * * 1-5', '周一至周五 08:30–17:30，每 3 小时一次'],
     ['0 8-10 * * *', '每天 08:00–10:00，每小时一次'],
     ['5 9,17 * * 0,7', '每周日 09:05、17:05'],
+    ['@daily 08:30,11:30,15:00,17:30', '每天 08:30、11:30、15:00、17:30'],
     ['*/30 * * * *', '每 30 分钟一次'],
     ['*/25 * * * *', '每小时的 0、25、50 分'],
     ['5 7 1 * *', '每月 1 日 07:05'],
@@ -260,8 +261,11 @@ test('studio separates created workflows from global Agents and opens each refer
   desk.studio.botRules.push(...practiceRules);
   listeners.get('hashchange')();
   assert.deepEqual(by('[data-studio-id="a1"]').findAll('.studio-schedule').map(tag => tag.textContent), [
-    '已暂停 · 每天 08:30、11:30、17:30（北京时间）', '每天 15:00（北京时间）', '事件触发 · topic.new'
+    '工作台规则已暂停 · 每天 08:30、11:30、17:30（北京时间）', '每天 15:00（北京时间）', '事件触发 · topic.new'
   ]);
+  practiceRules[0].pauseReason = '迁移验收中，原三个任务保持运行';
+  listeners.get('hashchange')();
+  assert.match(by('[data-studio-id="a1"]').findAll('.studio-schedule')[0].textContent, /待切换到工作台/);
   desk.studio.botRules = [scheduled];
   scheduled.when = { cron: '0 8-20/2 * * *' };
   listeners.get('hashchange')();

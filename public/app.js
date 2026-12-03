@@ -260,6 +260,9 @@ async function api(path, payload) {
 }
 async function load() {
   model.desk = await api('/api/desk');
+  if (model.desk.studio?.botRules?.some(rule => rule.paused && !rule.pauseReason)) {
+    try { model.automation = await api(autoEndpoint); } catch { /* Keep the scoped pause label when the hub is offline. */ }
+  }
   model.loaded = true;
 }
 function route() {
@@ -831,7 +834,7 @@ function agentSchedulePreview(agent) {
     ...rules.map(rule => {
       const line = lines.get(rule.name);
       return text([rule.name, ruleTiming(rule.when, snapshot.configuration?.timezone),
-        line?.paused ? '已暂停' : line?.next && '下次运行 ' + date(line.next)].filter(Boolean).join(' · '));
+        line?.paused ? pauseLabel(line.paused.reason) : line?.next && '下次运行 ' + date(line.next)].filter(Boolean).join(' · '));
     }),
     recent ? row(flex(text('最近一次自动化'), badge(autoRunState[recent.state] ?? recent.state)),
       text(recent.summary || recent.error || date(recent.createdAt)),
@@ -3037,7 +3040,28 @@ function revealStudioCreation(kind) {
 
 function studioCards() {
   const { agents, workflows, canChatBots, canRunAgents, canEditWorkflowGraph, botRules = [] } = studioData();
-  const bound = (kind, id) => botRules.filter(rule => rule.botKind === kind && rule.botId === id);
+  const bound = (kind, id) => {
+    const rules = botRules.filter(rule => rule.botKind === kind && rule.botId === id);
+    const snapshot = model.automation;
+    const groups = new Map();
+    const shown = [];
+    for (const source of rules) {
+      const line = snapshot?.online && snapshot.state?.lines?.find(item => item.name === source.name);
+      const rule = { ...source, pauseReason: source.pauseReason || line?.paused?.reason };
+      const native = snapshot?.configuration?.rules?.find(item => item.name === rule.name);
+      const slots = rule.when?.cron?.match(/^(\d|[0-5]\d) (\d+(?:,\d+)*) \* \* \*$/);
+      if (!native || native.when?.cron !== rule.when?.cron || !rule.paused || pauseLabel(rule.pauseReason) !== '待切换到工作台' || !slots || slots[2].split(',').some(h => +h > 23)) {
+        shown.push(rule); continue;
+      }
+      const { name, when, ...settings } = native;
+      const key = JSON.stringify(Object.entries(settings).sort(([a], [b]) => a.localeCompare(b)));
+      let group = groups.get(key);
+      if (!group) { group = { ...rule, times: [] }; groups.set(key, group); shown.push(group); }
+      group.times.push(...slots[2].split(',').map(h => h.padStart(2,'0') + ':' + slots[1].padStart(2,'0')));
+      group.when = { cron: '@daily ' + [...new Set(group.times)].sort().join(',') };
+    }
+    return shown;
+  };
   const convByKey = new Map((model.desk.conversations ?? []).map(item => [item.bot_kind + '/' + item.bot_id, item]));
   const convNote = (kind, id) => {
     const conv = convByKey.get(kind + '/' + id);
@@ -3091,7 +3115,7 @@ function renderStudioCard(card, startsNewRow) {
     pinned && node('span', { class: 'badge studio-pin-state' }, '已置顶'),
     card.rules?.length > 0 && node('span', { class: 'studio-schedules' }, card.rules.map(rule =>
       node('span', { class: 'badge studio-schedule' + (rule.paused ? ' warning' : ''), title: rule.name },
-        (rule.paused ? '已暂停 · ' : '') + ruleTiming(rule.when, studioData().scheduleTimezone))))),
+        (rule.paused ? pauseLabel(rule.pauseReason) + ' · ' : '') + ruleTiming(rule.when, studioData().scheduleTimezone))))),
   node('span', { class: 'studio-card-foot' },
     node('span', { class: 'studio-card-meta' }, [card.at && date(card.at), card.note].filter(Boolean).join(' · ')),
     node('span', { class: 'studio-card-cta', 'aria-hidden': 'true' }, botKind === 'workflow' ? '进入画布 →' : '打开会话 →'))),
@@ -3419,7 +3443,13 @@ async function loadAutoloop() {
   if (route().page === 'autoloop') render();
 }
 
+function pauseLabel(reason) {
+  return /^(?:迁移验收中[，,]原.+任务保持运行|迁移待切换)$/.test(reason ?? '') ? '待切换到工作台' : '工作台规则已暂停';
+}
+
 function describeCron(expr) {
+  const daily = expr.trim().match(/^@daily\s+((?:[01]\d|2[0-3]):[0-5]\d(?:,(?:[01]\d|2[0-3]):[0-5]\d)*)$/);
+  if (daily) return '每天 ' + [...new Set(daily[1].split(','))].sort().join('、');
   const parts = expr.trim().split(/\s+/);
   if (parts.length !== 5) return null;
   const [minute, hour, day, month, weekday] = parts;
@@ -3480,7 +3510,7 @@ function editAutoRule(rule, preset) {
   const name = input('name', { required: true, maxlength: 120, readonly: Boolean(rule) });
   name.value = rule?.name ?? '';
   const trigger = select([['cron', '定时'], ['event', '事件']], rule?.when?.source ? 'event' : 'cron', { name: 'trigger' });
-  const cron = input('cron', { maxlength: 80, placeholder: '0 * * * *' });
+  const cron = input('cron', { maxlength: 512, placeholder: '0 * * * *' });
   cron.value = rule?.when?.cron ?? '0 * * * *';
   const cronHint = node('p', { class: 'schedule-preview', 'aria-live': 'polite' });
   function updatePreview() {
@@ -3497,11 +3527,19 @@ function editAutoRule(rule, preset) {
   const source = select(sources.map(id => [id, id === 'local' ? '工作台' : id]), rule?.when?.source ?? 'local', { name: 'source' });
   const types = input('types', { placeholder: '例如 topic.new 或 topic.*' });
   types.value = rule?.when?.types?.join(', ') ?? '';
-  const cronField = node('div', { class: 'stack cron-group' },
+  const dailyTimes = input('dailyTimes', { placeholder: '例如 08:30、11:30、15:00', 'aria-label': '每天的运行时间' });
+  dailyTimes.value = cron.value.startsWith('@daily ') ? cron.value.slice(7).replaceAll(',', '、') : '';
+  dailyTimes.addEventListener('input', () => {
+    const times = dailyTimes.value.trim().split(/[、，,\s]+/).filter(Boolean);
+    cron.value = times.length ? '@daily ' + times.join(',') : '';
+    updatePreview();
+  });
+  cron.addEventListener('input', () => { dailyTimes.value = cron.value.startsWith('@daily ') ? cron.value.slice(7) : ''; });
+  const cronField = node('div', { class: 'stack cron-group' }, field('每天的运行时间，可填多个', dailyTimes),
     cronHint,
     node('div', { class: 'query-examples', 'aria-label': '常用定时预设' },
       cronPresets.map(([label, expr]) => node('button', { type: 'button', class: 'chip', onclick: () => {
-        cron.value = expr;
+        cron.value = expr; dailyTimes.value = '';
         updatePreview();
       } }, label))),
     node('details', {}, node('summary', {}, '自定义时间（Cron）'), field('Cron 表达式', cron)));
@@ -3563,7 +3601,7 @@ async function botRulesDialog(kind, bot) {
       bound.length ? node('div', { class: 'list' }, bound.map(rule => {
         const line = lines.get(rule.name);
         const recent = snapshot.state?.runs?.find(run => run.rule === rule.name);
-        return row(flex(node('h3', {}, rule.name), badge(line?.paused ? '已暂停' : line ? '已加载' : '已保存')),
+        return row(flex(node('h3', {}, rule.name), badge(line?.paused ? pauseLabel(line.paused.reason) : line ? '已加载' : '已保存')),
           text(ruleTiming(rule.when, snapshot.configuration?.timezone)),
           line?.next && text('下次运行 ' + date(line.next)),
           recent && text('上次运行 · ' + (autoRunState[recent.state] ?? recent.state) + ' · ' + date(recent.createdAt)),
@@ -3689,7 +3727,7 @@ function autoloopPage() {
         ? button('打开会话', () => openAgentConversation(bot, name))
         : button('立即运行', () => autocontrol('rule', 'run', name, name))),
       online && line && !line.paused && line.source !== 'schedule' && button('补跑事件', () => autocontrol('rule', 'replay', name, name, model.resumedRules.get(name)))];
-    return row(flex(node('h3', {}, name), badge(line?.paused ? '已暂停' : line ? '已加载' : '已保存', line?.paused ? 'warning' : line ? 'ok' : 'dim')),
+    return row(flex(node('h3', {}, name), badge(line?.paused ? pauseLabel(line.paused.reason) : line ? '已加载' : '已保存', line?.paused ? 'warning' : line ? 'ok' : 'dim')),
       text((bot?.name ?? line?.agent ?? 'Bot') + ' · ' + triggerText),
       line?.next && text('下次运行 ' + date(line.next) + (formatRelative(line.next) ? '（' + formatRelative(line.next) + '）' : '')),
       line?.paused?.until && text('恢复时间 ' + date(line.paused.until)),
@@ -3718,7 +3756,7 @@ function autoloopPage() {
     node('div', { class: 'kpi-card static is-success' },
       node('span', { class: 'kpi-label' }, '运行中规则'),
       node('strong', { class: 'kpi-value' }, activeCount + ' / ' + allNames.length),
-      pausedCount > 0 && node('span', { class: 'kpi-sub' }, pausedCount + ' 条已暂停')),
+      pausedCount > 0 && node('span', { class: 'kpi-sub' }, pausedCount + ' 条工作台规则未运行')),
     node('div', { class: 'kpi-card static' },
       node('span', { class: 'kpi-label' }, '今日执行轮次'),
       node('strong', { class: 'kpi-value' }, state.spending?.today?.rounds ?? 0)),

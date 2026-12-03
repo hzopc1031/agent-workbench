@@ -1,0 +1,178 @@
+diff --git a/agent-plugin/pht_tool.py b/agent-plugin/pht_tool.py
+index 1f75461..939dfd7 100644
+--- a/agent-plugin/pht_tool.py
++++ b/agent-plugin/pht_tool.py
+@@ -125,0 +126,2 @@ def candidate_block(i, total, c):
++    if 'traceable_comments' in stats:
++        lines.append(f"可回查评论 {stats['traceable_comments']} 条（含短评，价值须读原文判断）")
+@@ -152 +154 @@ def tool_run(inputs):
+-                              env=dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8'))
++                              env=dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8', PHT_REVIEW_MODE='1'))
+diff --git a/agent-plugin/plugin.json b/agent-plugin/plugin.json
+index 48801e2..609473d 100644
+--- a/agent-plugin/plugin.json
++++ b/agent-plugin/plugin.json
+@@ -5 +5 @@
+-  "version": "0.1.0",
++  "version": "0.2.0",
+@@ -17,0 +18 @@
++      "review_pool.py",
+diff --git a/agent-plugin/tests/test_review_pool.py b/agent-plugin/tests/test_review_pool.py
+new file mode 100644
+index 0000000..e0163a9
+--- /dev/null
++++ b/agent-plugin/tests/test_review_pool.py
+@@ -0,0 +1,28 @@
++import json
++from datetime import datetime,timedelta,timezone
++from pathlib import Path
++import sqlite3,sys,tempfile,unittest
++from unittest.mock import patch
++sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
++import shortlist
++from review_pool import ReviewPool
++UTC=timezone.utc
++class PoolTest(unittest.TestCase):
++    def test_observe_then_promote_short_comment_and_skip_unchanged_and_written(self):
++        now=datetime.now(UTC); cfg=shortlist.ht.load_config()
++        with tempfile.TemporaryDirectory() as td, patch.object(shortlist,'ROOT',td):
++            db=shortlist.open_hist()
++            t=dict(topic_id='hn:1',name='demo',score=62,rank=1,type='解读型',platforms=['HN'],links=[{'platform':'原文','url':'https://example.org'}],current_data=['new release'],items=[dict(item_id='hackernews:1',age_hours=1)])
++            mat=dict(hn=[],reddit=[],github=[{'readme':'release notes'}],huggingface=[],articles=[])
++            def scan(hr,items):
++                with patch.object(shortlist.pp,'build_material',return_value=mat), patch.object(shortlist.pp,'write_pack',return_value='pack'):
++                    return shortlist.select(dict(top=items),cfg,None,db,review=ReviewPool(db,now+timedelta(hours=hr)))
++            a,r=scan(0,[t]);self.assertFalse(a);self.assertIn('待复查',r[0]['reason'])
++            mat['hn']=[dict(top_comments=[dict(link='https://example.org/1',text='8GB 显存也能跑',author='user')])]
++            a,r=scan(2,[]);self.assertEqual(a[0]['stats']['traceable_comments'],1)
++            a,r=scan(4,[]);self.assertFalse(a);self.assertIn('等待新增',r[0]['reason'])
++            db.execute('INSERT INTO topic_history(name,item_ids,status,at,pack_dir,note) VALUES(?,?,?,?,?,?)', ('demo',json.dumps(['hackernews:1']),'written',now.isoformat(),'pack','draft verified'));db.commit()
++            mat['hn'][0]['top_comments'].append(dict(link='https://example.org/2',text='另一个条件',author='B'))
++            a,r=scan(6,[]);self.assertFalse(a);self.assertIn('已写过',r[0]['reason'])
++            a,r=scan(50,[]);self.assertEqual((a,r),([],[]))
++            db.close()
+diff --git a/prepare_post.py b/prepare_post.py
+index 2017da9..0349b95 100644
+--- a/prepare_post.py
++++ b/prepare_post.py
+@@ -133,0 +134 @@ def reddit_material(opener, cfg, url, max_comments):
++                              'link': ('https://www.reddit.com' + c['permalink']) if str(c.get('permalink', '')).startswith('/r/') else '',
+@@ -329 +330 @@ def render(m):
+-            L += [f"**{c['author']}**（{c['score']} 赞）", '', '> ' + c['text'].replace('\n', '\n> '), '']
++            L += [f"**{c['author']}**（{c['score']} 赞） {c.get('link') or ''}", '', '> ' + c['text'].replace('\n', '\n> '), '']
+diff --git a/review_pool.py b/review_pool.py
+new file mode 100644
+index 0000000..1125ef6
+--- /dev/null
++++ b/review_pool.py
+@@ -0,0 +1,80 @@
++"""Persistent 48-hour follow-up for the workbench feedback-based writing flow."""
++import hashlib
++import json
++import re
++from datetime import datetime, timedelta
++
++
++def feedback(material):
++    unique = {}
++    for thread in material['hn'] + material['reddit']:
++        for comment in thread['top_comments']:
++            text = str(comment.get('text') or '').strip()
++            key = comment.get('link') or ''
++            if (not key.startswith('https://') or comment.get('author') in (None, '', '[deleted]')
++                    or not re.search(r'\w', text) or text.lower() in ('[deleted]', '[removed]', 'nice', 'great', 'thanks', '赞', '好')):
++                continue
++            unique[key] = text
++    return unique
++
++
++class ReviewPool:
++    def __init__(self, db, now):
++        self.db, self.now = db, now
++        db.execute("""CREATE TABLE IF NOT EXISTS workbench_review (
++            id TEXT PRIMARY KEY, first_at TEXT NOT NULL, checked TEXT NOT NULL,
++            topic TEXT NOT NULL, sampled TEXT NOT NULL, packed TEXT)""")
++        db.execute('DELETE FROM workbench_review WHERE first_at < ?', ((now-timedelta(days=30)).isoformat(),))
++        db.commit()
++        self.rows = {r[0]: r for r in db.execute('SELECT * FROM workbench_review ORDER BY checked, id')}
++
++    def tracked(self, t):
++        return t['topic_id'] in self.rows
++
++    def pool(self, fresh, all_items):
++        live = {t['topic_id']: t for t in all_items}
++        revisit = []
++        for key, first, _, saved, sampled, _ in self.rows.values():
++            if self.now - datetime.fromisoformat(first) >= timedelta(hours=48):
++                continue
++            t = live.get(key)
++            if t is None:
++                t = json.loads(saved)
++                elapsed = (self.now-datetime.fromisoformat(sampled)).total_seconds()/3600
++                for item in t['items']:
++                    if item.get('age_hours') is not None:
++                        item['age_hours'] += elapsed
++            self.db.execute('UPDATE workbench_review SET checked=? WHERE id=?', (self.now.isoformat(), key))
++            revisit.append(t)
++            if len(revisit) == 4:
++                break
++        self.db.commit()
++        ids = {t['topic_id'] for t in revisit}
++        return revisit + [t for t in fresh if t['topic_id'] not in ids]
++
++    def inspect(self, t, material, stats):
++        key = t['topic_id']
++        primary = any(x.get('readme') for x in material['github']) or any(x.get('card') for x in material['huggingface']) or any(x.get('text') for x in material['articles']) or any(x.get('story_text') for x in material['hn'])
++        if not primary:
++            return '一手资料尚无法回查'
++        comments = feedback(material)
++        stats['traceable_comments'] = len(comments)
++        signature = hashlib.sha256(json.dumps(sorted(comments.items()), ensure_ascii=False).encode()).hexdigest()
++        stats['feedback_digest'] = signature
++        now = self.now.isoformat()
++        row = self.rows.get(key)
++        if row and self.now - datetime.fromisoformat(row[1]) >= timedelta(hours=48) and not comments:
++            return '观察期已结束，未取得可回查反馈'
++        self.db.execute("""INSERT INTO workbench_review VALUES(?,?,?,?,?,NULL)
++          ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,topic=excluded.topic,sampled=excluded.sampled""",
++          (key, now, now, json.dumps(t, ensure_ascii=False), now))
++        self.db.commit()
++        if not comments:
++            return '待复查：已有原始资料，暂无可回查评论'
++        if row and row[5] == signature:
++            return '上次已评估这批评论，等待新增反馈'
++        return None
++
++    def packed(self, t, stats):
++        self.db.execute('UPDATE workbench_review SET packed=? WHERE id=?',(stats['feedback_digest'], t['topic_id']))
++        self.db.commit()
+diff --git a/shortlist.py b/shortlist.py
+index cdae2f5..b1e6216 100644
+--- a/shortlist.py
++++ b/shortlist.py
+@@ -82 +82 @@ def reason_text(t, st):
+-def select(lst, cfg, opener, db):
++def select(lst, cfg, opener, db, *, review=None):
+@@ -86,0 +87,2 @@ def select(lst, cfg, opener, db):
++    if review:
++        pool = review.pool(pool, lst.get('pool', lst['top']))
+@@ -91 +93,2 @@ def select(lst, cfg, opener, db):
+-        why = cooled_reason(t, rows, sc, now)
++        history = rows if not (review and review.tracked(t)) else [r for r in rows if r[2] == 'written']
++        why = cooled_reason(t, history, sc, now)
+@@ -98,0 +102,5 @@ def select(lst, cfg, opener, db):
++        if review:
++            why = review.inspect(t, mat, st)
++            if why:
++                return None, why
++            return (mat, st), None
+@@ -133,0 +142,2 @@ def select(lst, cfg, opener, db):
++            if review:
++                review.packed(t, st)
+@@ -182 +192,5 @@ def main(argv=None):
+-    acc, rej = select(lst, cfg, opener, db)
++    review = None
++    if os.environ.get('PHT_REVIEW_MODE') == '1':
++        from review_pool import ReviewPool
++        review = ReviewPool(db, datetime.now(TZ))
++    acc, rej = select(lst, cfg, opener, db, review=review)
