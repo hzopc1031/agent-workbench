@@ -252,6 +252,17 @@ test('studio separates created workflows from global Agents and opens each refer
   scheduled.when = { source: 'local', types: ['topic.new'] };
   listeners.get('hashchange')();
   assert.equal(scheduleBadge(), '事件触发 · topic.new');
+  const practiceRules = [
+    { name: '上午和傍晚', when: { cron: '30 8,11,17 * * *' }, paused: true },
+    { name: '下午', when: { cron: '0 15 * * *' } },
+    { name: '收到事件', when: { source: 'local', types: ['topic.new'] } }
+  ].map(rule => ({ ...rule, botKind: 'agent', botId: 'a1' }));
+  desk.studio.botRules.push(...practiceRules);
+  listeners.get('hashchange')();
+  assert.deepEqual(by('[data-studio-id="a1"]').findAll('.studio-schedule').map(tag => tag.textContent), [
+    '已暂停 · 每天 08:30、11:30、17:30（北京时间）', '每天 15:00（北京时间）', '事件触发 · topic.new'
+  ]);
+  desk.studio.botRules = [scheduled];
   scheduled.when = { cron: '0 8-20/2 * * *' };
   listeners.get('hashchange')();
   const allGallery = by('#studio-gallery');

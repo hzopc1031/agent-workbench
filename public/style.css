@@ -966,6 +966,7 @@ label.check input, .checkline input {
   overflow: hidden;
 }
 .studio-card-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.studio-schedules { flex: 1 0 100%; min-width: 0; display: grid; justify-items: start; gap: 4px; }
 .studio-card-tags .studio-schedule { max-width: 100%; overflow-wrap: anywhere; }
 .studio-card-foot {
   min-height: 18px;

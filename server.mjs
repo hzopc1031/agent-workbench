@@ -135,16 +135,22 @@ export async function application({
   const automations = automationRoutes({ autoloop, store, defaultProjectId: studioProjectId, assertAvailable,
     executableFor: cli => eggSettings().choices.find(option => option.id === cli)?.executable,
     workflowCommandFor });
+  let pausedRuleNames = new Set();
+  function observeAutoloop(snapshot) {
+    pausedRuleNames = new Set((snapshot.online ? snapshot.state?.lines ?? [] : [])
+      .filter(line => line.paused).map(line => line.name));
+    importAutoloopRuns(snapshot, store, studioProjectId);
+  }
   async function syncAutoloopReports() {
     if (importingAutoloop) return;
     importingAutoloop = true;
     try {
       const snapshot = await autoloop.status();
       if (server.listening) {
-        importAutoloopRuns(snapshot, store, studioProjectId);
+        observeAutoloop(snapshot);
         conversation.capture(snapshot);
       }
-    } catch (error) { console.error('Autoloop 汇报同步失败：' + error.message); }
+    } catch (error) { pausedRuleNames.clear(); console.error('Autoloop 汇报同步失败：' + error.message); }
     finally { importingAutoloop = false; }
   }
   const studioCatalog = () => store.studio().agents.filter(agent => !agent.builtin)
@@ -164,7 +170,7 @@ export async function application({
     try {
       const { rules, timezone } = autoloop.definitions();
       return { scheduleTimezone: timezone, botRules: rules.filter(rule => rule.botId)
-        .map(({ name, botKind, botId, when }) => ({ name, botKind, botId, when })) };
+        .map(({ name, botKind, botId, when }) => ({ name, botKind, botId, when, ...(pausedRuleNames.has(name) && { paused: true }) })) };
     } catch { return { botRules: [] }; }
   }
   function moveAgentIntoNode(input) {
@@ -477,7 +483,7 @@ export async function application({
       if (method === 'GET') {
         if (key === '/api/autoloop' || key.startsWith('/api/autoloop/')) {
           const result = await automations.get(key, url.searchParams);
-          if (key === '/api/autoloop') importAutoloopRuns(result, store, studioProjectId);
+          if (key === '/api/autoloop') observeAutoloop(result);
           return send(res, 200, result);
         }
         if (key === '/api/desk') return send(res, 200, data());

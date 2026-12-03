@@ -49,6 +49,22 @@ async function fixture(t, config = {}) {
   } };
 }
 
+test('studio cards retain each schedule and mark only pauses reported by Autoloop', async t => {
+  const rules = ['30 8,11,17 * * *', '0 15 * * *'].map((cron, i) => ({
+    name: '排期' + i, botId: 'demo', botKind: 'agent', when: { cron }
+  }));
+  const configuration = { timezone: 'Asia/Shanghai', rules };
+  let snapshot = { configuration, online: true, state: { lines: [{ name: '排期1', paused: { by: 'owner' } }], runs: [] } };
+  const { request } = await fixture(t, { autoloop: { definitions: () => configuration, status: async () => snapshot } });
+  async function cardRules() {
+    await request('/api/autoloop');
+    return (await request('/api/desk')).data.studio.botRules;
+  }
+  assert.deepEqual(await cardRules(), [rules[0], { ...rules[1], paused: true }]);
+  snapshot = { online: false, configuration };
+  assert.deepEqual(await cardRules(), rules);
+});
+
 test('a legacy scheduled Agent keeps its own preset in both the studio and the graph after rule removal', async t => {
   const rules = [];
   const autoloop = { definitions: () => ({ rules }), status: async () => ({ online: false }) };

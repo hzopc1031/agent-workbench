@@ -3088,8 +3088,10 @@ function renderStudioCard(card, startsNewRow) {
   node('span', { class: 'studio-card-body' }, card.body),
   node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), badge(card.type, 'dim'),
     card.model && badge(card.model),
-    card.rules?.length > 0 && badge(card.rules.length === 1 ? ruleTiming(card.rules[0].when, studioData().scheduleTimezone) : card.rules.length + ' 条规则', 'studio-schedule'),
-    pinned && node('span', { class: 'badge studio-pin-state' }, '已置顶')),
+    pinned && node('span', { class: 'badge studio-pin-state' }, '已置顶'),
+    card.rules?.length > 0 && node('span', { class: 'studio-schedules' }, card.rules.map(rule =>
+      node('span', { class: 'badge studio-schedule' + (rule.paused ? ' warning' : ''), title: rule.name },
+        (rule.paused ? '已暂停 · ' : '') + ruleTiming(rule.when, studioData().scheduleTimezone))))),
   node('span', { class: 'studio-card-foot' },
     node('span', { class: 'studio-card-meta' }, [card.at && date(card.at), card.note].filter(Boolean).join(' · ')),
     node('span', { class: 'studio-card-cta', 'aria-hidden': 'true' }, botKind === 'workflow' ? '进入画布 →' : '打开会话 →'))),
