@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { deliverColumn } from '../src/maitian-column.mjs';
-function setup(t, mode) {
+function setup(t, mode, postId = 'P') {
   const jobs = mkdtempSync(path.join(os.tmpdir(),'studio-column-'));
   t.after(()=>rmSync(jobs,{recursive:true,force:true}));
   const activationFile = path.join(jobs,'active.json'), history = path.join(jobs,'history.json');
@@ -21,7 +21,7 @@ function setup(t, mode) {
     if (!b) return { post };
     writes.push(b);
     if (b.type === 'create') {
-      post = { id:'P', accountId:'default', note:b.note,column:b.column,master:b.input,editions:{x:{...b.input,state:'prepared'}} };
+      post = { id:postId, accountId:'default', note:b.note,column:b.column,master:b.input,editions:{x:{...b.input,state:'prepared'}} };
     } else if (b.type === 'check') {
       Object.assign(post.editions.x,{preparationId:'A',record:{id:'A'}}); return {post,validation:{ok:true}};
     } else if (b.type === 'fill') {
@@ -40,6 +40,22 @@ for(const mode of ['publish','draft']) test('定时栏目按已有权限交稿�
   assert.deepEqual(f.writes.map(x=>x.type),['create','check','fill']);
   assert.equal(f.writes.at(-1).mode,mode);
   assert.equal(JSON.parse(readFileSync(f.history)).runs.length,1);
+});
+test('核验入箱后才交付同一篇审阅链接，通知按稿件编号去重',async t=>{
+  const id='0a672973-8ab6-4e4d-9ab4-ef5ff985cdb7';
+  const f=setup(t,'draft',id);
+  const site='https://review.example.test:80';
+  f.opts.policies.w.reviewOrigin=site;
+  const result=await deliverColumn(f.opts);
+  assert.equal(result.fields.state,'awaiting-user-review');
+  assert.equal(result.fields.reviewKey,'x-draft:'+id);
+  assert.ok(result.fields.reviewText.includes(site+'/p#/prepare?post='+id));
+  assert.ok(result.fields.reviewText.includes(site+'/api/prep/posts/bundle?id='+id));
+  assert.equal(f.writes.at(-1).mode,'draft');
+  assert.equal(JSON.parse(readFileSync(f.history)).runs[0].reviewUrl,site+'/p#/prepare?post='+id);
+  f.opts.policies.w.mode='publish';
+  await assert.rejects(deliverColumn(f.opts),/只允许保存草稿/);
+  assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
 });
 test('手动运行预览，错误的节点、审核、时段和重复来源都不会外发', async t=>{
   const f=setup(t,'publish'), o=f.opts;

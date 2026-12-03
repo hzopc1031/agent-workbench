@@ -9,6 +9,18 @@ import { readMaitianPublicPost } from './maitian-public-reader.mjs';
 const policyFile = fileURLToPath(new URL('../.local/maitian-columns.json', import.meta.url));
 const origin = 'http://127.0.0.1:8787';
 const read = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+const noNotice = { reviewText: '', reviewKey: '' };
+
+function reviewNotice(base, id, title, account) {
+  const gateway = new URL(base);
+  if (gateway.protocol !== 'https:' || gateway.href !== gateway.origin + '/' ||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw Error('本篇审阅入口或稿件编号无效');
+  const reviewUrl = gateway.origin + '/p#/prepare?post=' + id;
+  const bundle = gateway.origin + '/api/prep/posts/bundle?id=' + id;
+  const reviewText = ['X 草稿待审 @' + account, title, '麦田本篇审阅 ' + reviewUrl,
+    '全文与配图 ' + bundle].join('\n');
+  return { reviewUrl, reviewText, reviewKey: 'x-draft:' + id };
+}
 function save(file, value, exclusive = false) {
   const tmp = exclusive ? file : file + '.' + randomUUID();
   writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
@@ -35,7 +47,7 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   const p = (policies ?? read(policyFile))[placement?.workflowId];
   const bookkeeping = p?.afterDeliveryTool && p.afterDeliveryTool === placement?.nextTool;
   if (!p || (!placement?.terminal && !bookkeeping) || placement.nodeId !== p.nodeId || !['draft','publish'].includes(p.mode)) throw Error('此节点未登记栏目投递权限');
-  if (!placement.schedule) return { text: '手动预览，未投递。\n\n' + s.content, fields: { state: 'preview', postId: '' } };
+  if (!placement.schedule) return { text: '手动预览，未投递。\n\n' + s.content, fields: { state: 'preview', postId: '', ...noNotice } };
   const { at, rule } = placement.schedule;
   const time = Date.parse(at);
   if (!Number.isFinite(time) || rule !== p.rule || time > now() + 30000 || (!placement.reconcileOnly && now() - time > 60 * 60 * 1000)) throw Error('定时触发无效或本轮已过期，不补发');
@@ -46,6 +58,7 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   const folder = path.join(p.jobs, day, clock.replace(':','')), receipt = path.join(folder, 'workflow-delivery.json');
   const beforeCutover = p.publishFrom && !(time >= Date.parse(p.publishFrom));
   const mode = s.reviewOnly || beforeCutover ? 'draft' : p.mode;
+  if (p.reviewOrigin && mode !== 'draft') throw Error('已启用草稿审阅通知，只允许保存草稿');
   if (p.weightModule && (await import(pathToFileURL(p.weightModule))).xWeightedCount(s.content) > p.maxWeight)
     throw Error('超过本栏 X 正文计权限制，本轮未投递');
   if (s.images.length > 4) throw Error('普通 X 帖最多支持四张图片');
@@ -78,7 +91,7 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   }
   let saved;
   try { saved = read(receipt); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  if (placement.reconcileOnly && !saved) return { text:'此时段没有投递意向',fields:{state:'not_attempted',postId:''} };
+  if (placement.reconcileOnly && !saved) return { text:'此时段没有投递意向',fields:{state:'not_attempted',postId:'',...noNotice} };
   if (placement.reconcileOnly && (!saved.postId || !saved.preparationId || saved.stage === 'created'))
     throw Error('本时段已经开始交稿，缺少可核验的准备编号；没有重复投递');
   if (saved && (saved.digest !== digest || saved.mode !== mode || saved.runKey !== runKey)) throw Error('本时段已有另一份交稿记录，不重复提交');
@@ -148,10 +161,13 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
       new URL('https://x.com/' + p.handle + '/status/').href === url.replace(/\d+$/, '') && /\d+$/.test(url);
     if (draft || published) {
       const state = draft ? 'awaiting-user-review' : 'published';
-      saved.stage = state; saved.evidence = readback ?? e; saved.maitianState = x.state; save(receipt, saved);
-      journal(saved,state,{published,url:published ? url : null,maitianState:x.state});
-      return { text: (published ? '已发布：' + url : '已存草稿，等待审核。草稿箱入口 https://x.com/compose/post/unsent/drafts') +
-        '\n麦田稿件：' + id + '\n\n' + s.content, fields:{ postId:id, state } };
+      const { reviewUrl, ...notice } = draft && p.reviewOrigin ? reviewNotice(p.reviewOrigin,id,s.title,p.handle) : noNotice;
+      saved.stage = state; saved.evidence = readback ?? e; saved.maitianState = x.state;
+      if (reviewUrl) saved.reviewUrl = reviewUrl;
+      save(receipt, saved);
+      journal(saved,state,{published,url:published ? url : null,maitianState:x.state,...(reviewUrl && {reviewUrl})});
+      const summary = published ? '已发布：' + url : notice.reviewText || '已存草稿，等待审核。草稿箱入口 https://x.com/compose/post/unsent/drafts';
+      return { text: summary + '\n麦田稿件：' + id + '\n\n' + s.content, fields:{ postId:id, state, ...notice } };
     }
     if (!['running','prepared','checked'].includes(x.state)) {
       journal(saved,'unknown',{maitianState:x.state}); throw Error('麦田状态 ' + x.state + '，未核实成功；仅核对原稿 ' + id);

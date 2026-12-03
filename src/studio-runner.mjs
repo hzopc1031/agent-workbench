@@ -151,7 +151,7 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
     }
     const incoming = graph.edges.filter(edge => edge.to === node.id);
     const preview = !schedule && incoming.some(edge => results.get(edge.from).fields?.state === 'preview'
-      && edge.require?.some(condition => condition.field === 'state' && condition.equals === 'published'));
+      && edge.require?.some(condition => condition.field === 'state' && ['published','awaiting-user-review'].includes(condition.equals)));
     if (preview) {
       record(node, 'skipped', { output: '本轮仅预览，跳过发帖后的处理。' });
       continue;
@@ -206,7 +206,7 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
   const stoppers = list.filter(node => node.stop && node.state === 'finished' && !optionalNodes.has(node.id));
   const notTerminal = new Set(graph.edges.map(edge => edge.from));
   const conclusions = list.filter(node => node.state === 'finished' &&
-    (!notTerminal.has(node.id) || ['published', 'preview'].includes(node.fields?.state)) &&
+    (!notTerminal.has(node.id) || ['published', 'preview', 'awaiting-user-review'].includes(node.fields?.state)) &&
     (!node.stop || !optionalNodes.has(node.id)));
   const text = [...failed.map(node => '未完成节点：' + node.name + '\n' + node.output),
     ...conclusions.map(node => node.name + '：' + node.output),

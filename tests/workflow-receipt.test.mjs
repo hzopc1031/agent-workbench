@@ -26,6 +26,28 @@ test('核对同一轮末节点的原回执，保留前序输入输出',async()=>
   assert.ok(recorded.includes(ongoing[0]));
   assert.deepEqual(await recoverTerminalReceipt(o), { failed: false, text: '找到原编号' });
 });
+test('草稿回执恢复后将同一篇链接交给已绑定的通知节点',async()=>{
+  const schedule={rule:'daily',at:'2026-06-01T08:00:00Z'};
+  const call={protocol:1,tool:'editorial.deliver',runId:'a:d',inputs:{},
+    placement:{workflowId:'w',nodeId:'d',terminal:true,schedule}};
+  const draft={id:'d',agentId:'draft'};
+  const notification={id:'n',agentId:'notice',optional:true};
+  const workflow={id:'w',graph:{nodes:[draft,notification],edges:[{
+    from:'d',to:'n',bindings:[{output:'reviewText',input:'text'},{output:'reviewKey',input:'dedupeKey'}],
+    require:[{field:'state',equals:'awaiting-user-review'}]
+  }]},agentNodes:[{id:'draft',execution:{toolId:'editorial.deliver'}},{id:'notice',execution:{toolId:'clawbot.notify'}}]};
+  const result=await recoverTerminalReceipt({workflow,schedule,
+    previous:[{id:'d',state:'failed',inputSent:true,input:JSON.stringify(call)}],onNode:()=>{},
+    lookup:id=>({id,spec:{supportsReceiptReadback:true},sideEffect:'external-write'}),
+    run:async ({tool,inputs})=>{
+      if(tool.id==='editorial.deliver') return {text:'找到同一草稿',fields:{
+        state:'awaiting-user-review',reviewText:'草稿链接',reviewKey:'x-draft:one'}};
+      assert.equal(tool.id,'clawbot.notify');
+      assert.deepEqual(inputs,{text:'草稿链接',dedupeKey:'x-draft:one'});
+      return {text:'链接已入队'};
+    }});
+  assert.deepEqual(result,{failed:false,text:'找到同一草稿\n\n链接已入队'});
+});
 test('只复原真实外链，不忽略正文、空行或偷偷替换的链接', async()=>{
   const destination='https://example.org/news', href='https://t.co/abc';
   const tokens=[{t:'正文\n'},{href},{t:'\n\n结论'}], expected='正文\n'+destination+'\n\n结论';
