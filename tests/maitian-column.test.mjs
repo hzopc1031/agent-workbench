@@ -41,21 +41,42 @@ for(const mode of ['publish','draft']) test('定时栏目按已有权限交稿�
   assert.equal(f.writes.at(-1).mode,mode);
   assert.equal(JSON.parse(readFileSync(f.history)).runs.length,1);
 });
-test('核验入箱后才交付同一篇审阅链接，通知按稿件编号去重',async t=>{
+test('核验入箱后发送 X 草稿箱与来源原帖回复，按稿件编号去重',async t=>{
   const id='0a672973-8ab6-4e4d-9ab4-ef5ff985cdb7';
   const f=setup(t,'draft',id);
   const site='https://review.example.test:80';
   f.opts.policies.w.reviewOrigin=site;
+  const sourceUrl='https://x.com/original/status/2030771823151853938';
+  const reply='原帖中的对照实验很有意思。';
+  f.opts.inputs.submission.sourceUrls.push(sourceUrl);
+  f.opts.inputs.submission.sourceReply={url:sourceUrl,conversationId:'2030771823151853938',draft:reply};
   const result=await deliverColumn(f.opts);
   assert.equal(result.fields.state,'awaiting-user-review');
   assert.equal(result.fields.reviewKey,'x-draft:'+id);
-  assert.ok(result.fields.reviewText.includes(site+'/p#/prepare?post='+id));
-  assert.ok(result.fields.reviewText.includes(site+'/api/prep/posts/bundle?id='+id));
+  const [drafts, firstLine, replyLine] = result.fields.reviewText.split('\n');
+  assert.equal(drafts, 'X 草稿箱 https://x.com/compose/post/unsent/drafts');
+  assert.match(firstLine, /^稿件开头：原稿/);
+  const intent = new URL(replyLine.replace(/^回复来源原帖 /, ''));
+  assert.equal(intent.origin + intent.pathname, 'https://x.com/intent/tweet');
+  assert.equal(intent.searchParams.get('in_reply_to'),'2030771823151853938');
+  assert.equal(intent.searchParams.get('text'),reply);
+  assert.ok(!result.fields.reviewText.includes(site));
   assert.equal(f.writes.at(-1).mode,'draft');
-  assert.equal(JSON.parse(readFileSync(f.history)).runs[0].reviewUrl,site+'/p#/prepare?post='+id);
+  assert.equal(JSON.parse(readFileSync(f.history)).runs[0].reviewUrl,'https://x.com/compose/post/unsent/drafts');
   f.opts.policies.w.mode='publish';
   await assert.rejects(deliverColumn(f.opts),/只允许保存草稿/);
   assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
+});
+test('非 X 来源及引用到的评论不生成回复地址，仍交付已核验的草稿', async t=>{
+  for (const source of [null, { url:'https://x.com/reviewer/status/2030777122223173639', conversationId:'2030771823151853938', draft:'回复内容' }]) {
+    const f=setup(t,'draft');
+    f.opts.policies.w.reviewOrigin='https://review.example.test';
+    if (source) f.opts.inputs.submission.sourceUrls.push(source.url);
+    f.opts.inputs.submission.sourceReply=source;
+    const result=await deliverColumn(f.opts);
+    assert.match(result.fields.reviewText,/X 草稿箱 https:\/\/x\.com\/compose\/post\/unsent\/drafts/);
+    assert.doesNotMatch(result.fields.reviewText,/回复|intent/);
+  }
 });
 test('手动运行预览，错误的节点、审核、时段和重复来源都不会外发', async t=>{
   const f=setup(t,'publish'), o=f.opts;

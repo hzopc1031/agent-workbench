@@ -5,22 +5,13 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync, statS
 import { setTimeout as delay } from 'node:timers/promises';
 import { readMaitianXDraft } from './maitian-draft-reader.mjs';
 import { readMaitianPublicPost } from './maitian-public-reader.mjs';
+import { xDraftsUrl, xDraftReviewNotice } from './x-links.mjs';
 
 const policyFile = fileURLToPath(new URL('../.local/maitian-columns.json', import.meta.url));
 const origin = 'http://127.0.0.1:8787';
 const read = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const noNotice = { reviewText: '', reviewKey: '' };
 
-function reviewNotice(base, id, title, account) {
-  const gateway = new URL(base);
-  if (gateway.protocol !== 'https:' || gateway.href !== gateway.origin + '/' ||
-    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw Error('本篇审阅入口或稿件编号无效');
-  const reviewUrl = gateway.origin + '/p#/prepare?post=' + id;
-  const bundle = gateway.origin + '/api/prep/posts/bundle?id=' + id;
-  const reviewText = ['X 草稿待审 @' + account, title, '麦田本篇审阅 ' + reviewUrl,
-    '全文与配图 ' + bundle].join('\n');
-  return { reviewUrl, reviewText, reviewKey: 'x-draft:' + id };
-}
 function save(file, value, exclusive = false) {
   const tmp = exclusive ? file : file + '.' + randomUUID();
   writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
@@ -161,12 +152,13 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
       new URL('https://x.com/' + p.handle + '/status/').href === url.replace(/\d+$/, '') && /\d+$/.test(url);
     if (draft || published) {
       const state = draft ? 'awaiting-user-review' : 'published';
-      const { reviewUrl, ...notice } = draft && p.reviewOrigin ? reviewNotice(p.reviewOrigin,id,s.title,p.handle) : noNotice;
+      const { reviewUrl, replyUrl, ...notice } = draft && p.reviewOrigin ? xDraftReviewNotice(id,saved.submission) : noNotice;
       saved.stage = state; saved.evidence = readback ?? e; saved.maitianState = x.state;
       if (reviewUrl) saved.reviewUrl = reviewUrl;
+      if (replyUrl) saved.replyUrl = replyUrl;
       save(receipt, saved);
       journal(saved,state,{published,url:published ? url : null,maitianState:x.state,...(reviewUrl && {reviewUrl})});
-      const summary = published ? '已发布：' + url : notice.reviewText || '已存草稿，等待审核。草稿箱入口 https://x.com/compose/post/unsent/drafts';
+      const summary = published ? '已发布：' + url : notice.reviewText || '已存草稿，等待审核。草稿箱入口 ' + xDraftsUrl;
       return { text: summary + '\n麦田稿件：' + id + '\n\n' + s.content, fields:{ postId:id, state, ...notice } };
     }
     if (!['running','prepared','checked'].includes(x.state)) {

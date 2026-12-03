@@ -21,18 +21,13 @@ import { automationRoutes, importAutoloopRuns } from './src/autoloop-http.mjs';
 import { studioConversation } from './src/studio-conversation.mjs';
 import { preserveGraphDetails, validateWorkflowGraph } from './src/workflow-graph.mjs';
 import { summarize } from './src/summary.mjs';
+import { xReplyUrl } from './src/x-links.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const host = '127.0.0.1';
 const mime = { '/': 'text/html', '/app.js': 'text/javascript', '/style.css': 'text/css' };
 const assets = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
 const xReplyLinksPath = '/api/x-reply-links';
-function xReplyUrl(postId, draft) {
-  const intent = new URL('https://x.com/intent/tweet');
-  intent.searchParams.set('in_reply_to', postId);
-  intent.searchParams.set('text', draft);
-  return intent.href;
-}
 function value(data, field, max, optional = false) {
   if (optional && data[field] === undefined) return '';
   if (typeof data[field] !== 'string') throw failure(400, '缺少或无法识别字段 ' + field);
