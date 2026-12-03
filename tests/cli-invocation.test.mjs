@@ -18,6 +18,7 @@ test('publicEnv hides secret names and token-shaped values', () => {
     OPENAI_API_KEY: 'plain-but-named-secret',
     CODEX_HOME: 'D:\\codex',
     NOTE: 'Bearer abcdefghijklmnop',
+    HTTPS_PROXY: 'http://user:example@proxy.invalid:8080',
     HARMLESS: 'hello'
   });
   const byName = Object.fromEntries(env.map(item => [item.name, item.value]));
@@ -26,6 +27,7 @@ test('publicEnv hides secret names and token-shaped values', () => {
   assert.equal(byName.HARMLESS, 'hello');
   assert.equal(byName.OPENAI_API_KEY, '[已隐藏]');
   assert.equal(byName.NOTE, '[已隐藏]');
+  assert.equal(byName.HTTPS_PROXY, '[已隐藏]');
 });
 
 test('cliInvocation records the same spawn values and redacts tokens', () => {

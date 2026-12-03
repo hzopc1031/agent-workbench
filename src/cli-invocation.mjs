@@ -5,6 +5,7 @@ import path from 'node:path';
 import { safeText } from './store.mjs';
 
 const secretName = /(?:^|_)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|AUTHORIZATION|AUTH|CREDENTIAL|PRIVATE|APIKEY|API_KEY|PAT|BEARER)S?$/i;
+const proxyName = /^(?:https?|all)_proxy$/i;
 
 function looksSecret(value) {
   return /Bearer\s+\S+|\b(?:sk[-_]|github_pat_|gh[pousr]_)[A-Za-z0-9_-]{20,}/.test(value);
@@ -13,7 +14,7 @@ function looksSecret(value) {
 export function publicEnv(env = {}) {
   return Object.keys(env).sort().map(name => {
     const value = env[name] == null ? '' : String(env[name]);
-    if (secretName.test(name) || looksSecret(value)) return { name, value: '[已隐藏]' };
+    if (secretName.test(name) || proxyName.test(name) || looksSecret(value)) return { name, value: '[已隐藏]' };
     return { name, value: safeText(value) };
   });
 }

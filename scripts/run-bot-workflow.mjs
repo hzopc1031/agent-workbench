@@ -29,6 +29,9 @@ try {
     .filter(key => Array.isArray(context[key]) && context[key].length).map(key => [key, context[key]]));
   const triggerInput = [trigger?.prompt !== bot.description && trigger?.prompt,
     Object.keys(materials).length && JSON.stringify(materials)].filter(Boolean).join('\n\n');
+  const tick = trigger && context.events?.length === 1 && context.events[0];
+  const schedule = tick?.source === 'schedule' && tick.type === 'schedule.tick' && typeof tick.id === 'string' && tick.id.startsWith(trigger.name + '@')
+    ? { rule: trigger.name, at: tick.id.slice(trigger.name.length + 1) } : { rule: trigger?.name, at: null };
   let result;
   if (kind === 'agent') {
     const usesSkills = Boolean(bot.execution?.skills?.length);
@@ -45,11 +48,9 @@ try {
     const inputs = manualAgentInputs(profile, eventInputs[0]);
     const prompt = usesSkills
       ? [profile.task, triggerInput && '本轮定时规则与资料：\n' + triggerInput].filter(Boolean).join('\n\n') : undefined;
-    result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli], prompt, checkRunnable }) };
+    const placement = { workflowId: bot.id, nodeId: bot.id, terminal: true, schedule };
+    result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli], prompt, placement, checkRunnable }) };
   } else {
-    const tick = trigger && context.events?.length === 1 && context.events[0];
-    const schedule = tick?.source === 'schedule' && tick.type === 'schedule.tick' && typeof tick.id === 'string' && tick.id.startsWith(trigger.name + '@')
-      ? { rule: trigger.name, at: tick.id.slice(trigger.name.length + 1) } : { rule: trigger?.name, at: null };
     const onNode=node=>console.error(workflowEventPrefix + JSON.stringify(node));
     const attempt = contextFile && /^(\d+)-(\d+)$/.exec(path.basename(path.dirname(contextFile)));
     if (attempt && attempt[1] === process.env.AGENT_AUTOLOOP_RUN && Number(attempt[2]) > 1) {

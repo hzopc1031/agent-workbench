@@ -44,11 +44,11 @@ async function executeAgent(options) {
 }
 
 export async function runStudioText({ agent, prompt, cliDirectory, profile = agentProfile(agent), inputs = {},
-  runId = randomUUID(), skillsDirectory, checkRunnable = () => {} }) {
+  runId = randomUUID(), skillsDirectory, placement, checkRunnable = () => {} }) {
   const task = [prompt, Object.keys(inputs).length && JSON.stringify(inputs)].filter(Boolean).join('\n\n') || profile.task;
   const skillText = await agentSkillText(profile, skillsDirectory);
   checkRunnable();
-  const result = await executeAgent({ agent, cliDirectory, cwd: profile.cwd, inputs, runId, skillText,
+  const result = await executeAgent({ agent, cliDirectory, cwd: profile.cwd, inputs, runId, skillText, placement,
     input: agentInput(agent, profile, task, profile.outputs, skillText), outputs: profile.outputs });
   if (result.failed) throw Error(displayResult(result));
   return displayResult(result);

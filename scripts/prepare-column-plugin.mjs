@@ -1,13 +1,15 @@
 // Prepare the manifest for the specific local columns. Registration stays an explicit operator action.
 import { fileURLToPath } from 'node:url';
-import { readFileSync,writeFileSync,mkdirSync } from 'node:fs';
+import { existsSync,readFileSync,writeFileSync,mkdirSync } from 'node:fs';
 import path from 'node:path';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const p=Object.values(JSON.parse(readFileSync(path.join(root,'.local/maitian-columns.json'),'utf8')));
 if (!p.length || p.some(v=>!path.isAbsolute(v.jobs))) throw Error('先配置本机栏目及投递目录');
 const file='.local/editorial/plugin.json';
+const replyFile='.local/x-reply-round.json';
 const manifest={schemaVersion:1,id:'editorial',name:'麦田栏目交稿',version:'1.0.0',package:{root:'../..',files:[
-  file,'src/maitian-column.mjs','src/maitian-draft-reader.mjs','src/maitian-public-reader.mjs','src/x-links.mjs','src/github-daily.mjs','scripts/column-tool.mjs','.local/maitian-columns.json']},
+  file,'src/maitian-column.mjs','src/maitian-draft-reader.mjs','src/maitian-public-reader.mjs','src/x-links.mjs','src/github-daily.mjs',
+  'src/x-reply-round.mjs','src/x-reply-reader.mjs','scripts/column-tool.mjs','.local/maitian-columns.json']},
   command:{program:process.execPath,args:['${packageRoot}/scripts/column-tool.mjs'],cwd:'${packageRoot}'},
   tools:[{id:'editorial.deliver',name:'麦田 · 栏目交稿',description:'按此工作流在本机登记的账号、栏目和定时权限投递并核验。手动画布只预览。',
     timeoutMs:300000,sideEffect:'external-write',supportsReceiptReadback:true,inputs:[
@@ -21,6 +23,18 @@ const manifest={schemaVersion:1,id:'editorial',name:'麦田栏目交稿',version
     {id:'editorial.github-daily',name:'读取 GitHub 今日热榜',description:'读取 GitHub 官方 Trending 日榜，按榜单顺序保留前三项并生成一条带日期、今日星标与来源的文字稿。',
       timeoutMs:50000,sideEffect:'none',inputs:[],outputs:[{name:'submission',type:'json',required:true},{name:'decision',type:'string',required:true}],
       permissions:{read:[],write:[],spawn:[],network:{hosts:['github.com']}}}]};
+if (existsSync(path.join(root,replyFile))) {
+  const reply=JSON.parse(readFileSync(path.join(root,replyFile),'utf8'));
+  if (!path.isAbsolute(reply.database)) throw Error('回复通知记录须指定本地绝对路径');
+  manifest.env = ['USERPROFILE','APPDATA','LOCALAPPDATA','CODEX_HOME',
+    'HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY'];
+  manifest.package.files.push(replyFile);
+  manifest.tools.push({id:'editorial.x-reply-round',name:'筛选 X 原帖并生成微信回复链接',
+    description:'从已配置的三个公开帖子分类各筛一条、生成拟回复。正常定时把三条链接合成一条微信；手动仅预览。',
+    timeoutMs:420000,sideEffect:'external-write',inputs:[],outputs:[{name:'state',type:'string',required:true},{name:'noticeId',type:'string',required:true}],
+    permissions:{read:[path.join(root,replyFile)],write:[reply.database],spawn:['本机 CLI','专用 X 浏览器','已绑定 ClawBot 工具'],
+      network:{hosts:['x.com','127.0.0.1:9336','127.0.0.1:3351','ilinkai.weixin.qq.com']}}});
+}
 mkdirSync(path.dirname(path.join(root,file)),{recursive:true});
 writeFileSync(path.join(root,file),JSON.stringify(manifest,null,2)+'\n');
 console.log(file);
