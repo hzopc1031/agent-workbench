@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile, mkdir } from 'node:fs/promises';
 import { existsSync, readFileSync, renameSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +27,12 @@ const host = '127.0.0.1';
 const mime = { '/': 'text/html', '/app.js': 'text/javascript', '/style.css': 'text/css' };
 const assets = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
 const xReplyLinksPath = '/api/x-reply-links';
-const xReplyLinkLifetime = 7 * 24 * 60 * 60 * 1000;
+function xReplyUrl(postId, draft) {
+  const intent = new URL('https://x.com/intent/tweet');
+  intent.searchParams.set('in_reply_to', postId);
+  intent.searchParams.set('text', draft);
+  return intent.href;
+}
 function value(data, field, max, optional = false) {
   if (optional && data[field] === undefined) return '';
   if (typeof data[field] !== 'string') throw failure(400, '缺少或无法识别字段 ' + field);
@@ -503,10 +508,7 @@ export async function application({
           const token = key.slice(xReplyLinksPath.length + 1);
           const link = /^[A-Za-z0-9_-]{22}$/.test(token) && store.findXReplyLink(token);
           if (!link) throw failure(404, '回复链接无效或已过期');
-          const intent = new URL('https://x.com/intent/tweet');
-          intent.searchParams.set('in_reply_to', link.post_id);
-          intent.searchParams.set('text', link.draft);
-          return send(res, 200, { url: intent.href });
+          return send(res, 200, { url: xReplyUrl(link.post_id, link.draft) });
         }
         if (key === '/api/studio/tool-plugins') return send(res, 200, toolPluginStatus());
         if (key === '/api/plugins/clawbot/qr') return send(res, 200, plugins.clawbotQr(), 'image/svg+xml');
@@ -543,10 +545,7 @@ export async function application({
         const postId = value(input, 'postId', 20);
         if (!/^[1-9][0-9]{0,19}$/.test(postId)) throw failure(400, 'X 帖子或评论 ID 格式无效');
         const draft = value(input, 'draft', 1000);
-        const token = randomBytes(16).toString('base64url');
-        const expiresAt = Date.now() + xReplyLinkLifetime;
-        store.saveXReplyLink({ token, postId, draft, expiresAt });
-        return send(res, 201, { path: './#reply/' + token, expiresAt: new Date(expiresAt).toISOString() });
+        return send(res, 200, { url: xReplyUrl(postId, draft) });
       }
       if (plugins.handles(key)) return send(res, 200, plugins.post(req, key, input));
       if (key === '/api/studio/conversation') return send(res, 202, await conversation.send(input));

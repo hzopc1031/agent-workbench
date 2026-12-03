@@ -138,6 +138,7 @@ export function openStore(file, { readOnly = false } = {}) {
     CREATE INDEX IF NOT EXISTS reports_group ON reports(project_id, agent, run_id, kind, received_at);
     CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project_id, updated_at);
   `);
+    q('DELETE FROM x_reply_links WHERE expires_at<=?').run(Date.now());
     if (!q("PRAGMA table_info(studio_chat_turns)").all().some(column => column.name === 'invocation'))
       db.exec('ALTER TABLE studio_chat_turns ADD COLUMN invocation TEXT');
     const cliTableSql = q("SELECT sql FROM sqlite_master WHERE type='table' AND name='studio_agent_cli'").get()?.sql ?? '';
@@ -840,10 +841,6 @@ export function openStore(file, { readOnly = false } = {}) {
 
   return {
     close: () => db.close(), project, projects, assertProject, saveSource, sources, task, updateTask,
-    saveXReplyLink({ token, postId, draft, expiresAt }) {
-      q('DELETE FROM x_reply_links WHERE expires_at<=?').run(Date.now());
-      q('INSERT INTO x_reply_links VALUES (?,?,?,?)').run(token, postId, draft, expiresAt);
-    },
     findXReplyLink(token) {
       return q('SELECT post_id, draft FROM x_reply_links WHERE token=? AND expires_at>?').get(token, Date.now());
     },
