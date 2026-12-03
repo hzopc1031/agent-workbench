@@ -18,6 +18,13 @@ test('核对同一轮末节点的原回执，保留前序输入输出',async()=>
   assert.equal(await recoverTerminalReceipt({...o,schedule:{...schedule,at:'another'}}),null);
   assert.equal(await recoverTerminalReceipt({...o,lookup:()=>({spec:{}})}),null);
   assert.equal(await recoverTerminalReceipt({...o,run:async()=>({fields:{state:'not_attempted'}})}),null);
+
+  workflow.graph.nodes.push({ id: 'notify', agentId: 'z', optional: true });
+  workflow.graph.edges.push({ from: 'b', to: 'notify' });
+  const ongoing = [{ id: 'notify', state: 'failed', output: '通知未发' }, ...previous];
+  assert.deepEqual(await recoverTerminalReceipt({ ...o, previous: ongoing }), { failed: false, text: '找到原编号' });
+  assert.ok(recorded.includes(ongoing[0]));
+  assert.deepEqual(await recoverTerminalReceipt(o), { failed: false, text: '找到原编号' });
 });
 test('只复原真实外链，不忽略正文、空行或偷偷替换的链接', async()=>{
   const destination='https://example.org/news', href='https://t.co/abc';

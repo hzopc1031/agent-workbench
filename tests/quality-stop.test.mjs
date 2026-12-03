@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import { agentInput, agentResult } from '../src/studio-agent.mjs';
 import { runStudioWorkflow } from '../src/studio-runner.mjs';
+import { preserveGraphDetails, validateWorkflowGraph } from '../src/workflow-graph.mjs';
 
 // A quality gate that is not met ends the run as "nothing to do" (Autoloop reads a first line starting 没事可做 that way),
 // never as a failure that would be retried or raise a card.
@@ -50,4 +51,46 @@ test('a gate that passes runs the whole chain, and a real blocker is still a fai
   const blocked = await run({ gate: '{"status":"blocked","output":"公开来源无法读取"}' });
   assert.equal(blocked.result.failed, true);
   assert.equal(blocked.stages.get('write').state, 'skipped');
+});
+
+const branched = { nodes: [...nodes, { id: 'prepare', agentId: 'prepare', optional: true },
+  { id: 'notify', agentId: 'notify', optional: true }], edges: [...graph.edges,
+  { from: 'gate', to: 'prepare', bindings: [{ output: 'output', input: '证据' }] },
+  { from: 'prepare', to: 'notify', require: [{ field: 'key' }], bindings: [] }] };
+
+async function branchRun(receipt, notification) {
+  const stages = new Map();
+  const result = await runStudioWorkflow({ workflow: { graph: branched,
+    agentNodes: branched.nodes.map(n => ({ id: n.id, name: n.id, cli: 'codex' })) },
+  directoryFor: () => '', onNode: node => stages.set(node.id, node), execute: async ({ agent }) => {
+    if (agent.id === 'prepare') return receipt;
+    if (agent.id === 'notify') return notification;
+    return { text: '主流程完成' };
+  } });
+  return { result, stages };
+}
+
+test('optional notifications can stop, skip or fail without changing the main result', async () => {
+  const noSource = await branchRun({ text: '没有符合条件的原帖', stop: true });
+  assert.equal(noSource.stages.get('notify').state, 'skipped');
+  assert.doesNotMatch(noSource.result.text, /^没事可做/);
+  const skip = await branchRun({ text: '没有标识' });
+  assert.equal(skip.stages.get('notify').state, 'skipped');
+  assert.equal(skip.result.failed, false);
+  const done = await branchRun({ text: '已整理', fields: { key: 'event:42' } }, { text: '已入队' });
+  assert.equal(done.stages.get('notify').state, 'finished');
+  const failure = await branchRun({ text: '已整理', fields: { key: 'event:42' } },
+    { text: '通知队列不可写', failed: true });
+  assert.equal(failure.stages.get('save').state, 'finished');
+  assert.equal(failure.stages.get('notify').state, 'failed');
+  assert.equal(failure.result.failed, false);
+  assert.match(failure.result.text, /可选节点未完成：notify/);
+});
+
+test('saving preserves optional steps and rejects required dependencies on them', () => {
+  const oldEditor = { ...branched, nodes: branched.nodes.map(({ optional, ...node }) => node) };
+  const saved = validateWorkflowGraph(preserveGraphDetails(oldEditor, branched), value => value);
+  assert.equal(saved.nodes.find(n => n.id === 'notify').optional, true);
+  assert.throws(() => validateWorkflowGraph({ ...branched, edges: [...branched.edges, { from: 'notify', to: 'save' }] },
+    value => value), /必需节点不能依赖可选节点/);
 });

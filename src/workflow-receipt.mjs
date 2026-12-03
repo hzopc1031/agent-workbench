@@ -7,10 +7,13 @@ import { randomUUID } from 'node:crypto';
 export async function recoverTerminalReceipt({ workflow, previous, schedule, onNode, lookup=studioTool, run=runPluginTool }) {
   if (!schedule?.at || !previous?.length) return null;
   const {nodes,edges}=workflow.graph;
-  const sinks=nodes.filter(n=>!edges.some(e=>e.from===n.id));
-  if (sinks.length!==1 || previous.length!==nodes.length || nodes.some(n=>!previous.some(p=>p.id===n.id))) return null;
+  const required = new Set(nodes.filter(node => !node.optional).map(node => node.id));
+  const sinks = nodes.filter(node => required.has(node.id) && !edges.some(edge => edge.from === node.id && required.has(edge.to)));
+  if (sinks.length !== 1 || [...required].some(id => !previous.some(stage => stage.id === id)) ||
+      previous.some(stage => !nodes.some(node => node.id === stage.id))) return null;
   const sink=sinks[0], last=previous.find(p=>p.id===sink.id), parents=previous.filter(p=>p.id!==sink.id);
-  if (last.state!=='failed' || !last.inputSent || parents.some(p=>p.state!=='finished'||p.stop)) return null;
+  if (last.state !== 'failed' || !last.inputSent ||
+      parents.some(p => required.has(p.id) && (p.state !== 'finished' || p.stop))) return null;
   const toolId=workflow.agentNodes.find(n=>n.id===sink.agentId)?.execution?.toolId;
   if (!toolId) return null;
   let call; try { call=JSON.parse(last.input); } catch { return null; }

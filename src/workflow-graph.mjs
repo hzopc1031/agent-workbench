@@ -184,6 +184,7 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
   if (!Array.isArray(graph?.nodes) || graph.nodes.length > maxWorkflowNodes || !Array.isArray(graph.edges)
     || graph.edges.length > maxWorkflowNodes * (maxWorkflowNodes - 1) / 2) throw Error('节点或连线格式不正确，最多 20 个节点');
   const ids = new Set();
+  const optionalNodes = new Set();
   const nodes = graph.nodes.map((node, index) => {
     if (typeof node?.id !== 'string' || !/^[\w-]{1,80}$/.test(node.id) || ids.has(node.id)) throw Error('节点编号无效');
     const scope = node.scope ?? 'global';
@@ -200,6 +201,8 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
     if (node.name !== undefined && (typeof node.name !== 'string' || node.name.trim().length > 100)) throw Error('节点名称最多 100 字');
     if (node.instructions !== undefined && (typeof node.instructions !== 'string' || node.instructions.trim().length > 500))
       throw Error('节点任务最多 500 字');
+    if (node.optional !== undefined && typeof node.optional !== 'boolean') throw Error('节点的可选状态无效');
+    if (node.optional) optionalNodes.add(node.id);
     const position = workflowPosition(index);
     for (const axis of ['x', 'y']) {
       if (node[axis] === undefined) continue;
@@ -207,12 +210,13 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
       position[axis] = node[axis];
     }
     ids.add(node.id);
-    return { id: node.id, ...agent, name: cleanText(node.name?.trim() ?? ''),
+    return { id: node.id, ...agent, ...(node.optional && { optional: true }), name: cleanText(node.name?.trim() ?? ''),
       instructions: cleanText(node.instructions?.trim() ?? ''), ...position };
   });
   const links = new Set(), destinations = new Set();
   const edges = graph.edges.map(edge => {
     if (!ids.has(edge?.from) || !ids.has(edge?.to) || edge.from === edge.to) throw Error('请选择两个不同的有效节点');
+    if (optionalNodes.has(edge.from) && !optionalNodes.has(edge.to)) throw Error('必需节点不能依赖可选节点');
     const key = edge.from + '/' + edge.to;
     if (links.has(key)) throw Error('该连线已存在');
     links.add(key);
@@ -258,7 +262,7 @@ export function preserveGraphDetails(incoming, saved) {
     const previous = savedNodes.get(node.id);
     if (previous) {
       const merged = { ...node };
-      for (const key of ['scope', 'localAgent', 'agentId']) {
+      for (const key of ['scope', 'localAgent', 'agentId', 'optional']) {
         if (merged[key] === undefined && previous[key] !== undefined) merged[key] = structuredClone(previous[key]);
       }
       if (merged.localAgent && previous.localAgent) {

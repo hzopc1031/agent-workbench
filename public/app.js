@@ -2119,8 +2119,12 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       share.checked = shareNodes.has(item.id);
       share.addEventListener('change', () => { if (share.checked) shareNodes.add(item.id); else shareNodes.delete(item.id); markDirty(); });
     }
+    const optional = input('node-optional', { type: 'checkbox' });
+    optional.checked = item.optional === true;
+    optional.addEventListener('change', () => { item.optional = optional.checked; markDirty(); });
     return [...definitionFields, share && node('label', { class: 'graph-share' }, share, '保存为全局 Agent，供其他工作流引用'),
       (!local || item.name) && field('节点名称', nickname), foldField('节点任务', instructions),
+      node('label', { class: 'graph-share' }, optional, '可选步骤。失败时继续其他分支'),
       incoming.length > 0 && node('h4', {}, '上游输入'), ...incoming.map((edge, index) => {
         const parent = nodes.find(other => other.id === edge.from);
         const remove = linkButton('移除连线', () => { pushSnapshot(); graph.edges = graph.edges.filter(link => link !== edge); markDirty(); drawEdges(); renderOutline(); updateFields(); });
