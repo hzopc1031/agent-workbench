@@ -78,6 +78,27 @@ test('非 X 来源及引用到的评论不生成回复地址，仍交付已核�
     assert.doesNotMatch(result.fields.reviewText,/回复|intent/);
   }
 });
+test('草稿新标签复核失败时保留原回执，后续核实不重新存稿', async t=>{
+  const f=setup(t,'draft');
+  f.opts.policies.w.reviewOrigin='https://review.example.test';
+  f.opts.policies.w.verifyDraftRetention=true;
+  await assert.rejects(deliverColumn({...f.opts,verifyRetention:async()=>{ throw Error('草稿列表空'); }}),/草稿列表空。仅核查原稿/);
+  assert.equal(JSON.parse(readFileSync(f.history)).runs[0].status,'draft-retention-unverified');
+  const result=await deliverColumn({...f.opts,verifyRetention:async({account})=>({account,retained:true})});
+  assert.equal(result.fields.state,'awaiting-user-review');
+  assert.match(result.fields.reviewText,/X 草稿箱/);
+  assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
+});
+test('每日榜单可以复用官方来源，同日不重复发布', async t=>{
+  const f=setup(t,'publish');
+  f.opts.policies.w.recurringSources=true;
+  writeFileSync(f.history,JSON.stringify({runs:[{sourceUrl:f.opts.inputs.submission.sourceUrls[0],textSha256:'older',runKey:'2026-05-31/16:00'}]}));
+  const result=await deliverColumn(f.opts);
+  assert.equal(result.fields.state,'published');
+  assert.equal(result.fields.reviewText,'');
+  await deliverColumn(f.opts);
+  assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
+});
 test('手动运行预览，错误的节点、审核、时段和重复来源都不会外发', async t=>{
   const f=setup(t,'publish'), o=f.opts;
   assert.equal((await deliverColumn({...o,placement:{...o.placement,schedule:null}})).fields.state,'preview');

@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readMaitianXDraft } from './maitian-draft-reader.mjs';
+import { readMaitianXDraft, verifyMaitianXDraftRetained } from './maitian-draft-reader.mjs';
 import { readMaitianPublicPost } from './maitian-public-reader.mjs';
 import { xDraftsUrl, xDraftReviewNotice } from './x-links.mjs';
 
@@ -27,7 +27,8 @@ async function api(route, body) {
 
 // Only the native scheduler supplies placement.schedule. None of the publishing
 // authority (account, mode, time, destination directory) comes from model output.
-export async function deliverColumn({ inputs, placement, runId, policies, request = api, readDraft = readMaitianXDraft, readPublic = readMaitianPublicPost, now = Date.now, pause = delay }) {
+export async function deliverColumn({ inputs, placement, runId, policies, request = api, readDraft = readMaitianXDraft,
+  verifyRetention = verifyMaitianXDraftRetained, readPublic = readMaitianPublicPost, now = Date.now, pause = delay }) {
   const { submission: s, decision } = inputs ?? {};
   if (decision !== 'approved') throw Error('上游未核准，本次未投递');
   if (!s || typeof s !== 'object' || typeof s.title !== 'string' || !s.title.trim() || typeof s.content !== 'string' || !s.content.trim() ||
@@ -91,7 +92,8 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     if (!Array.isArray(history.runs) || history.runs.some(row => [runKey,slot,p.slotPrefix+slot].includes(row.runKey))) throw Error('原栏目历史已占用此时段或不可读，不补投');
     for (const file of p.checkFiles) {
       const previous = JSON.stringify(read(file));
-      if (previous.includes(digest) || s.sourceUrls.some(url => previous.includes(JSON.stringify(url)))) throw Error('来源或正文已在历史或待审名单，本轮不重复投递');
+      if (previous.includes(digest) || (!p.recurringSources && s.sourceUrls.some(url => previous.includes(JSON.stringify(url)))))
+        throw Error('来源或正文已在历史或待审名单，本轮不重复投递');
     }
     const status = await request('status');
     if (status.rows.some(r => r.kind === 'post' && (r.note?.includes(p.slotPrefix + slot) || r.title === s.title))) throw Error('麦田已有本时段或同标题稿件，请核对原 ID');
@@ -151,6 +153,16 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     const published = mode === 'publish' && ((x.state === 'published' && e?.publicVerified === true) || readback?.publicVerified===true) && e?.submitted === true &&
       new URL('https://x.com/' + p.handle + '/status/').href === url.replace(/\d+$/, '') && /\d+$/.test(url);
     if (draft || published) {
+      if (draft && p.verifyDraftRetention) {
+        try {
+          const proof = await verifyRetention({ account:p.handle, manuscript:s.content });
+          if (proof.account !== p.handle || proof.retained !== true) throw Error('X 草稿未核实留存');
+          saved.draftRetention = proof;
+        } catch (error) {
+          journal(saved, 'draft-retention-unverified', { maitianState:x.state });
+          throw Error(error.message + '。仅核查原稿 ' + id);
+        }
+      }
       const state = draft ? 'awaiting-user-review' : 'published';
       const { reviewUrl, replyUrl, ...notice } = draft && p.reviewOrigin ? xDraftReviewNotice(id,saved.submission) : noNotice;
       saved.stage = state; saved.evidence = readback ?? e; saved.maitianState = x.state;
