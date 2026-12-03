@@ -4,6 +4,7 @@ import { test } from 'node:test';
 class Element {
   constructor(tag) {
     this.tag = tag;
+    this.tagName = tag;
     this.children = [];
     this.attributes = new Map();
     this.events = new Map();
@@ -20,6 +21,7 @@ class Element {
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
     if (name === 'value') this.value = String(value);
+    if (name === 'class') this.className = String(value);
   }
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   removeAttribute(name) { this.attributes.delete(name); }
@@ -100,6 +102,7 @@ test('studio separates created workflows from global Agents and opens each refer
     window: { addEventListener: (name, handler) => listeners.set(name, handler) },
     document: {
       createElement: tag => new Element(tag),
+      createElementNS: (_namespace, tag) => new Element(tag),
       querySelector: selector => {
         const [first, child] = selector.split(' ');
         const parent = root.findAll(first)[0];
@@ -846,4 +849,32 @@ test('studio separates created workflows from global Agents and opens each refer
   location.hash = '#reports';
   listeners.get('hashchange')();
   assert.equal(root.findAll('.kpi-card').length, 5);
+
+  const layout = { ...recentWorkflow, id: 'layout-test', name: '连线测试', graph: {
+    nodes: ['a','b','c','d'].map((id, index) => ({ id, agentId: globalNode.id, x: 36 + index * 290, y: 160 })),
+    edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'b', to: 'd' },
+      { from: 'a', to: 'c', bindings: [{ output: 'raw', input: 'material' }] },
+      { from: 'a', to: 'd', require: [{ field: 'state', equals: 'ready' }] }]
+  } };
+  desk.studio.workflows.push(layout);
+  location.hash = '#overview';
+  listeners.get('hashchange')();
+  by('[data-studio-id="layout-test"]').emit('click');
+  const canvas = by('#workflow-content');
+  const toggle = by('.wf-dock').findAll('button').find(btn => btn.textContent === '补充连线');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(canvas.findAll('.wf-edge-path').length, 4);
+  assert.equal(canvas.findAll('.wf-edge-mid').length, 0);
+  toggle.emit('click');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  assert.equal(canvas.findAll('.wf-edge-path').length, 5);
+  const cross = canvas.findAll('.wf-edge-hit').find(edge => edge.getAttribute('data-edge-from') === 'a'
+    && edge.getAttribute('data-edge-to') === 'c');
+  cross.emit('keydown', { key: 'Enter' });
+  assert.equal(canvas.findAll('.wf-edge-mid').length, 1);
+  assert.equal(by('.wf-edge-pill').getAttribute('title'), 'raw→material');
+  toggle.emit('click');
+  assert.equal(canvas.findAll('.wf-edge-path').length, 4);
+  assert.equal(canvas.findAll('.wf-edge-mid').length, 0);
+  by('#workflow-dialog').close();
 });

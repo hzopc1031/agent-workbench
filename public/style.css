@@ -2490,7 +2490,7 @@ dialog.workflow-dialog {
   will-change: transform;
 }
 
-/* Crisp SVG Bezier Edges & Interactive Edge Controls */
+/* Canvas links and their interactive hit areas */
 .wf-edges {
   position: absolute;
   top: 0;
@@ -2506,7 +2506,25 @@ dialog.workflow-dialog {
   stroke: var(--line-strong);
   stroke-width: 2.2;
   stroke-linecap: round;
+  stroke-linejoin: round;
   transition: stroke 160ms var(--ease), stroke-width 160ms var(--ease);
+}
+.wf-edge-path[data-supplemental="true"]:not(.is-highlight):not(.is-flowing) {
+  stroke: var(--line-strong);
+  stroke-width: 1.6;
+  stroke-dasharray: 5 5;
+}
+.wf-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.wf-edge-hit:hover,
+.wf-edge-hit:focus-visible {
+  stroke: var(--accent);
+  stroke-width: 2.8;
 }
 .wf-edge-path.is-done {
   stroke: #10b981;
@@ -2555,8 +2573,7 @@ dialog.workflow-dialog {
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink-2);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   box-shadow: var(--shadow-xs);
@@ -2577,15 +2594,8 @@ dialog.workflow-dialog {
   color: var(--muted);
   font-size: 13px;
   line-height: 18px;
-  opacity: 0.22;
   box-shadow: var(--shadow-xs);
   transition: opacity 140ms var(--ease), background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease), transform 140ms var(--ease);
-}
-.wf-edge-mid.is-visible .wf-edge-del { opacity: 0.88; }
-.wf-edge-mid:hover .wf-edge-del,
-.wf-edge-mid:focus-within .wf-edge-del,
-.wf-edge-del:hover {
-  opacity: 1;
 }
 .wf-edge-del:hover {
   background: var(--danger-bg);

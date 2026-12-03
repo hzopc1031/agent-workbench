@@ -1217,10 +1217,10 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const savedNodes = new Set(workflow?.graph?.nodes.map(item => item.id));
   const NODE_W = 240, NODE_H = 104, PORT_Y = 48;
   const vp = { x: 0, y: 0, zoom: 1 };
-  let selected = nodes[0]?.id, connectFrom, dirty = false;
+  let selected = nodes[0]?.id, connectFrom, dirty = false, selectedEdge = null;
   let dragPan = null, dragNode = null, pendingConn = null, connecting = null;
   let suppressPortClick = false, suppressCardClick = false;
-  let showMinimap = true, quickMenuOpen = false;
+  let showMinimap = true, quickMenuOpen = false, showDataEdges = false;
   const undoStack = [], redoStack = [];
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const svgEl = (tag, attrs = {}) => {
@@ -1242,7 +1242,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const dirtyBadge = node('span', { class: 'wf-dirty-dot', hidden: true }, '未保存更改');
   const nodeMetaBadge = node('span', { class: 'workflow-meta' }, '');
 
-  const edgeSvg = svgEl('svg', { class: 'wf-edges', 'aria-hidden': 'true' }) ?? node('div', { class: 'wf-edges', 'aria-hidden': 'true' });
+  const edgeSvg = svgEl('svg', { class: 'wf-edges', role: 'group', 'aria-label': '工作流连线' }) ?? node('div', { class: 'wf-edges' });
   const edgeControls = node('div', { class: 'wf-edge-controls' });
   const cards = node('div', { class: 'graph-nodes' });
   const plane = node('div', { class: 'graph-plane wf-plane' }, edgeSvg, cards, edgeControls);
@@ -1261,6 +1261,12 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     minimapBtn.classList?.toggle?.('is-active', showMinimap);
     if (showMinimap) drawMinimap();
   } }, '小地图');
+  const dataEdgesBtn = node('button', { type: 'button', class: 'wf-dock-btn', 'aria-pressed': 'false',
+    title: '显示或隐藏跨步骤的补充数据连线', onclick: () => {
+      showDataEdges = !showDataEdges;
+      selectedEdge = null;
+      drawEdges();
+    } }, '补充连线');
 
   const nodeName = item => item.name || nodeAgent(item)?.name || 'Agent 节点';
   const toolOf = id => (studioData().tools ?? []).find(tool => tool.id === id);
@@ -1287,6 +1293,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     graph.nodes.length = 0;
     graph.nodes.push(...snap.nodes);
     graph.edges = snap.edges;
+    selectedEdge = null;
     if (selected && !nodes.some(n => n.id === selected)) selected = nodes[0]?.id;
     connectFrom = null;
     closeQuickMenu();
@@ -1324,7 +1331,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     drawMinimap();
   }
   function setZoom(next, clientX, clientY) {
-    const clamped = Math.max(0.45, Math.min(1.6, Math.round(next * 100) / 100));
+    const clamped = Math.max(0.25, Math.min(1.6, Math.round(next * 100) / 100));
     if (typeof stage.getBoundingClientRect === 'function') {
       const rect = stage.getBoundingClientRect();
       const cx = (clientX ?? rect.left + rect.width / 2) - rect.left;
@@ -1349,7 +1356,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     const pad = 64;
     const spanX = Math.max(240, maxX - minX + pad * 2);
     const spanY = Math.max(180, maxY - minY + pad * 2);
-    vp.zoom = Math.max(0.55, Math.min(1.12, Math.round(Math.min(rect.width / spanX, (rect.height - 56) / spanY) * 100) / 100));
+    vp.zoom = Math.max(0.25, Math.min(1.12, Math.floor(Math.min(rect.width / spanX, (rect.height - 56) / spanY) * 100) / 100));
     vp.x = Math.round((rect.width - (maxX - minX) * vp.zoom) / 2 - minX * vp.zoom);
     vp.y = Math.round(((rect.height - 48) - (maxY - minY) * vp.zoom) / 2 - minY * vp.zoom);
     applyViewport();
@@ -1365,8 +1372,35 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
   function bezierPath(x1, y1, x2, y2) {
     const dx = Math.abs(x2 - x1);
-    const bend = Math.max(54, Math.min(180, dx * 0.48));
+    const bend = x2 >= x1 ? Math.min(180, dx * 0.48) : Math.max(54, Math.min(180, dx * 0.48));
     return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`;
+  }
+
+  function supplementalEdges() {
+    const outgoing = new Map(nodes.map(item => [item.id, []]));
+    for (const edge of graph.edges) outgoing.get(edge.from)?.push(edge);
+    return graph.edges.filter(edge => {
+      if (edge.require?.length) return false;
+      const queue = (outgoing.get(edge.from) ?? []).filter(other => other !== edge).map(other => other.to);
+      const visited = new Set(queue);
+      for (const id of queue) {
+        if (id === edge.to) return true;
+        for (const other of outgoing.get(id) ?? []) if (!visited.has(other.to)) {
+          visited.add(other.to);
+          queue.push(other.to);
+        }
+      }
+      return false;
+    });
+  }
+
+  function edgeRoute(src, dst, lane) {
+    const x1 = src.x + NODE_W, y1 = src.y + PORT_Y, x2 = dst.x, y2 = dst.y + PORT_Y;
+    const midX = Math.round((x1 + x2) / 2);
+    if (lane === undefined || x2 - x1 < 48) {
+      return { d: bezierPath(x1, y1, x2, y2), x: midX, y: Math.round((y1 + y2) / 2) };
+    }
+    return { d: `M ${x1} ${y1} H ${x1 + 18} V ${lane} H ${x2 - 18} V ${y2} H ${x2}`, x: midX, y: lane };
   }
 
   function drawEdges() {
@@ -1374,6 +1408,13 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     const maxH = Math.max(760, ...nodes.map(n => n.y + NODE_H + 240));
     const byNode = new Map(nodes.map(n => [n.id, n]));
     const controls = [];
+    const supplemental = supplementalEdges();
+    const lanes = new Map(supplemental.map((edge, index) => [edge, index]));
+    const topLane = Math.min(...nodes.map(n => n.y)) - 32;
+    const bottomLane = Math.max(...nodes.map(n => n.y + NODE_H)) + 64;
+    dataEdgesBtn.hidden = supplemental.length === 0;
+    dataEdgesBtn.setAttribute('aria-pressed', String(showDataEdges && supplemental.length > 0));
+    dataEdgesBtn.classList.toggle('is-active', showDataEdges && supplemental.length > 0);
 
     if (typeof document.createElementNS === 'function' && edgeSvg.tagName?.toLowerCase() === 'svg') {
       edgeSvg.setAttribute('width', String(maxW));
@@ -1389,42 +1430,63 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       defs.append(markerNormal, markerActive, markerDone);
       const parts = [defs];
 
-      for (const edge of graph.edges) {
+      const visibleEdges = graph.edges.filter(edge => !lanes.has(edge) || showDataEdges);
+      for (const edge of visibleEdges) {
         const src = byNode.get(edge.from), dst = byNode.get(edge.to);
         if (!src || !dst) continue;
-        const x1 = src.x + NODE_W, y1 = src.y + PORT_Y, x2 = dst.x, y2 = dst.y + PORT_Y;
+        const index = lanes.get(edge);
+        const lane = index === undefined ? undefined
+          : topLane - index * 18 >= 16 ? topLane - index * 18 : bottomLane + index * 18;
+        const route = edgeRoute(src, dst, lane);
         const srcState = nodeRunStates.get(src.id)?.state;
         const dstState = nodeRunStates.get(dst.id)?.state;
-        const isFlowing = activeRun || srcState === 'running' || dstState === 'running';
-        const isDone = !isFlowing && srcState === 'finished' && dstState === 'finished';
-        const isSelectedEdge = selected === edge.from || selected === edge.to;
-        const d = bezierPath(x1, y1, x2, y2);
+        const isFlowing = dstState === 'running' && srcState === 'finished';
+        const isDone = srcState === 'finished' && dstState === 'finished';
+        const isSelectedEdge = selectedEdge === edge;
         const marker = isFlowing || isSelectedEdge ? 'url(#wf-arrow-active)' : isDone ? 'url(#wf-arrow-done)' : 'url(#wf-arrow)';
         parts.push(svgEl('path', {
-          d,
+          d: route.d,
           class: 'wf-edge-path' + (isFlowing ? ' is-flowing' : isDone ? ' is-done' : '') + (isSelectedEdge ? ' is-highlight' : ''),
+          'aria-hidden': 'true',
+          'data-supplemental': index === undefined ? undefined : 'true',
           'marker-end': marker
         }));
-        const mx = Math.round((x1 + x2) / 2), my = Math.round((y1 + y2) / 2);
+        const openEdge = () => {
+          selectedEdge = selectedEdge === edge ? null : edge;
+          drawEdges();
+          edgeControls.querySelector?.('.wf-edge-pill')?.focus?.();
+        };
+        const hit = svgEl('path', { d: route.d, class: 'wf-edge-hit', role: 'button', tabindex: 0,
+          'aria-pressed': String(isSelectedEdge), 'aria-label': nodeName(src) + ' → ' + nodeName(dst),
+          'data-edge-from': edge.from, 'data-edge-to': edge.to });
+        hit.addEventListener('click', openEdge);
+        hit.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          openEdge();
+        });
+        parts.push(hit);
+        if (!isSelectedEdge) continue;
         const bindLabel = edge.bindings?.length
           ? edge.bindings.map(b => (b.output === 'output' ? 'output' : b.output) + '→' + (b.input || '?')).join(', ')
           : '';
-        const wrap = node('div', { class: 'wf-edge-mid' + (bindLabel ? ' has-binding' : '') + (isSelectedEdge ? ' is-visible' : '') },
-          bindLabel && node('button', {
-            type: 'button', class: 'wf-edge-pill', title: '点击编辑字段映射：' + bindLabel,
+        const wrap = node('div', { class: 'wf-edge-mid' },
+          node('button', {
+            type: 'button', class: 'wf-edge-pill', title: bindLabel || '查看上游输入和运行条件',
             onclick: event => { event?.stopPropagation?.(); openNode(dst, true); }
-          }, bindLabel.length > 26 ? bindLabel.slice(0, 25) + '…' : bindLabel),
+          }, '连线设置'),
           node('button', {
             type: 'button', class: 'wf-edge-del', title: '断开连线', 'aria-label': '断开 ' + nodeName(src) + ' 到 ' + nodeName(dst) + ' 的连线',
             onclick: event => {
               event?.stopPropagation?.();
               pushSnapshot();
               graph.edges = graph.edges.filter(item => item !== edge);
+              selectedEdge = null;
               markDirty(); renderGraph();
             }
           }, '×'));
-        wrap.style.left = mx + 'px';
-        wrap.style.top = my + 'px';
+        wrap.style.left = route.x + 'px';
+        wrap.style.top = route.y - 20 + 'px';
         controls.push(wrap);
       }
 
@@ -1706,6 +1768,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     connectNodes(connectFrom, item.id);
   }
   function openNode(item, editing = false) {
+    selectedEdge = null;
     selected = item.id;
     renderGraph();
     cards.querySelector('[data-graph-id="' + item.id + '"]')?.focus();
@@ -1968,6 +2031,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     if (event.button !== 0) return;
     if (event.target === stage || event.target === plane || event.target === edgeSvg) {
       closeQuickMenu();
+      if (selectedEdge) { selectedEdge = null; drawEdges(); }
       dragPan = { id: event.pointerId, startX: event.clientX, startY: event.clientY, origX: vp.x, origY: vp.y };
       stage.classList?.toggle?.('is-panning', true);
       stage.setPointerCapture?.(event.pointerId);
@@ -2385,7 +2449,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     node('button', { type: 'button', class: 'wf-dock-btn', title: '自适应居中', onclick: fitView }, '居中'),
     node('button', { type: 'button', class: 'wf-dock-btn is-accent', title: '按上下游依赖自动整齐排版', onclick: autoLayout }, '自动排版'),
     node('span', { class: 'wf-dock-sep', 'aria-hidden': 'true' }),
-    undoBtn, redoBtn, minimapBtn);
+    undoBtn, redoBtn, dataEdgesBtn, minimapBtn);
 
   const onGraphKeydown = event => {
     if (!workflowDialog.open || !model.editingGraph || dialog.open) return;
@@ -2397,6 +2461,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     } else if (event.key === 'Escape' && quickMenuOpen) {
       event.preventDefault();
       closeQuickMenu();
+    } else if (event.key === 'Escape' && selectedEdge) {
+      selectedEdge = null;
+      drawEdges();
     }
   };
   document.addEventListener?.('keydown', onGraphKeydown);
