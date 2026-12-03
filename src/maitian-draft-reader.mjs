@@ -34,7 +34,7 @@ function draftRow(prefix, open) {
   return { matches: 1, previewLength: [...row.innerText].length };
 }
 
-export async function readMaitianXDraft({ account, manuscript }) {
+export async function readMaitianXDraft({ account, manuscript, imageCount = 0 }) {
   const load = name => import(new URL(name, source));
   const [{ sharedXRoute }, { connectDedicatedBrowser, editorView }, { withOwnedXPage }, { visibleXIdentity }] =
     await Promise.all(['x-shared-routes.mjs','x-draft-editor.mjs','x-shared-browser.mjs','l1-x-dom.mjs'].map(load));
@@ -67,8 +67,8 @@ export async function readMaitianXDraft({ account, manuscript }) {
       await waitFor(() => identity('https://x.com/compose/post'), '重开草稿后的账号或页面未核实');
       const view = await waitFor(async () => {
         const state = await page.evaluate(editorView, '[data-testid="tweetTextarea_0"]',
-          'input[type="file"][data-testid="fileInput"]', null, manuscript, 0);
-        return state?.ready && state.textMatches === true && state.imageCount === 0 && state;
+          'input[type="file"][data-testid="fileInput"]', null, manuscript, imageCount);
+        return state?.ready && state.textMatches === true && state.imageCount === imageCount && state;
       }, '重开草稿后的正文或附件与麦田稿件不符');
       return { account, textMatches: view.textMatches, imageCount: view.imageCount,
         previewLength: candidate.previewLength, checkedAt: new Date().toISOString() };

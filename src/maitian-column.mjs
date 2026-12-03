@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { readMaitianXDraft } from './maitian-draft-reader.mjs';
 
 const policyFile = fileURLToPath(new URL('../.local/maitian-columns.json', import.meta.url));
 const origin = 'http://127.0.0.1:8787';
@@ -22,7 +23,7 @@ async function api(route, body) {
 
 // Only the native scheduler supplies placement.schedule. None of the publishing
 // authority (account, mode, time, destination directory) comes from model output.
-export async function deliverColumn({ inputs, placement, runId, policies, request = api, now = Date.now, pause = delay }) {
+export async function deliverColumn({ inputs, placement, runId, policies, request = api, readDraft = readMaitianXDraft, now = Date.now, pause = delay }) {
   const { submission: s, decision } = inputs ?? {};
   if (decision !== 'approved') throw Error('上游未核准，本次未投递');
   if (!s || typeof s !== 'object' || typeof s.title !== 'string' || !s.title.trim() || typeof s.content !== 'string' || !s.content.trim() ||
@@ -121,12 +122,20 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     x = edition((await request(route)).post);
     const r = x.record, e = r?.evidence, url = r?.url || e?.url || '';
     if (!saved.preparationId || x.preparationId !== saved.preparationId || r?.id !== saved.preparationId) throw Error('准备记录编号不符，沿原 ID 核查');
-    const draft = mode === 'draft' && x.state === 'draft_saved' && e?.savedAsDraft === true && e.submitted === false && e.imageCount === images.length;
+    let readback;
+    if (mode === 'draft' && x.state === 'unknown' && r.error === '草稿列表未读到唯一全文匹配的记录' &&
+      r.operations?.length === 1 && r.operations[0].kind === 'draft' && r.operations[0].state === 'unknown') {
+      // For this specific truncated-preview case the existing owned-page
+      // reader reopens the candidate. It never edits the draft or fills it again.
+      readback = await readDraft({account:p.handle,manuscript:s.content,imageCount:images.length});
+    }
+    const draft = mode === 'draft' && ((x.state === 'draft_saved' && e?.savedAsDraft === true && e.submitted === false && e.imageCount === images.length) ||
+      (readback?.account === p.handle && readback.textMatches === true && readback.imageCount === images.length));
     const published = mode === 'publish' && x.state === 'published' && e?.publicVerified === true && e.submitted === true &&
       new URL('https://x.com/' + p.handle + '/status/').href === url.replace(/\d+$/, '') && /\d+$/.test(url);
     if (draft || published) {
       const state = draft ? 'awaiting-user-review' : 'published';
-      saved.stage = state; saved.evidence = e; save(receipt, saved);
+      saved.stage = state; saved.evidence = readback ?? e; saved.maitianState = x.state; save(receipt, saved);
       journal(saved,state,{published,url:published ? url : null});
       return { text: (published ? '已发布：' + url : '已存草稿，等待审核。草稿箱入口 https://x.com/compose/post/unsent/drafts') +
         '\n麦田稿件：' + id + '\n\n' + s.content, fields:{ postId:id, state } };

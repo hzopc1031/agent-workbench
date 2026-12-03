@@ -77,6 +77,19 @@ test('未核对公开原帖不能登记为已发布', async t=>{
   const [item]=JSON.parse(readFileSync(f.history)).runs;
   assert.equal(item.status,'unknown'); assert.equal(item.maitianPostId,'P'); assert.notEqual(item.published,true);
 });
+test('草稿截断只读重开核验，仍只有一次 fill',async t=>{
+  const f=setup(t,'draft'); let reads=0;
+  const request=async(route,b)=>{
+    const v=await f.opts.request(route,b);
+    if(b?.type==='fill')Object.assign(v.post.editions.x,{state:'unknown',record:{id:'A',
+      error:'草稿列表未读到唯一全文匹配的记录',operations:[{kind:'draft',state:'unknown'}]}});
+    return v;
+  };
+  const result=await deliverColumn({...f.opts,request,readDraft:async ({account,manuscript,imageCount})=>{
+    reads++;assert.equal(manuscript,f.opts.inputs.submission.content);return {account,textMatches:true,imageCount};
+  }});
+  assert.equal(result.fields.state,'awaiting-user-review');assert.equal(reads,1);assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
+});
 test('建稿回执丢失后下一时段也不会重投同一来源', async t=>{
   const f=setup(t,'draft'),o=f.opts;
   const request=(route,b)=>{if(b?.type==='create')throw Error('建稿连接中断');return o.request(route,b);};

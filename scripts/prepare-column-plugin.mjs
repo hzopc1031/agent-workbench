@@ -7,7 +7,7 @@ const p=Object.values(JSON.parse(readFileSync(path.join(root,'.local/maitian-col
 if (!p.length || p.some(v=>!path.isAbsolute(v.jobs))) throw Error('先配置本机栏目及投递目录');
 const file='.local/editorial/plugin.json';
 const manifest={schemaVersion:1,id:'editorial',name:'麦田栏目交稿',version:'1.0.0',package:{root:'../..',files:[
-  file,'src/maitian-column.mjs','scripts/column-tool.mjs','.local/maitian-columns.json']},
+  file,'src/maitian-column.mjs','src/maitian-draft-reader.mjs','scripts/column-tool.mjs','.local/maitian-columns.json']},
   command:{program:process.execPath,args:['${packageRoot}/scripts/column-tool.mjs'],cwd:'${packageRoot}'},
   tools:[{id:'editorial.deliver',name:'麦田 · 栏目交稿',description:'按此工作流在本机登记的账号、栏目和定时权限投递并核验。手动画布只预览。',
     timeoutMs:300000,sideEffect:'external-write',inputs:[
@@ -15,7 +15,7 @@ const manifest={schemaVersion:1,id:'editorial',name:'麦田栏目交稿',version
       {name:'decision',type:'string',required:true,description:'经独立核验通过填 approved，未通过整步返回 nothing 或 blocked。'}],
     outputs:['state','postId'].map(name=>({name,type:'string',required:true})),
     permissions:{write:[...new Set(p.map(v=>v.jobs))],read:[...new Set(p.flatMap(v=>[v.jobs,v.activationFile,...v.checkFiles,...(v.weightModule?[v.weightModule]:[])]))],
-      network:{hosts:['127.0.0.1:8787']},spawn:[]}}]};
+      network:{hosts:['127.0.0.1:8787','127.0.0.1:9336','x.com']},spawn:[]}}]};
 mkdirSync(path.dirname(path.join(root,file)),{recursive:true});
 writeFileSync(path.join(root,file),JSON.stringify(manifest,null,2)+'\n');
 console.log(file);
