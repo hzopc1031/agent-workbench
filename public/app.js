@@ -824,11 +824,15 @@ function agentSchedulePreview(agent) {
   void api('/api/autoloop').then(snapshot => {
     if (!ruleVisible()) return;
     const rules = (snapshot.configuration?.rules ?? []).filter(rule => rule.botKind === 'agent' && rule.botId === agent.id);
-    const lines = (snapshot.state?.lines ?? []).filter(line => rules.some(rule => rule.name === line.name));
+    const lines = new Map((snapshot.state?.lines ?? []).map(line => [line.name, line]));
     const recent = snapshot.state?.runs?.find(run => rules.some(rule => rule.name === run.rule));
     ruleStatus.replaceChildren(node('div', { class: 'actions' }, showRules,
       !rules.length && badge('未绑定定时'), rules.length && badge(rules.length + ' 条规则')),
-    ...lines.map(line => text(line.name + (line.paused ? ' · 已暂停' : line.next ? ' · 下次运行 ' + date(line.next) : ' · 事件触发'))),
+    ...rules.map(rule => {
+      const line = lines.get(rule.name);
+      return text([rule.name, ruleTiming(rule.when, snapshot.configuration?.timezone),
+        line?.paused ? '已暂停' : line?.next && '下次运行 ' + date(line.next)].filter(Boolean).join(' · '));
+    }),
     recent ? row(flex(text('最近一次自动化'), badge(autoRunState[recent.state] ?? recent.state)),
       text(recent.summary || recent.error || date(recent.createdAt)),
       !studioData().canChatBots && linkButton('查看轮次', () => autoloopWhy(recent.id)))
@@ -875,7 +879,7 @@ function eggResultCard(result) {
     node('header', { class: 'egg-result-head' },
       badge(kind, 'studio-type studio-type-' + (result.kind === 'workflow' ? 'workflow' : 'agent')),
       node('strong', {}, project.name),
-      result.automation?.when?.cron && badge(result.automation.when.cron, 'dim')),
+      result.automation?.when?.cron && badge(ruleTiming(result.automation.when, studioData().scheduleTimezone), 'dim')),
     nodes.length > 0 && node('p', { class: 'muted egg-result-summary' }, nodes.length + ' 个节点 · ' + nodes.map(item => item.name).join(' → ')),
     node('details', { class: 'egg-result-config' }, node('summary', {}, '查看配置'),
       nodes.length > 0 && node('ol', { class: 'egg-result-nodes' }, ...nodes.map(item => node('li', {}, item.name))), config),
@@ -3084,7 +3088,7 @@ function renderStudioCard(card, startsNewRow) {
   node('span', { class: 'studio-card-body' }, card.body),
   node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), badge(card.type, 'dim'),
     card.model && badge(card.model),
-    card.rules?.length > 0 && badge(card.rules.length === 1 ? card.rules[0].when.cron ?? '事件触发' : card.rules.length + ' 条规则'),
+    card.rules?.length > 0 && badge(card.rules.length === 1 ? ruleTiming(card.rules[0].when, studioData().scheduleTimezone) : card.rules.length + ' 条规则', 'studio-schedule'),
     pinned && node('span', { class: 'badge studio-pin-state' }, '已置顶')),
   node('span', { class: 'studio-card-foot' },
     node('span', { class: 'studio-card-meta' }, [card.at && date(card.at), card.note].filter(Boolean).join(' · ')),
@@ -3104,7 +3108,7 @@ async function deleteStudioCard(card) {
   const info = [
     node('div', { class: 'stack delete-impact' },
       impact.rules.length
-        ? [node('h4', {}, '将同时删除以下定时规则：'), impact.rules.map(rule => text(rule.name + ' · ' + (rule.when?.cron ?? (rule.when?.types ?? []).join('、'))))]
+        ? [node('h4', {}, '将同时删除以下定时规则：'), impact.rules.map(rule => text(rule.name + ' · ' + ruleTiming(rule.when, studioData().scheduleTimezone)))]
         : [node('h4', {}, 'Autoloop 定时规则'), text('没有绑定规则')],
       node('h4', {}, '引用它的工作流'),
       impact.workflows.length ? impact.workflows.map(item => text('「' + item.name + '」')) : text(card.botKind === 'agent' ? '没有工作流引用' : '不适用'),
@@ -3414,27 +3418,53 @@ async function loadAutoloop() {
 }
 
 function describeCron(expr) {
-  const textExpr = String(expr ?? '').trim();
-  const presets = {
-    '0 * * * *': '每小时整点执行（北京时间）',
-    '*/30 * * * *': '每隔 30 分钟执行（北京时间）',
-    '*/15 * * * *': '每隔 15 分钟执行（北京时间）',
-    '0 9 * * *': '每天 09:00 执行（北京时间）',
-    '0 21 * * *': '每天 21:00 执行（北京时间）',
-    '0 9 * * 1-5': '工作日（周一至周五）09:00 执行（北京时间）',
-    '0 9 * * 1': '每周一 09:00 执行（北京时间）'
-  };
-  if (presets[textExpr]) return presets[textExpr];
-  const parts = textExpr.split(/\s+/);
-  if (parts.length !== 5) return '标准 5 段 Cron：分 时 日 月 周（北京时间）';
-  const [m, h, dom, mon, dow] = parts;
-  if (/^\d+$/.test(m) && /^\d+$/.test(h) && dom === '*' && mon === '*') {
-    const timeStr = h.padStart(2, '0') + ':' + m.padStart(2, '0');
-    if (dow === '*') return '每天 ' + timeStr + ' 执行（北京时间）';
-    if (dow === '1-5') return '工作日（周一至周五）' + timeStr + ' 执行（北京时间）';
-    return '按周计划（周 ' + dow + '）' + timeStr + ' 执行（北京时间）';
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return null;
+  const [minute, hour, day, month, weekday] = parts;
+  let period;
+  if (month === '*' && day === '*') {
+    if (weekday === '*') period = '每天';
+    else if (weekday === '1-5') period = '周一至周五';
+    else if (/^[0-7](,[0-7])*$/.test(weekday)) {
+      period = '每' + [...new Set(weekday.split(',').map(d => '周' + '日一二三四五六日'[d]))].join('、');
+    }
+  } else if (weekday === '*' && /^\d+$/.test(day) && +day >= 1 && +day <= 31) {
+    if (month === '*') period = '每月 ' + Number(day) + ' 日';
+    else if (/^\d+$/.test(month) && +month >= 1 && +month <= 12) period = '每年 ' + Number(month) + ' 月 ' + Number(day) + ' 日';
   }
-  return '自定义 5 段 Cron 计划（北京时间）';
+  if (!period) return null;
+  if (hour === '*') {
+    let frequency;
+    if (minute === '*') frequency = '每分钟一次';
+    else if (/^\d+$/.test(minute) && +minute < 60) frequency = +minute === 0 ? '每小时整点' : '每小时第 ' + Number(minute) + ' 分钟';
+    else {
+      const step = minute.match(/^\*\/(\d+)$/);
+      if (!step || +step[1] < 1 || +step[1] > 59) return null;
+      const n = Number(step[1]);
+      frequency = 60 % n === 0 ? '每 ' + n + ' 分钟一次'
+        : '每小时的 ' + Array.from({ length: Math.ceil(60 / n) }, (_, i) => i * n).join('、') + ' 分';
+    }
+    return period === '每天' ? frequency : period + '，' + frequency;
+  }
+  if (!/^\d+$/.test(minute) || +minute >= 60) return null;
+  const at = h => String(Number(h)).padStart(2, '0') + ':' + String(Number(minute)).padStart(2, '0');
+  if (/^\d+(,\d+)*$/.test(hour)) {
+    const hours = [...new Set(hour.split(',').map(Number))].sort((a, b) => a - b);
+    if (hours.at(-1) <= 23) return period + ' ' + hours.map(at).join('、');
+  }
+  const range = hour.match(/^(?:(\d+)-(\d+)|\*)(?:\/(\d+))?$/);
+  if (!range) return null;
+  const start = Number(range[1] ?? 0), end = Number(range[2] ?? 23), step = Number(range[3] ?? 1);
+  if (end > 23 || start > end || step < 1) return null;
+  const last = start + Math.floor((end - start) / step) * step;
+  if (last === start) return period + ' ' + at(start);
+  return period + ' ' + at(start) + '–' + at(last) + '，' + (step === 1 ? '每小时一次' : '每 ' + step + ' 小时一次');
+}
+
+function ruleTiming(when, timezone) {
+  if (!when?.cron) return ['事件触发', when?.types?.join('、')].filter(Boolean).join(' · ');
+  const zoneLabel = timezone === 'Asia/Shanghai' ? '北京时间' : timezone;
+  return (describeCron(when.cron) ?? '自定义定时（' + when.cron + '）') + (zoneLabel ? '（' + zoneLabel + '）' : '');
 }
 
 function editAutoRule(rule, preset) {
@@ -3450,24 +3480,29 @@ function editAutoRule(rule, preset) {
   const trigger = select([['cron', '定时'], ['event', '事件']], rule?.when?.source ? 'event' : 'cron', { name: 'trigger' });
   const cron = input('cron', { maxlength: 80, placeholder: '0 * * * *' });
   cron.value = rule?.when?.cron ?? '0 * * * *';
-  const cronHint = text(describeCron(cron.value));
-  cron.addEventListener('input', () => { cronHint.textContent = describeCron(cron.value); });
+  const cronHint = node('p', { class: 'schedule-preview', 'aria-live': 'polite' });
+  function updatePreview() {
+    cronHint.textContent = cron.value.trim() ? ruleTiming({ cron: cron.value }, configuration?.timezone) : '请输入运行时间';
+  }
+  updatePreview();
+  cron.addEventListener('input', updatePreview);
   const cronPresets = [
     ['每小时', '0 * * * *'], ['每天 09:00', '0 9 * * *'], ['每天 21:00', '0 21 * * *'],
-    ['工作日 09:00', '0 9 * * 1-5'], ['每周一 09:00', '0 9 * * 1'], ['每 30 分钟', '*/30 * * * *']
+    ['周一至周五 09:00', '0 9 * * 1-5'], ['每周一 09:00', '0 9 * * 1'], ['每 30 分钟', '*/30 * * * *'],
+    ['08:00–20:00 每 2 小时', '0 8-20/2 * * *']
   ];
   const sources = configuration?.sources ?? ['local'];
   const source = select(sources.map(id => [id, id === 'local' ? '工作台' : id]), rule?.when?.source ?? 'local', { name: 'source' });
   const types = input('types', { placeholder: '例如 topic.new 或 topic.*' });
   types.value = rule?.when?.types?.join(', ') ?? '';
   const cronField = node('div', { class: 'stack cron-group' },
-    field('Cron 表达式', cron),
     cronHint,
     node('div', { class: 'query-examples', 'aria-label': '常用定时预设' },
       cronPresets.map(([label, expr]) => node('button', { type: 'button', class: 'chip', onclick: () => {
         cron.value = expr;
-        cronHint.textContent = describeCron(expr);
-      } }, label))));
+        updatePreview();
+      } }, label))),
+    node('details', {}, node('summary', {}, '自定义时间（Cron）'), field('Cron 表达式', cron)));
   const eventFields = node('div', { class: 'stack' }, field('事件来源', source), field('事件类型，多个用逗号分隔', types));
   function updateTrigger() {
     cronField.hidden = trigger.value !== 'cron';
@@ -3527,7 +3562,7 @@ async function botRulesDialog(kind, bot) {
         const line = lines.get(rule.name);
         const recent = snapshot.state?.runs?.find(run => run.rule === rule.name);
         return row(flex(node('h3', {}, rule.name), badge(line?.paused ? '已暂停' : line ? '已加载' : '已保存')),
-          text(rule.when.cron ?? rule.when.types.join('、')),
+          text(ruleTiming(rule.when, snapshot.configuration?.timezone)),
           line?.next && text('下次运行 ' + date(line.next)),
           recent && text('上次运行 · ' + (autoRunState[recent.state] ?? recent.state) + ' · ' + date(recent.createdAt)),
           node('div', { class: 'actions' }, button('编辑规则', () => editAutoRule(rule, kind + '/' + bot.id)),
@@ -3641,8 +3676,10 @@ function autoloopPage() {
   const rules = allNames.map(name => {
     const rule = byName.get(name), line = linesByName.get(name);
     const bot = [...studioData().agents, ...studioData().workflows].find(item => item.id === rule?.botId);
-    const cronExpr = rule?.when?.cron ?? line?.every;
-    const triggerText = cronExpr ? cronExpr + ' · ' + describeCron(cronExpr) : (rule?.when?.types ?? line?.types ?? []).join(', ');
+    const zone = configuration?.timezone ?? state?.timezone;
+    const triggerText = rule ? ruleTiming(rule.when, zone)
+      : line?.every && !/^[\d*/,-]/.test(line.every) ? line.every
+      : ruleTiming({ cron: line?.every, types: line?.types }, zone);
     const actions = [rule?.botId && button('编辑', () => editAutoRule(rule)),
       line && button('历史', () => autoloopHistory(name)),
       online && line && button(line.paused ? '恢复' : '暂停', () => autocontrol('rule', line.paused ? 'resume' : 'pause', name, name)),

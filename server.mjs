@@ -160,10 +160,12 @@ export async function application({
       used.push({ kind: 'workflow', id: workflow.id, name: workflow.name, node: agent.name ?? agent.id, toolId: agent.execution.toolId });
     return used;
   } });
-  function botRules() {
+  function studioSchedule() {
     try {
-      return autoloop.definitions().rules.filter(rule => rule.botId).map(({ name, botKind, botId, when }) => ({ name, botKind, botId, when }));
-    } catch { return []; }
+      const { rules, timezone } = autoloop.definitions();
+      return { scheduleTimezone: timezone, botRules: rules.filter(rule => rule.botId)
+        .map(({ name, botKind, botId, when }) => ({ name, botKind, botId, when })) };
+    } catch { return { botRules: [] }; }
   }
   function moveAgentIntoNode(input) {
     const workflowId = value(input, 'workflowId', 80), nodeId = value(input, 'nodeId', 80);
@@ -188,7 +190,7 @@ export async function application({
   }
   const data = () => ({
     projects: store.projects(), sources: store.sources(), tasks: store.tasks(), reports: store.reportGroups(),
-    queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), botRules: botRules(), canChatBots: true,
+    queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), ...studioSchedule(), canChatBots: true,
       canEditWorkflowGraph: true, canInspectWorkflowNodes: true, canViewWorkflowNodeHistory: true, canRunWorkflows: true,
       canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools(),
       defaultCli: store.defaultAgentCli(), canConfigureSkills: true },

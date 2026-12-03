@@ -966,6 +966,7 @@ label.check input, .checkline input {
   overflow: hidden;
 }
 .studio-card-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.studio-card-tags .studio-schedule { max-width: 100%; overflow-wrap: anywhere; }
 .studio-card-foot {
   min-height: 18px;
   font-size: 12px;
@@ -2188,6 +2189,7 @@ button.kpi-card:hover { border-color: var(--line-strong); transform: translateY(
 .filter-search { flex: 1 1 220px; min-width: 170px; }
 .filter-search.wide { max-width: 460px; }
 .cron-group { gap: 8px; }
+.schedule-preview { margin: 0; font-weight: 600; }
 .cron-group .query-examples { margin-top: 0; }
 
 .report-meta-strip { display: flex; flex-wrap: wrap; gap: 6px; }

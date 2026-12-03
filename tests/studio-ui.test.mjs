@@ -75,8 +75,10 @@ test('studio separates created workflows from global Agents and opens each refer
   const recentWorkflow = { ...workflow, id: 'w2', name: '巡查', updated_at: '2026-11-30T12:02:00Z' };
   const cliChoices = [{ id: 'codex', label: 'Codex CLI', available: true, executable: 'D:/Tools/codex.exe' },
     { id: 'dsh', label: 'DSH CLI', available: true }];
+  const scheduled = { botKind: 'workflow', botId: 'w1', name: '白天巡查', when: { cron: '0 8-20/2 * * *' } };
   const desk = { projects, sources, tasks: [], reports: [], queries: [history], dispatches: [],
-    studio: { canRunAgents: true, canViewEggHistory: true, agents: [globalNode, egg], workflows: [workflow, recentWorkflow] },
+    studio: { canRunAgents: true, canViewEggHistory: true, agents: [globalNode, egg], workflows: [workflow, recentWorkflow],
+      scheduleTimezone: 'Asia/Shanghai', botRules: [scheduled] },
     egg: { cli: 'codex', choices: cliChoices } };
   const requests = [];
   const eggTurns = [];
@@ -232,6 +234,26 @@ test('studio separates created workflows from global Agents and opens each refer
   };
   const closeFlowEditor = () => { if (by('#dialog').open) by('#dialog').close(); by('#workflow-dialog').close(); };
   const firstRegular = () => by('.after-pinned')?.findAll('button')[0].getAttribute('data-studio-id');
+  const scheduleBadge = () => by('[data-studio-id="w1"]').findAll('.studio-schedule')[0].textContent;
+  assert.equal(scheduleBadge(), '每天 08:00–20:00，每 2 小时一次（北京时间）');
+  for (const [cron, expected] of [
+    ['30 8-19/3 * * 1-5', '周一至周五 08:30–17:30，每 3 小时一次'],
+    ['0 8-10 * * *', '每天 08:00–10:00，每小时一次'],
+    ['5 9,17 * * 0,7', '每周日 09:05、17:05'],
+    ['*/30 * * * *', '每 30 分钟一次'],
+    ['*/25 * * * *', '每小时的 0、25、50 分'],
+    ['5 7 1 * *', '每月 1 日 07:05'],
+    ['0 0 1 * 1', '自定义定时（0 0 1 * 1）']
+  ]) {
+    scheduled.when = { cron };
+    listeners.get('hashchange')();
+    assert.equal(scheduleBadge(), expected + '（北京时间）');
+  }
+  scheduled.when = { source: 'local', types: ['topic.new'] };
+  listeners.get('hashchange')();
+  assert.equal(scheduleBadge(), '事件触发 · topic.new');
+  scheduled.when = { cron: '0 8-20/2 * * *' };
+  listeners.get('hashchange')();
   const allGallery = by('#studio-gallery');
   // One open button per card, plus 删除 on every card except the built-in Egg Bot.
   assert.ok(allGallery.findAll('.studio-card').every(card => card.findAll('.studio-card-open').length === 1));
