@@ -61,6 +61,17 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   const accountId = accounts[0].id;
   const actor = { runtime:'other', name:'Agent 工作台', sessionId:runId, basis:'declared' };
   const note = p.slotPrefix + slot + ' | Agent 工作台';
+  function journal(record, status, extra = {}) {
+    const h = read(historyFile);
+    const previous = h.runs.find(v => v.runKey === runKey);
+    if (previous && (previous.deliveryNote !== note || previous.textSha256 !== digest ||
+      (previous.maitianPostId && previous.maitianPostId !== record.postId))) throw Error('原台账的运行键已被其他稿件占用，未覆盖');
+    const entry = { runKey, status, deliveryNote:note, account:p.handle, column:p.column, title:s.title, author:s.author,
+      sourceUrl:s.sourceUrls[0],sourceAliases:s.sourceUrls,textSha256:digest, mode, maitianPostId:record.postId ?? null,
+      maitianPreparationId:record.preparationId ?? null, ...extra };
+    if (previous) Object.assign(previous,entry); else h.runs.push(entry);
+    save(historyFile,h);
+  }
   let saved;
   try { saved = read(receipt); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (saved && (saved.digest !== digest || saved.mode !== mode || saved.runKey !== runKey)) throw Error('本时段已有另一份交稿记录，不重复提交');
@@ -76,10 +87,13 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     mkdirSync(folder, { recursive:true });
     saved = { runKey, digest, mode, at, actor, accountId, submission:s, stage:'creating' };
     save(receipt, saved, true);
+    // Reserve the source in the existing cross-slot history before a request
+    // can escape. An ambiguous create/fill must also block a later slot.
+    journal(saved,'pending-create');
     const made = await request('posts', { type:'create', column:p.column, accountId, note, actor, scheduledAt:new Date(now()+600000).toISOString(),
       input:{ title:s.title, content:s.content, images } });
     if (!made.post?.id) throw Error('建稿结果未知，保留原时段不重建');
-    saved.postId = made.post.id; saved.stage = 'created'; save(receipt, saved);
+    saved.postId = made.post.id; saved.stage = 'created'; save(receipt, saved); journal(saved,'prepared');
   }
   if (!saved.postId) throw Error('原建稿结果未知，请按运行键核对麦田，不重建');
   const id = saved.postId, route = 'posts/record?id=' + encodeURIComponent(id);
@@ -99,7 +113,9 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     if (read(p.activationFile).active !== true) throw Error('交付前栏目已停用，没有发送');
     save(receipt + '.intent', { id, mode }, true);
     saved.preparationId = x.preparationId; saved.stage = 'dispatched'; save(receipt, saved);
-    await request('posts', { type:'fill', platform:'x', id, mode, actor, accountId });
+    journal(saved,'awaiting-receipt');
+    try { await request('posts', { type:'fill', platform:'x', id, mode, actor, accountId }); }
+    catch (error) { journal(saved,'unknown'); throw error; }
   }
   for (let i = 0; i < 100; i++) {
     x = edition((await request(route)).post);
@@ -110,16 +126,14 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
       new URL('https://x.com/' + p.handle + '/status/').href === url.replace(/\d+$/, '') && /\d+$/.test(url);
     if (draft || published) {
       const state = draft ? 'awaiting-user-review' : 'published';
-      const item = { runKey, status:state, account:p.handle, column:p.column, title:s.title, author:s.author, sourceUrl:s.sourceUrls[0],
-        sourceAliases:s.sourceUrls, textSha256:digest, maitianPostId:id, maitianPreparationId:r.id, mode, published, url:published ? url : null };
       saved.stage = state; saved.evidence = e; save(receipt, saved);
-      const history = read(historyFile), previous = history.runs.find(v => v.runKey === runKey);
-      if (previous && previous.maitianPostId !== id) throw Error('原台账的运行键已被其他稿件占用，未覆盖');
-      if (!previous) { history.runs.push(item); save(historyFile, history); }
+      journal(saved,state,{published,url:published ? url : null});
       return { text: (published ? '已发布：' + url : '已存草稿，等待审核。草稿箱入口 https://x.com/compose/post/unsent/drafts') +
         '\n麦田稿件：' + id + '\n\n' + s.content, fields:{ postId:id, state } };
     }
-    if (!['running','prepared','checked'].includes(x.state)) throw Error('麦田状态 ' + x.state + '，未核实成功；仅核对原稿 ' + id);
+    if (!['running','prepared','checked'].includes(x.state)) {
+      journal(saved,'unknown',{maitianState:x.state}); throw Error('麦田状态 ' + x.state + '，未核实成功；仅核对原稿 ' + id);
+    }
     await pause(2000);
   }
   throw Error('麦田尚未返回可核实结果，仅核对原稿 ' + id);

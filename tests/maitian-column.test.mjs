@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { deliverColumn } from '../src/maitian-column.mjs';
@@ -74,5 +74,13 @@ test('未核对公开原帖不能登记为已发布', async t=>{
     return v;
   };
   await assert.rejects(deliverColumn({...f.opts,request}),/未核实成功/);
-  assert.deepEqual(JSON.parse(readFileSync(f.history)).runs,[]);
+  const [item]=JSON.parse(readFileSync(f.history)).runs;
+  assert.equal(item.status,'unknown'); assert.equal(item.maitianPostId,'P'); assert.notEqual(item.published,true);
+});
+test('建稿回执丢失后下一时段也不会重投同一来源', async t=>{
+  const f=setup(t,'draft'),o=f.opts;
+  const request=(route,b)=>{if(b?.type==='create')throw Error('建稿连接中断');return o.request(route,b);};
+  await assert.rejects(deliverColumn({...o,request}),/连接中断/);
+  o.placement.schedule.at='2026-06-02T08:00:00.000Z'; o.now=()=>Date.parse(o.placement.schedule.at);
+  await assert.rejects(deliverColumn(o),/历史/); assert.equal(f.writes.length,0);
 });
