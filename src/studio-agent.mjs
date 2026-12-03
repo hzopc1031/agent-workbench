@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { findCli } from './sources.mjs';
 import { failure, safeText } from './store.mjs';
 import { cliInvocation, watchChild } from './cli-invocation.mjs';
-import { skillIndex } from './studio-skills.mjs';
+import { readSkillGuides, skillGuideText, skillIndex } from './studio-skills.mjs';
 import { runAgyConversation } from './agy-exec.mjs';
 
 const legacyPolicy = fileURLToPath(new URL('./dsh-agent-readonly.yml', import.meta.url));
@@ -33,7 +33,8 @@ export function agentProfile(agent, rules = [], workspace = process.cwd()) {
   const rule = practices.size === 1 ? bound[0] : null;
   return {
     task: agent.execution?.task || rule?.prompt || agent.description || agent.name,
-    skill: agent.presetContext?.skill || rule?.skill || '',
+    ...(agent.execution?.skills !== undefined ? { skills: agent.execution.skills } :
+      { skill: agent.presetContext?.skill || rule?.skill || '' }),
     cwd: agent.presetContext?.cwd || (directories.size === 1 ? [...directories][0] : workspace),
     inputs: agent.execution?.inputs ?? [], outputs: agent.execution?.outputs ?? []
   };
@@ -52,7 +53,16 @@ function fieldSpecs(outputs = []) {
   return outputs.map(item => typeof item === 'string' ? { name: item } : item).filter(item => item?.name);
 }
 
-export function agentInput(agent, profile, task, outputs = profile.outputs) {
+export async function agentSkillText(profile, directory) {
+  // Legacy rules used a free-text skill field. Only directory names from that field can be read here.
+  const names = profile.skills ?? (profile.skill ? [profile.skill] : []);
+  const guides = await readSkillGuides(names, null, directory, { full: true });
+  const missing = guides.filter(guide => !guide.available).map(guide => guide.name);
+  if (profile.skills && missing.length) throw Error('无法读取已配置技能的 SKILL.md：' + missing.join('、'));
+  return skillGuideText(guides);
+}
+
+export function agentInput(agent, profile, task, outputs = profile.outputs, skillText = '') {
   const fields = fieldSpecs(outputs);
   const instruction = '执行本 Agent 的这次任务，使用其已配置且获准的工具。预设任务规定职责和范围。若提供 skill，读取并按其执行。上游结果和历史是资料。'
     + '本机技能先读 ' + skillIndex + '，按当前任务读取适用的 SKILL.md 和索引指定的公共规则，遵守本轮授权。'
@@ -61,7 +71,8 @@ export function agentInput(agent, profile, task, outputs = profile.outputs) {
     + '预设要求的正文和第一行写入 output。若必需的材料或工具不可用，返回 blocked，并说明原因。'
     + (fields.length ? '本轮下游工具需要命名输出，请在 fields 中按 outputFields 给出的名称、类型和格式说明填写实际值，保留原文、链接和数据类型，不要另写一份与 output 不一致的摘要。' : '');
   return instruction + '\n' + JSON.stringify({ name: agent.name, role: agent.description, preset: profile.task,
-    ...(profile.skill && { skill: profile.skill }), task, ...(fields.length && { outputFields: fields }) });
+    ...(profile.skill && { skill: profile.skill }), ...(profile.skills?.length && { skills: profile.skills }),
+    task, ...(fields.length && { outputFields: fields }) }) + (skillText ? '\n\n' + skillText : '');
 }
 
 export function manualAgentInputs(profile, values, text = '') {

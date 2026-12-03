@@ -5,6 +5,13 @@ import path from 'node:path';
 const sharedDirectory = path.join(homedir(), '.dsh', 'skills');
 export const skillIndex = path.join(sharedDirectory, 'README.md');
 export const maxGuidesPerTurn = 3;
+const validName = name => typeof name === 'string' && /^[\w-]{1,100}$/.test(name) && !name.startsWith('_');
+
+export function validateSkillNames(names) {
+  if (!Array.isArray(names) || !names.every(validName) || new Set(names).size !== names.length)
+    throw Error('技能须使用不重复的目录名');
+  return [...names];
+}
 
 async function readGuide(root, name) {
   const relative = path.join(name, 'SKILL.md');
@@ -18,8 +25,7 @@ export async function skillCatalog(directory = sharedDirectory) {
     const root = await realpath(directory);
     await readFile(path.join(root, 'README.md'), 'utf8');
     const entries = await readdir(root, { withFileTypes: true });
-    const items = await Promise.all(entries.filter(entry => entry.isDirectory() && /^[\w-]+$/.test(entry.name)
-      && !entry.name.startsWith('_')).map(async ({ name }) => {
+    const items = await Promise.all(entries.filter(entry => entry.isDirectory() && validName(entry.name)).map(async ({ name }) => {
       try {
         const file = await readGuide(root, name);
         const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(file)?.[1];
@@ -33,18 +39,25 @@ export async function skillCatalog(directory = sharedDirectory) {
   } catch { return []; }
 }
 
-export async function readSkillGuides(names, catalog, directory = sharedDirectory) {
-  const known = new Set(catalog.map(item => item.name));
+export async function readSkillGuides(names, catalog, directory = sharedDirectory, { full = false } = {}) {
+  const known = catalog && new Set(catalog.map(item => item.name));
+  const selected = [...new Set(names)];
+  if (!selected.length) return [];
   const root = await realpath(directory).catch(() => null);
   const index = root && await readFile(path.join(root, 'README.md'), 'utf8').catch(() => null);
-  return Promise.all([...new Set(names)].slice(0, maxGuidesPerTurn).map(async name => {
-    if (!root || index == null || !known.has(name) || !/^[\w-]+$/.test(name)) return { name, available: false };
+  return Promise.all((full ? selected : selected.slice(0, maxGuidesPerTurn)).map(async name => {
+    if (!root || index == null || (known && !known.has(name)) || !validName(name)) return { name, available: false };
     try {
       const guide = await readGuide(root, name);
       const indexNotes = index.split(/\r?\n/).filter(line => line.includes('(' + name + '/') || line.includes('`' + name + '`'));
-      const clipped = guide.length > 12000;
+      const clipped = !full && guide.length > 12000;
       return { name, available: true, indexNotes: indexNotes.join('\n').slice(0, 2000), clipped,
         text: clipped ? guide.slice(0, 9000) + '\n[…节选…]\n' + guide.slice(-3000) : guide };
     } catch { return { name, available: false }; }
   }));
+}
+
+export function skillGuideText(guides = []) {
+  return guides.filter(guide => guide.available).map(guide =>
+    ['已配置技能 ' + guide.name + ' 的 SKILL.md', guide.indexNotes, guide.text].filter(Boolean).join('\n')).join('\n\n');
 }

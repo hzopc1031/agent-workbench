@@ -7,7 +7,8 @@ import { runAgyConversation } from './agy-exec.mjs';
 
 // The CLI reasons about metadata and answers chat. Only the bound workbench
 // tool has the ability to send a manuscript to another application.
-export async function toolText({ agent, cliDirectory, prompt, chat, sessionId, conversationDirectory, onInvocation }) {
+export async function toolText({ agent, cliDirectory, prompt, chat, sessionId, conversationDirectory, onInvocation, skillText }) {
+  if (skillText) prompt += '\n\n' + skillText;
   const directory = chat && conversationDirectory;
   const cwd = directory || await mkdtemp(path.join(tmpdir(), 'studio-tool-'));
   if (directory) await mkdir(directory, { recursive: true });

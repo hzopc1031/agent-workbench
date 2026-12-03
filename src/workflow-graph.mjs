@@ -1,5 +1,6 @@
 import { conditionHolds } from './egg-rules.mjs';
 import { studioTool } from './studio-tool-catalog.mjs';
+import { validateSkillNames } from './studio-skills.mjs';
 
 export const maxWorkflowNodes = 20;
 export const workflowEventPrefix = 'WORKFLOW_NODE ';
@@ -14,6 +15,7 @@ export function agentDefinition(value = {}, { allowUnavailableTool = false } = {
   if (!value || Array.isArray(value) || typeof value !== 'object') throw Error('Agent 执行配置无效');
   const task = value.task ?? '';
   if (typeof task !== 'string' || task.length > 8000) throw Error('预设任务最多 8000 字');
+  const base = { task: task.trim(), ...(value.skills !== undefined && { skills: validateSkillNames(value.skills) }) };
   function fields(list = []) {
     if (!Array.isArray(list) || list.length > 16 || new Set(list).size !== list.length) throw Error('最多允许 16 个不重复字段');
     return list.map(fieldName);
@@ -24,13 +26,13 @@ export function agentDefinition(value = {}, { allowUnavailableTool = false } = {
     catch (error) {
       // A stored Agent keeps loading when its plugin is disabled or changed; running it fails with the reason.
       if (!allowUnavailableTool || typeof value.toolId !== 'string') throw error;
-      return { task: task.trim(), toolId: value.toolId, inputs: fields(value.inputs), outputs: fields(value.outputs) };
+      return { ...base, toolId: value.toolId, inputs: fields(value.inputs), outputs: fields(value.outputs) };
     }
-    return { task: task.trim(), toolId: tool.id, inputs: [...tool.inputs], outputs: [...tool.outputs] };
+    return { ...base, toolId: tool.id, inputs: [...tool.inputs], outputs: [...tool.outputs] };
   }
   const outputs = fields(value.outputs);
   if (outputs.includes('output')) throw Error('output 已表示完整产物，请另取输出字段名');
-  return { task: task.trim(), inputs: fields(value.inputs), outputs };
+  return { ...base, inputs: fields(value.inputs), outputs };
 }
 
 export function workflowPosition(index) {
@@ -56,13 +58,13 @@ export function orderedWorkflow({ nodes, edges }) {
   return ordered;
 }
 
-function localDefinition(value, cleanText) {
+function localDefinition(value, cleanText, defaultCli) {
   if (!value || typeof value.name !== 'string' || !value.name.trim() || value.name.trim().length > 100)
     throw Error('请填写局部 Agent 的名称，最多 100 字');
   const description = value.description ?? '';
   if (typeof description !== 'string' || description.trim().length > 600) throw Error('局部 Agent 职责最多 600 字');
-  const provider = value.provider ?? value.cli ?? 'codex';
-  const cli = value.cli ?? (provider === 'dsh' ? 'dsh' : 'codex');
+  const cli = value.cli ?? defaultCli ?? (value.provider === 'dsh' ? 'dsh' : 'codex');
+  const provider = value.provider ?? (value.cli === 'dsh' ? 'dsh' : 'codex');
   if (!['codex','dsh','grok'].includes(provider) || !['codex','agy','dsh'].includes(cli)) throw Error('局部 Agent 的来源或执行 CLI 无效');
   const execution = agentDefinition(value.execution);
   execution.task = cleanText(execution.task);
@@ -178,7 +180,7 @@ export function assertOutputFieldRules(graph, describe, rules = []) {
   }
 }
 
-export function validateWorkflowGraph(graph, cleanText) {
+export function validateWorkflowGraph(graph, cleanText, defaultCli) {
   if (!Array.isArray(graph?.nodes) || graph.nodes.length > maxWorkflowNodes || !Array.isArray(graph.edges)
     || graph.edges.length > maxWorkflowNodes * (maxWorkflowNodes - 1) / 2) throw Error('节点或连线格式不正确，最多 20 个节点');
   const ids = new Set();
@@ -189,7 +191,7 @@ export function validateWorkflowGraph(graph, cleanText) {
     if (scope === 'local') {
       const agentId = 'local:' + node.id;
       if (node.agentId && node.agentId !== agentId) throw Error('局部 Agent 只能由所属节点定义');
-      agent = { scope, agentId, localAgent: localDefinition(node.localAgent, cleanText) };
+      agent = { scope, agentId, localAgent: localDefinition(node.localAgent, cleanText, defaultCli) };
     } else {
       if (scope !== 'global' || node.localAgent !== undefined || typeof node.agentId !== 'string' || !/^[\w-]{1,80}$/.test(node.agentId))
         throw Error('全局 Agent 引用无效');
@@ -258,6 +260,14 @@ export function preserveGraphDetails(incoming, saved) {
       const merged = { ...node };
       for (const key of ['scope', 'localAgent', 'agentId']) {
         if (merged[key] === undefined && previous[key] !== undefined) merged[key] = structuredClone(previous[key]);
+      }
+      if (merged.localAgent && previous.localAgent) {
+        const { execution } = merged.localAgent;
+        const skills = previous.localAgent.execution?.skills;
+        const retained = execution === undefined ? previous.localAgent.execution
+          : execution && skills !== undefined && execution.skills === undefined ? { ...execution, skills } : execution;
+        merged.localAgent = { ...merged.localAgent, cli: merged.localAgent.cli ?? previous.localAgent.cli,
+          execution: retained };
       }
       if (merged.scope === 'local') merged.agentId = 'local:' + merged.id;
       return merged;

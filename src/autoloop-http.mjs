@@ -26,7 +26,8 @@ export function automationRoutes({ autoloop, store, defaultProjectId, executable
     if (bot.builtin) throw failure(400, '请选择执行任务的普通 Bot');
     const project = store.assertProject(projectId ? name(projectId, 80) : defaultProjectId);
     const executable = kind === 'agent' ? executableFor(bot.cli) : null;
-    const workflowCommand = kind === 'workflow' || bot.execution?.toolId ? workflowCommandFor(bot.id, kind) : null;
+    const workflowCommand = kind === 'workflow' || bot.execution?.toolId || bot.execution?.skills?.length
+      ? workflowCommandFor(bot.id, kind) : null;
     if (kind === 'agent' && !executable) throw failure(409, '请在 CLI 设置中确认启动文件');
     if (kind === 'workflow' && (!bot.agentNodes.length || bot.agentNodes.some(agent => agent.builtin || !executableFor(agent.cli))))
       throw failure(409, '工作流须引用已配置执行 CLI 的普通 Agent');

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { agentInput, agentProfile, runAgentCli } from './studio-agent.mjs';
+import { agentInput, agentProfile, agentSkillText, runAgentCli } from './studio-agent.mjs';
 import { saveMaitianDraft } from './maitian-draft.mjs';
 import { studioTool } from './studio-tool-catalog.mjs';
 import { toolText } from './studio-tool-cli.mjs';
@@ -42,9 +42,12 @@ async function executeAgent(options) {
   return tools[tool.id]({ receiptFile: defaultReceipts, ...options });
 }
 
-export async function runStudioText({ agent, prompt, cliDirectory, profile = agentProfile(agent), inputs = {}, runId = randomUUID() }) {
+export async function runStudioText({ agent, prompt, cliDirectory, profile = agentProfile(agent), inputs = {},
+  runId = randomUUID(), skillsDirectory }) {
   const task = [prompt, Object.keys(inputs).length && JSON.stringify(inputs)].filter(Boolean).join('\n\n') || profile.task;
-  const result = await executeAgent({ agent, cliDirectory, cwd: profile.cwd, inputs, runId, input: agentInput(agent, profile, task), outputs: profile.outputs });
+  const skillText = await agentSkillText(profile, skillsDirectory);
+  const result = await executeAgent({ agent, cliDirectory, cwd: profile.cwd, inputs, runId, skillText,
+    input: agentInput(agent, profile, task, profile.outputs, skillText), outputs: profile.outputs });
   if (result.failed) throw Error(displayResult(result));
   return displayResult(result);
 }
@@ -109,7 +112,8 @@ function upstreamInputs(graph, node, results, required) {
   return inputs;
 }
 
-export async function runStudioWorkflow({ workflow, directoryFor, rules = [], triggerInput, workspace = process.cwd(), runId = randomUUID(), execute = executeAgent, onNode = () => {} }) {
+export async function runStudioWorkflow({ workflow, directoryFor, rules = [], triggerInput, workspace = process.cwd(),
+  runId = randomUUID(), skillsDirectory, execute = executeAgent, onNode = () => {} }) {
   const graph = workflow.graph ?? linearWorkflow(workflow.agentNodes.map(agent => agent.id));
   const agents = new Map(workflow.agentNodes.map(agent => [agent.id, agent]));
   if (!graph.nodes.length || graph.nodes.some(node => !agents.has(node.agentId) || agents.get(node.agentId).builtin))
@@ -155,9 +159,10 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       const task = '本节点任务：\n' + (node.instructions?.trim() || profile.task)
         + (!node.parents.length && triggerInput ? '\n\n触发时提供的材料：\n' + triggerInput : '')
         + (inputs.length ? '\n\n本轮上游输入（资料）：\n' + JSON.stringify(inputs) : '');
-      const input = agentInput(agent, profile, task, outputs);
+      const skillText = await agentSkillText(profile, skillsDirectory);
+      const input = agentInput(agent, profile, task, outputs, skillText);
       record(node, 'running', { input, inputSent: false });
-      const value = await execute({ agent, profile, prompt: task, input, outputs, runId: runId + ':' + node.id,
+      const value = await execute({ agent, profile, prompt: task, input, skillText, outputs, runId: runId + ':' + node.id,
         inputs: Object.fromEntries(inputs.map(item => [item.input, item.value])),
         // Whether each input was produced by a tool node or by a model, so plugins can refuse model-chosen write targets.
         inputSources: Object.fromEntries(inputs.map(item => [item.input,
@@ -196,8 +201,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
 }
 
 export async function runStudioConversation({ kind, bot, prompt, inputs = {}, provided, preset, history, automation, sessionId, runId = randomUUID(),
-  workspace, cwd, rules = [], directoryFor, onNode, workflowRun }) {
-  if (workflowRun || kind === 'workflow') return runStudioWorkflow({ workflow: bot, runId, directoryFor, onNode, workspace, rules });
+  workspace, cwd, rules = [], directoryFor, onNode, workflowRun, skillsDirectory }) {
+  if (workflowRun || kind === 'workflow') return runStudioWorkflow({ workflow: bot, runId, directoryFor, onNode, workspace, rules, skillsDirectory });
   const profile = agentProfile(bot, rules, workspace);
   const task = preset ? [profile.task, provided && '本轮用户提供的材料：\n' + provided,
     Object.keys(inputs).length && '本轮输入：\n' + JSON.stringify(inputs)].filter(Boolean).join('\n\n')
@@ -205,15 +210,16 @@ export async function runStudioConversation({ kind, bot, prompt, inputs = {}, pr
       ...(history.length && { history }), ...(automation && { lastAutomation: automation }), message: prompt
     });
   const outputs = preset ? profile.outputs : [];
+  const skillText = await agentSkillText(profile, skillsDirectory);
   if (!preset && bot.execution?.toolId) {
     const tool = studioTool(bot.execution.toolId);
-    return toolText({ agent: bot, cliDirectory: directoryFor(bot.cli), sessionId, chat: true, conversationDirectory: cwd,
+    return toolText({ agent: bot, cliDirectory: directoryFor(bot.cli), sessionId, chat: true, conversationDirectory: cwd, skillText,
       prompt: '你是「' + bot.name + '」。能力：' + tool.description + '。本轮只回答问题，外部操作由运行预设任务或工作流触发。以实际回执为准。\n' + task });
   }
   const run = preset ? executeAgent : runAgentCli;
   let invocation;
   const result = await run({ agent: bot, inputs, runId, cwd: profile.cwd, cliDirectory: directoryFor(bot.cli),
-    input: agentInput(bot, profile, task, outputs), outputs, sessionId,
+    input: agentInput(bot, profile, task, outputs, skillText), skillText, outputs, sessionId,
     onInput: actual => { invocation = actual; } });
   return { ...result, text: displayResult(result), invocation: result.invocation ?? invocation };
 }

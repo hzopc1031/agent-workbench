@@ -1076,6 +1076,10 @@ dialog:has(:is(#bot-conversation-thread, #workflow-node-thread, #workflow-run-lo
 
 .bot-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .bot-advanced > label, .bot-manual > form { margin-top: 8px; }
+.bot-advanced > input[type="search"] { margin: 8px 0; }
+.agent-skill-list { display: grid; gap: 4px; max-height: 210px; overflow: auto; }
+.agent-skill-option { display: flex; align-items: center; gap: 8px; padding: 4px; overflow-wrap: anywhere; }
+.agent-skill-option input { width: auto; margin: 0; }
 .bot-schedule, .bot-manual { padding-top: 12px; border-top: 1px solid var(--line); }
 .bot-schedule { gap: 6px; }
 .agent-run-result:not(:empty) {

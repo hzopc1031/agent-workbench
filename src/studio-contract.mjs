@@ -10,8 +10,10 @@ export function ruleSummaries(rules = [], paused = new Set(), names = new Map())
 }
 
 export const studioCreation = {
-  agent: { fields: ['name', 'description', 'provider', 'cli', 'model', 'task', 'inputs', 'outputs', 'toolId'], providers: agents, clis: executionClis, defaultProvider: 'codex',
-    settings: { endpoint: '/api/studio/agents', execution: ['task','inputs','outputs','toolId'] },
+  agent: { fields: ['name', 'description', 'provider', 'cli', 'model', 'task', 'inputs', 'outputs', 'toolId', 'skills'], providers: agents, clis: executionClis, defaultProvider: 'codex',
+    settings: { endpoint: '/api/studio/agents', execution: ['task','inputs','outputs','toolId','skills'],
+      defaultCli: '/api/cli/default', skillCatalog: '/api/studio/skills' },
+    skills: '创建时用 skills 列出 availableSkills 中需要的准确目录名。工作台在每次执行时读取相应的 SKILL.md。',
     tools: '按用户目标查询 availableTools。需要确定的外部动作时绑定匹配的 toolId，沿用工具声明的输入和输出。普通 CLI 任务留空。',
     scope: '全局 Agent 独立运行和工作流调用共用其执行 CLI（codex / agy / dsh）、可选 model、预设任务和工具。inputs 为空可直接运行。provider 用于读取历史。' },
   workflow: { fields: ['name', 'description', 'steps'], minimumGeneratedSteps: 1,

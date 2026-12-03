@@ -11,7 +11,7 @@ import { eggClis, generateEggPlan } from './src/egg-bot.mjs';
 import { checkPlanRules, loadEggRules } from './src/egg-rules.mjs';
 import { ruleSummaries, studioCreation, studioLimits } from './src/studio-contract.mjs';
 import { studioPluginGuides, studioTools, toolPluginStatus } from './src/studio-tool-catalog.mjs';
-import { maxGuidesPerTurn, readSkillGuides, skillCatalog } from './src/studio-skills.mjs';
+import { maxGuidesPerTurn, readSkillGuides, skillCatalog, validateSkillNames } from './src/studio-skills.mjs';
 import { runStudioConversation, runStudioText } from './src/studio-runner.mjs';
 import { agentProfile, manualAgentInputs } from './src/studio-agent.mjs';
 import { createAutoloop } from './src/autoloop.mjs';
@@ -50,7 +50,18 @@ function object(input) {
 function plannedExecution(step, fallback) {
   // The CLI may explicitly list the full result alongside named fields.
   const outputs = Array.isArray(step.outputs) ? step.outputs.filter(name => name !== 'output') : step.outputs;
-  return { task: step.task || fallback, inputs: step.inputs, outputs, toolId: step.toolId };
+  return { task: step.task || fallback, inputs: step.inputs, outputs, toolId: step.toolId,
+    ...(step.skills?.length && { skills: step.skills }) };
+}
+function selectedSkills(names, previous = []) {
+  if (names === undefined) return [];
+  try { return validateSkillNames(names).filter(name => !previous.includes(name)); }
+  catch (error) { throw failure(400, error.message); }
+}
+function requireCatalogSkills(names, catalog) {
+  const known = new Set(catalog.map(item => item.name));
+  const missing = names.filter(name => !known.has(name));
+  if (missing.length) throw failure(400, '本机技能目录未找到：' + [...new Set(missing)].join('、'));
 }
 async function body(req, maxBytes) {
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? ''))
@@ -97,7 +108,7 @@ export async function application({
     if (deletingBots.has(kind + '/' + id)) throw failure(409, '该 Bot 正在删除');
   }
   const conversation = studioConversation({ store, autoloop, run: conversationText, verifyReceipt, assertAvailable, workspace,
-    workspaces: path.resolve(path.dirname(dbFile), 'bot-conversations') });
+    skillsDirectory, workspaces: path.resolve(path.dirname(dbFile), 'bot-conversations') });
   const cliDirectories = () => Object.fromEntries(executionClis.map(cli => [cli, store.cliDirectory(cli)]));
   async function refresh(options) {
     // Each query or sync must retain its own scope.
@@ -117,12 +128,13 @@ export async function application({
     const model = store.eggModel();
     return { cli: store.eggCli(), choices: listEggClis(cliDirectories()), ...(model ? { model } : {}) };
   };
+  const workflowCommandFor = (id, kind = 'workflow') => {
+    if (dbFile === ':memory:') throw failure(409, '此定时任务需要可持久化的工作台数据库');
+    return [process.execPath, path.join(root, 'scripts', 'run-bot-workflow.mjs'), path.resolve(dbFile), id, '{prompt}', kind];
+  };
   const automations = automationRoutes({ autoloop, store, defaultProjectId: studioProjectId, assertAvailable,
     executableFor: cli => eggSettings().choices.find(option => option.id === cli)?.executable,
-    workflowCommandFor: (id, kind = 'workflow') => {
-      if (dbFile === ':memory:') throw failure(409, '工作流定时需要可持久化的工作台数据库');
-      return [process.execPath, path.join(root, 'scripts', 'run-bot-workflow.mjs'), path.resolve(dbFile), id, '{prompt}', kind];
-    } });
+    workflowCommandFor });
   async function syncAutoloopReports() {
     if (importingAutoloop) return;
     importingAutoloop = true;
@@ -178,7 +190,8 @@ export async function application({
     projects: store.projects(), sources: store.sources(), tasks: store.tasks(), reports: store.reportGroups(),
     queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), botRules: botRules(), canChatBots: true,
       canEditWorkflowGraph: true, canInspectWorkflowNodes: true, canViewWorkflowNodeHistory: true, canRunWorkflows: true,
-      canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools() },
+      canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools(),
+      defaultCli: store.defaultAgentCli(), canConfigureSkills: true },
     egg: eggSettings(), autoloop: true
   });
 
@@ -231,7 +244,7 @@ export async function application({
         const names = new Map([...availableAgents.map(item => ['agent/' + item.id, item.name]), ...availableWorkflows.map(item => ['workflow/' + item.id, item.name])]);
         automationRules = ruleSummaries(autoloop.definitions?.()?.rules, paused, names);
       } catch { /* The digest is optional context; the Egg turn must not depend on Autoloop. */ }
-      const context = { cli, prompt, history, availableAgents, availableWorkflows, availableTools: studioTools(), availablePlugins: studioPluginGuides(), automationRules, rules,
+      const context = { cli, defaultAgentCli: store.defaultAgentCli(), prompt, history, availableAgents, availableWorkflows, availableTools: studioTools(), availablePlugins: studioPluginGuides(), automationRules, rules,
         availableSkills, ...(earlierProjects.length && { earlierProjects }), cliDirectory: store.cliDirectory(cli) };
       let plan = object(await eggPlan({ ...context, model: store.eggModel(), canInspect: true, onInvocation }));
       if (plan.kind === 'inspect') {
@@ -288,6 +301,7 @@ export async function application({
         return store.recordEggProject(id, result);
       }
       if (kind === 'agent') {
+        requireCatalogSkills(selectedSkills(plan.skills), availableSkills);
         return await created({ name, description, provider: choice(plan, 'provider', agents, true) || studioCreation.agent.defaultProvider,
           execution: plannedExecution(plan, scheduledTask || description),
           cli: choice(plan, 'cli', executionClis, true) });
@@ -309,9 +323,11 @@ export async function application({
             instructions: task };
         }
         const role = value(step, 'description', studioLimits.description);
+        requireCatalogSkills(selectedSkills(step.skills), availableSkills);
         return { scope: scope || 'local', name: value(step, 'name', studioLimits.name), description: role, instructions: task,
           upstream: step.upstream, execution: plannedExecution(step, role),
-          provider: choice(step, 'provider', agents, true) || studioCreation.agent.defaultProvider, cli: choice(step, 'cli', executionClis, true) };
+          provider: choice(step, 'provider', agents, true) || studioCreation.agent.defaultProvider,
+          cli: choice(step, 'cli', executionClis, true) || store.defaultAgentCli() };
       });
       return await created({ name, description, steps, target, afterNodeId: plan.afterNodeId });
     } catch (error) {
@@ -341,7 +357,8 @@ export async function application({
     if (existing) return run;
     let state = 'finished', output;
     try {
-      const result = await studioText({ agent, profile, inputs, runId: id, prompt: prompt || profile.task, cliDirectory: store.cliDirectory(agent.cli) });
+      const result = await studioText({ agent, profile, inputs, runId: id, prompt: prompt || profile.task,
+        cliDirectory: store.cliDirectory(agent.cli), skillsDirectory });
       if (typeof result !== 'string' || !result.trim()) throw new Error('执行 CLI 未返回结果。');
       output = safeText(result.trim());
     } catch (error) {
@@ -462,6 +479,8 @@ export async function application({
           return send(res, 200, result);
         }
         if (key === '/api/desk') return send(res, 200, data());
+        if (key === '/api/cli/default') return send(res, 200, { cli: store.defaultAgentCli() });
+        if (key === '/api/studio/skills') return send(res, 200, { skills: await skillCatalog(skillsDirectory) });
         if (key === '/api/health') return send(res, 200, { ok: true, service: 'agent-workbench' });
         if (key === '/api/studio/tool-plugins') return send(res, 200, toolPluginStatus());
         if (plugins.handles(key)) return send(res, 200, plugins.get(req, key, url.searchParams));
@@ -472,7 +491,8 @@ export async function application({
           return send(res, 200, store.eggHistory(Number(before)));
         }
         if (key === '/api/studio/contract') return send(res, 200, {
-          creation: studioCreation, egg: { cli: store.eggCli() }, availableAgents: studioCatalog(), availableWorkflows: workflowCatalog(),
+          creation: studioCreation, egg: { cli: store.eggCli() }, defaultAgentCli: store.defaultAgentCli(),
+          availableAgents: studioCatalog(), availableWorkflows: workflowCatalog(),
           availableTools: studioTools(), availableSkills: await skillCatalog(skillsDirectory),
           ...(() => { try { return { rules: loadEggRules() }; } catch (error) { return { rulesError: error.message }; } })()
         });
@@ -524,6 +544,10 @@ export async function application({
       if (key === '/api/studio/agents') {
         const id = value(input, 'id', 80, true);
         if (id) assertAvailable('agent', id);
+        const previous = id ? store.studioAgent(id) : null;
+        const added = selectedSkills(input.execution?.skills, previous?.execution.skills);
+        if (added.length) requireCatalogSkills(added, await skillCatalog(skillsDirectory));
+        if (id) assertAvailable('agent', id);
         const saved = store.saveStudioAgent({
           id, name: value(input, 'name', studioLimits.name), provider: choice(input, 'provider', agents),
           cli: choice(input, 'cli', executionClis, true),
@@ -531,11 +555,14 @@ export async function application({
           description: value(input, 'description', studioLimits.description, true), execution: input.execution
         });
         if (id) {
-          // Keep an already bound Autoloop agent in step with the Bot's CLI and model.
+          // Scheduled skill runs use the same runner that reads the Agent definition on each run.
           const executable = eggSettings().choices.find(option => option.id === saved.cli)?.executable;
-          const workflowCommand = saved.execution?.toolId && dbFile !== ':memory:'
-            ? [process.execPath, path.join(root, 'scripts', 'run-bot-workflow.mjs'), path.resolve(dbFile), saved.id, '{prompt}', 'agent'] : undefined;
-          await autoloop.syncBotAgent?.({ kind: 'agent', bot: saved, executable, workflowCommand }).catch(() => {});
+          const workflowCommand = dbFile !== ':memory:' && (saved.execution.toolId || saved.execution.skills?.length)
+            ? workflowCommandFor(saved.id, 'agent') : undefined;
+          try { await autoloop.syncBotAgent?.({ kind: 'agent', bot: saved, executable, workflowCommand }); }
+          catch (error) {
+            if (saved.execution.skills !== undefined) saved.automationError = safeText(error.message);
+          }
         }
         return send(res, id ? 200 : 201, saved);
       }
@@ -556,6 +583,11 @@ export async function application({
         if (input.model !== undefined) store.setEggModel(modelName(input, 'model'));
         else if (cli !== previousCli) store.setEggModel('');
         return send(res, 200, eggSettings());
+      }
+      if (key === '/api/cli/default') {
+        const cli = choice(input, 'cli', executionClis);
+        store.setDefaultAgentCli(cli);
+        return send(res, 200, { cli });
       }
       if (key === '/api/cli/directory') {
         const { choices } = eggSettings();
@@ -581,14 +613,17 @@ export async function application({
         if (input.graph !== undefined) {
           // Editors without binding controls send bare { from, to } edges; keep what the saved graph already has.
           options.lenientBindings = Array.isArray(input.graph?.edges) && input.graph.edges.some(edge => edge && edge.bindings === undefined);
-          let incoming = input.graph;
+          let incoming = input.graph, saved;
           if (id) {
-            let saved;
             try { saved = store.studioWorkflow(id).graph; } catch { saved = null; }
             incoming = preserveGraphDetails(incoming, saved);
           }
-          try { options.graph = validateWorkflowGraph(incoming, safeText); }
+          try { options.graph = validateWorkflowGraph(incoming, safeText, store.defaultAgentCli()); }
           catch (error) { throw failure(400, error.message); }
+          const previous = new Map(saved?.nodes.map(node => [node.id, node.localAgent?.execution?.skills]));
+          const added = options.graph.nodes.flatMap(node => selectedSkills(node.localAgent?.execution?.skills, previous.get(node.id)));
+          if (added.length) requireCatalogSkills(added, await skillCatalog(skillsDirectory));
+          if (id) assertAvailable('workflow', id);
           options.shareNodes = input.shareNodes;
           for (const node of options.graph.nodes) {
             if (node.scope === 'local') continue;
@@ -605,7 +640,7 @@ export async function application({
         }
         const savedFlow = store.saveStudioWorkflow(options);
         if (id && dbFile !== ':memory:') {
-          const workflowCommand = [process.execPath, path.join(root, 'scripts', 'run-bot-workflow.mjs'), path.resolve(dbFile), savedFlow.id, '{prompt}', 'workflow'];
+          const workflowCommand = workflowCommandFor(savedFlow.id);
           await autoloop.syncBotAgent?.({ kind: 'workflow', bot: savedFlow, workflowCommand }).catch(() => {});
         }
         return send(res, id ? 200 : 201, savedFlow);

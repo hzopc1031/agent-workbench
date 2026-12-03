@@ -225,6 +225,7 @@ const directoryHref = id => '#directories/' + id;
 const directoryOptions = () => model.desk.projects.map(directory => [directory.id, directory.name]);
 const formatAgent = agent => agentName[agent] ?? (agent === 'agy' ? 'Antigravity (AGY)' : agent === 'autoloop' ? 'Autoloop' : '未指定');
 const studioData = () => model.desk.studio ?? { agents: [], workflows: [] };
+const defaultAgentCli = () => studioData().defaultCli ?? 'codex';
 const eggData = () => model.desk.egg ?? { cli: 'codex', choices: [] };
 const eggCliLabel = cli => eggData().choices.find(choice => choice.id === cli)?.label ?? 'CLI';
 const currentWorkflow = () => studioData().workflows.find(flow => flow.id === model.workflowId);
@@ -582,6 +583,44 @@ function modelSelect(choices, cliId, currentModel = '', fieldName = 'model') {
   return { control, sync };
 }
 
+function agentSkillPicker(agent, onEdit) {
+  const legacy = agent?.presetContext?.skill;
+  const selected = new Set(agent?.execution?.skills ?? (legacy && /^[\w-]+$/.test(legacy) ? [legacy] : []));
+  const title = node('summary');
+  const count = () => { title.textContent = '技能' + (selected.size ? '（' + selected.size + '）' : ''); };
+  const search = input(undefined, { type: 'search', placeholder: '搜索技能名称', 'aria-label': '搜索技能名称' });
+  const list = node('div', { class: 'agent-skill-list' }, text('正在读取本机技能目录…'));
+  let changed = false, catalog = null, readError = '';
+  function show() {
+    const known = new Set((catalog ?? []).map(item => item.name));
+    const items = [...(catalog ?? []), ...[...selected].filter(name => !known.has(name)).map(name => ({
+      name, description: catalog ? '当前目录不可用' : ''
+    }))].filter(item => item.name.toLowerCase().includes(search.value.trim().toLowerCase()));
+    list.replaceChildren(...[
+      readError && text(readError),
+      catalog && !items.length && text(search.value.trim() ? '没有匹配的技能。' : '本机目录没有可选技能。'),
+      ...items.map(({ name, description }) => {
+        const checkbox = node('input', { type: 'checkbox', value: name });
+        checkbox.checked = selected.has(name);
+        checkbox.addEventListener('change', () => {
+          if (checkbox.checked) selected.add(name);
+          else selected.delete(name);
+          changed = true;
+          count();
+          onEdit();
+        });
+        return node('label', { class: 'agent-skill-option', title: description }, checkbox, node('span', {}, name));
+      })
+    ].filter(Boolean));
+  }
+  count();
+  search.addEventListener('input', show);
+  void api('/api/studio/skills').then(result => { catalog = result.skills; show(); })
+    .catch(error => { readError = '技能目录读取失败：' + error.message; show(); });
+  return { field: node('details', { class: 'bot-advanced' }, title, search, list),
+    read: () => changed ? [...selected] : agent?.execution?.skills };
+}
+
 function agentSettingsFields(agent, onEdit) {
   const fieldName = name => onEdit ? 'local-agent-' + name : name;
   const name = input(fieldName('name'), { required: true, maxlength: 100, placeholder: '例如：项目进度巡查' });
@@ -589,7 +628,7 @@ function agentSettingsFields(agent, onEdit) {
   const provider = select(Object.entries(agentName), agent?.provider ?? 'codex', { name: fieldName('provider') });
   const choices = eggData().choices;
   const cli = select(choices.map(option => [option.id, option.label + (option.available ? '' : '（未找到）')]),
-    agent?.cli ?? 'codex', { name: fieldName('cli'), required: true });
+    agent?.cli ?? defaultAgentCli(), { name: fieldName('cli'), required: true });
   const modelPicker = modelSelect(choices, cli.value, agent?.model ?? '', fieldName('model'));
   const pathText = text('', 'muted wrap');
   const updatePath = () => { pathText.textContent = choices.find(option => option.id === cli.value)?.executable ?? '请在「CLI 设置」中确认启动文件。'; };
@@ -604,6 +643,7 @@ function agentSettingsFields(agent, onEdit) {
   const description = node('textarea', { name: fieldName('description'), maxlength: 600 });
   description.value = agent?.description ?? '';
   const canConfigure = studioData().agentNodeExecution;
+  const skills = studioData().canConfigureSkills ? agentSkillPicker(agent, () => onEdit?.(read())) : null;
   const task = node('textarea', { rows: 3, maxlength: 8000, placeholder: '留空时执行职责说明' });
   task.value = agent?.execution?.task ?? '';
   const names = (keys, hint) => {
@@ -627,10 +667,14 @@ function agentSettingsFields(agent, onEdit) {
   tool.addEventListener('change', showToolFields);
   if (tool.value) showToolFields();
   const list = box => box.value.split(/[、，,\n]/).map(key => key.trim()).filter(Boolean);
-  const read = () => ({ name: name.value.trim(), provider: provider.value, cli: cli.value,
-    ...((modelPicker.control.value || agent?.model) ? { model: modelPicker.control.value } : {}),
-    description: description.value.trim(),
-    ...(canConfigure && { execution: { task: task.value.trim(), inputs: list(required), outputs: list(outputs), ...(tool.value && { toolId: tool.value }) } }) });
+  const read = () => {
+    const selected = skills?.read() ?? agent?.execution?.skills;
+    return { name: name.value.trim(), provider: provider.value, cli: cli.value,
+      ...((modelPicker.control.value || agent?.model) ? { model: modelPicker.control.value } : {}),
+      description: description.value.trim(),
+      ...(canConfigure && { execution: { task: task.value.trim(), inputs: list(required), outputs: list(outputs),
+        ...(tool.value && { toolId: tool.value }), ...(selected !== undefined && { skills: selected }) } }) };
+  };
   if (onEdit) {
     for (const box of [name, description, task, required, outputs]) box.addEventListener('input', () => onEdit(read()));
     for (const box of [provider, cli, modelPicker.control, tool]) box.addEventListener('change', () => onEdit(read()));
@@ -640,6 +684,7 @@ function agentSettingsFields(agent, onEdit) {
     studioData().canRunAgents && field('模型', modelPicker.control),
     foldField('职责说明', description),
     canConfigure && foldField('预设任务', task),
+    skills?.field,
     node('details', { class: 'bot-advanced' }, node('summary', {}, '高级设置'),
       tools.length > 0 && field('预设任务的执行工具', tool),
       canConfigure && field('必填输入（顿号分隔）', required), canConfigure && field('命名输出（顿号分隔）', outputs),
@@ -704,15 +749,16 @@ function openBotWorkspace(title, chat, buildEditor, { scope = 'Bot', editing = f
 function agentSettingsForm(agent, onSaved) {
   const { fields, read } = agentSettingsFields(agent);
   const form = dialogForm(onSaved ? '保存设置' : '保存 Agent', fields, async () => {
-    await api('/api/studio/agents', { ...read(), ...(agent ? { id: agent.id } : {}) });
+    const result = await api('/api/studio/agents', { ...read(), ...(agent ? { id: agent.id } : {}) });
     if (onSaved) {
       await load(); render();
       if (dialog.open && $('#agent-settings-form') === form) onSaved(studioData().agents.find(item => item.id === agent.id) ?? agent);
-      notify('Bot 设置已保存');
+      notify(result.automationError ? 'Bot 设置已保存，定时规则同步失败：' + result.automationError : 'Bot 设置已保存', Boolean(result.automationError));
       return;
     }
     if (!agent) revealStudioCreation('agent');
     await saved(agent ? '全局 Agent 已更新' : '全局 Agent 已创建');
+    if (result.automationError) notify('Bot 设置已保存，定时规则同步失败：' + result.automationError, true);
   });
   form.setAttribute('id', 'agent-settings-form');
   return form;
@@ -1048,6 +1094,21 @@ function editCliDirectory(cli) {
   }));
 }
 
+function editDefaultAgentCli(choices) {
+  const control = select(choices.map(cli => [cli.id, cli.label + (cli.available ? '' : '（未找到）')]),
+    defaultAgentCli(), { name: 'default-cli' });
+  openDialog('默认执行 CLI', dialogForm('保存默认 CLI', [
+    field('新建 Agent 的执行 CLI', control),
+    text('创建时可选择其他 CLI。')
+  ], async form => {
+    const result = await api('/api/cli/default', { cli: form.get('default-cli') });
+    model.desk.studio.defaultCli = result.cli;
+    dialog.close();
+    render();
+    notify('已保存默认执行 CLI');
+  }));
+}
+
 function cliSettingsPage() {
   const choices = eggData().choices ?? [];
   const readyCount = choices.filter(c => c.available).length;
@@ -1081,8 +1142,11 @@ function cliSettingsPage() {
   const kpi = node('div', { class: 'kpi-strip compact cli-kpi' },
     node('div', { class: 'kpi-card static is-success' }, node('span', { class: 'kpi-label' }, '就绪引擎'), node('strong', { class: 'kpi-value' }, readyCount + ' / ' + choices.length)),
     node('div', { class: 'kpi-card static is-accent' }, node('span', { class: 'kpi-label' }, '已发现模型'), node('strong', { class: 'kpi-value' }, totalModels)),
-    node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, 'Egg Bot 当前引擎'), node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(eggData().cli))));
-  return [heading('CLI 设置', '管理工作台执行引擎（Codex / Antigravity / DSH）的安装目录与自动发现模型。'),
+    node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, 'Egg Bot 当前引擎'), node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(eggData().cli))),
+    studioData().defaultCli && node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '默认执行 CLI'),
+      node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(defaultAgentCli()))));
+  return [heading('CLI 设置', '管理工作台执行引擎（Codex / Antigravity / DSH）的安装目录与自动发现模型。',
+    studioData().defaultCli && button('设置默认 CLI', () => editDefaultAgentCli(choices))),
     kpi,
     !studioData().canRunAgents && text('普通 Agent 的执行入口将在工作台服务更新后显示。'),
     node('div', { class: 'cli-grid cli-settings' }, cards)];
@@ -1542,7 +1606,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       }
       return {
         id, name: title, scope: 'local', agentId: 'local:' + id, instructions, x, y,
-        localAgent: { name: title, provider: 'codex', cli: 'codex', description: instructions, execution: { task: instructions, inputs: [], outputs: [] } }
+        localAgent: { name: title, provider: 'codex', cli: defaultAgentCli(),
+          description: instructions, execution: { task: instructions, inputs: [], outputs: [] } }
       };
     };
     if (kind === 'linear') {
@@ -2184,7 +2249,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       localAgent: tool
         ? { name: tool.name.slice(0, 100), provider: 'codex', cli: 'codex', description: String(tool.description ?? '').slice(0, 600),
           execution: { task: '', inputs: [...tool.inputs], outputs: [...tool.outputs], toolId: tool.id } }
-        : { name: '', provider: 'codex', cli: 'codex', description: '', execution: { task: '', inputs: [], outputs: [] } } });
+        : { name: '', provider: 'codex', cli: defaultAgentCli(),
+          description: '', execution: { task: '', inputs: [], outputs: [] } } });
     if (dialog.open) dialog.close();
     nodes.push(item);
     if (fromId) {

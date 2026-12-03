@@ -26,7 +26,8 @@ try {
     Object.keys(materials).length && JSON.stringify(materials)].filter(Boolean).join('\n\n');
   let result;
   if (kind === 'agent') {
-    const profile = agentProfile(bot, rules);
+    const usesSkills = Boolean(bot.execution?.skills?.length);
+    const profile = agentProfile(bot, usesSkills && trigger ? [trigger] : rules);
     const eventInputs = [];
     for (const event of context.events ?? []) {
       // Autoloop's event.detail is a string. Only an explicit input envelope
@@ -37,7 +38,9 @@ try {
     }
     if (eventInputs.length > 1) throw Error('本轮收到多组材料，请按单稿触发');
     const inputs = manualAgentInputs(profile, eventInputs[0]);
-    result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli] }) };
+    const prompt = usesSkills
+      ? [profile.task, triggerInput && '本轮定时规则与资料：\n' + triggerInput].filter(Boolean).join('\n\n') : undefined;
+    result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli], prompt }) };
   } else {
     result = await runStudioWorkflow({ workflow: bot, rules, triggerInput, workspace: process.cwd(), directoryFor: cli => directories[cli],
       onNode: node => console.error(workflowEventPrefix + JSON.stringify(node)) });

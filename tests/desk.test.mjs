@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { application } from '../server.mjs';
 import { createAutoloop, writeAutoloopJson } from '../src/autoloop.mjs';
 import { failure, openStore } from '../src/store.mjs';
@@ -172,6 +176,148 @@ test('Egg discovers local skills including multiline descriptions, without loadi
   assert.equal(missing.available,false);
   await rename(path.join(dir,'weekly-review','SKILL.md'),path.join(dir,'weekly-review','archived.md'));
   assert.equal((await readSkillGuides(['weekly-review'],catalog,dir))[0].available,false);
+});
+
+test('default execution CLI persists independently of Egg and is used only for new Agents', async t => {
+  const app = await fixture(t, {
+    listEggClis: () => ['codex', 'dsh', 'agy'].map(id => ({ id, available: true })),
+    eggPlan: async ({ defaultAgentCli }) => {
+      assert.equal(defaultAgentCli, 'agy');
+      return { kind: 'agent', name: 'Egg 新建', description: '使用全局默认' };
+    }
+  });
+  const { request } = app;
+  const old = (await request('/api/studio/agents', { name: '旧 Agent', provider: 'dsh', cli: 'dsh' })).data;
+  const sqlite = new DatabaseSync(path.join(app.dir, 'test.sqlite'));
+  try { sqlite.prepare('DELETE FROM studio_agent_cli WHERE agent_id=?').run(old.id); }
+  finally { sqlite.close(); }
+  assert.equal((await request('/api/cli/default')).data.cli, 'codex');
+  assert.equal((await request('/api/cli/default', { cli: 'grok' })).status, 400);
+  assert.equal((await request('/api/cli/default', { cli: 'agy' })).data.cli, 'agy');
+  const after = await app.restart();
+  const desk = (await after('/api/desk')).data;
+  assert.equal(desk.egg.cli, 'codex');
+  assert.equal(desk.studio.defaultCli, 'agy');
+  assert.equal(desk.studio.agents.find(agent => agent.id === old.id).cli, 'dsh');
+  assert.equal((await after('/api/studio/agents', { id: old.id, name: old.name, provider: 'codex' })).data.cli, 'dsh');
+  assert.equal((await after('/api/studio/agents', { id: old.id, name: old.name, provider: 'codex', cli: 'codex' })).data.cli, 'codex');
+  assert.equal((await after('/api/studio/agents', { name: '新全局', provider: 'codex' })).data.cli, 'agy');
+  assert.equal((await after('/api/studio/egg', { prompt: '创建 Agent' })).data.project.cli, 'agy');
+  const graph = { nodes: [{ id: 'local-step', scope: 'local', localAgent: { name: '新局部' } }], edges: [] };
+  const flow = (await after('/api/studio/workflows', { name: '有局部的画布', graph })).data;
+  assert.equal(flow.agentNodes[0].cli, 'agy');
+  await after('/api/cli/default', { cli: 'codex' });
+  const edited = await after('/api/studio/workflows', { id: flow.id, revision: flow.updated_at, name: flow.name, graph });
+  assert.equal(edited.data.agentNodes[0].cli, 'agy');
+});
+
+test('configured skills reach CLI stdin for presets, chat, workflow nodes and scheduled Agent runs', async t => {
+  const sandbox = await mkdtemp(path.join(tmpdir(), 'workbench-skills-'));
+  t.after(() => rm(sandbox, { recursive: true, force: true }));
+  const skillsDirectory = path.join(sandbox, '.dsh', 'skills');
+  await mkdir(skillsDirectory, { recursive: true });
+  const names = ['fixture-first', 'fixture-second', 'fixture-third', 'fixture-fourth'];
+  const marker = '需要保留的 SKILL.md 正文关键句';
+  const guide = path.join(skillsDirectory, names[0], 'SKILL.md');
+  await writeFile(path.join(skillsDirectory, 'README.md'), '[说明](fixture-first/SKILL.md) 索引条目');
+  for (const name of names) {
+    await mkdir(path.join(skillsDirectory, name));
+    await writeFile(path.join(skillsDirectory, name, 'SKILL.md'), '# ' + name + '\n最后一节');
+  }
+  await writeFile(guide, '甲'.repeat(9200) + '\n' + marker + '\n' + '乙'.repeat(3300));
+  const fake = path.join(sandbox, process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
+  await writeFile(path.join(sandbox, 'dsh-fixture.cjs'), [
+    'const fs = require("node:fs"), path = require("node:path");',
+    'if (process.argv.includes("--help")) console.log("--permission-mode --approval-policy");',
+    'else {',
+    '  const prompt = fs.readFileSync(0, "utf8");',
+    '  fs.appendFileSync(path.join(__dirname, "stdin.jsonl"), JSON.stringify(prompt) + "\\n");',
+    '  console.log(JSON.stringify({ type: "final", reason: { kind: "completed" }, text: JSON.stringify({ status: "completed", output: "fixture-ok" }) }));',
+    '}'
+  ].join('\n'));
+  const shim = process.platform === 'win32'
+    ? '@echo off\r\n"' + process.execPath + '" "%~dp0dsh-fixture.cjs" %*\r\n'
+    : '#!/bin/sh\nexec "' + process.execPath + '" "$(dirname "$0")/dsh-fixture.cjs" "$@"\n';
+  await writeFile(fake, shim, { mode: 0o700 });
+  const app = await fixture(t, { skillsDirectory,
+    listEggClis: () => [{ id: 'dsh', available: true, executable: fake }],
+    eggPlan: async () => ({ kind: 'agent', name: 'Egg 技能', description: '技能执行', cli: 'dsh', skills: [names[0]] })
+  });
+  const { request } = app;
+  assert.deepEqual((await request('/api/studio/skills')).data.skills.map(item => item.name).sort(), [...names].sort());
+  assert.ok((await request('/api/studio/contract')).data.creation.agent.fields.includes('skills'));
+  assert.deepEqual((await request('/api/studio/egg', { prompt: '创建带技能的 Agent' })).data.project.execution.skills, [names[0]]);
+  assert.equal((await request('/api/cli/directory', { cli: 'dsh', directory: sandbox })).status, 200);
+  const definition = { name: '定时技能 Agent', provider: 'dsh', cli: 'dsh', execution: { task: '执行预设任务', skills: names } };
+  const make = await request('/api/studio/agents', definition);
+  assert.equal(make.status, 201);
+  const { id } = make.data;
+  assert.deepEqual(make.data.execution.skills, names);
+  const partialEdit = await request('/api/studio/agents', { ...definition, id, execution: { task: definition.execution.task } });
+  assert.deepEqual(partialEdit.data.execution.skills, names);
+  for (const invalid of ['fixture-first', ['../fixture'], ['missing'], [names[0], names[0]]])
+    assert.equal((await request('/api/studio/agents', { ...definition, id, execution: { skills: invalid } })).status, 400);
+  const runPreset = () => request('/api/studio/conversation', { kind: 'agent', botId: id, id: randomUUID(), preset: true });
+  assert.equal((await runPreset()).data.state, 'finished');
+  assert.equal((await request('/api/studio/run', { id: randomUUID(), agentId: id })).data.state, 'finished');
+  assert.equal((await request('/api/studio/conversation', { kind: 'agent', botId: id, id: randomUUID(), prompt: '用户本轮提问' })).data.state, 'finished');
+  const workflow = (await request('/api/studio/workflows', { name: '技能画布', graph: { nodes: [
+    { id: 'reference', agentId: id, instructions: '全局节点预设' },
+    { id: 'own', scope: 'local', localAgent: { ...definition, name: '局部节点' } }
+  ], edges: [] } })).data;
+  assert.deepEqual(workflow.agentNodes.map(node => node.execution.skills), [names, names]);
+  const runId = randomUUID();
+  assert.equal((await request('/api/studio/workflow-run', { botId: workflow.id, id: runId, revision: workflow.updated_at })).status, 202);
+  let nodes;
+  for (let turn = 0; turn < 200; turn++) {
+    nodes = (await request('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id, run: runId + '/bot' }))).data.nodes;
+    if (nodes?.length === 2 && nodes.every(node => ['finished', 'failed'].includes(node.state))) break;
+    await delay(50);
+  }
+  assert.deepEqual(nodes?.map(node => node.state), ['finished', 'finished']);
+  for (const node of nodes) assert.ok(node.invocation.stdin.includes(marker));
+
+  const sched = await request('/api/autoloop/rules', { botId: id,
+    rule: { name: '夹具定时', when: { cron: '0 9 * * *' }, prompt: '此规则的专属任务' } });
+  assert.equal(sched.status, 200);
+  const rules = async () => JSON.parse(await readFile(path.join(app.dir, 'rules.json'), 'utf8'));
+  const file = await rules();
+  assert.equal(file.rules[0].skill, names.join(', '));
+  const [program, ...args] = file.agents[file.rules[0].to].command;
+  const updatedMarker = '重读后的技能正文';
+  await writeFile(guide, marker + '\n' + updatedMarker);
+  const { stdout } = await promisify(execFile)(program, args.map(arg => arg === '{prompt}'
+    ? 'Agent 自动化中台按规则「夹具定时」把这件活派给你。发生了：' : arg), {
+    cwd: app.dir, env: { ...process.env, AGENT_AUTOLOOP_HOME: app.dir, HOME: sandbox, USERPROFILE: sandbox }
+  });
+  assert.match(stdout, /fixture-ok/);
+  const capture = async () => (await readFile(path.join(sandbox, 'stdin.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompts = await capture();
+  assert.equal(prompts.length, 6);
+  for (const prompt of prompts) {
+    for (const name of names) assert.ok(prompt.includes('已配置技能 ' + name + ' 的 SKILL.md'));
+    assert.ok(prompt.includes(marker));
+    assert.ok(prompt.includes('索引条目'));
+  }
+  assert.match(prompts[2], /用户本轮提问/);
+  assert.match(prompts[3], /全局节点预设/);
+  assert.match(prompts[5], /此规则的专属任务/);
+  assert.ok(prompts[5].includes(updatedMarker));
+  await rm(guide);
+  assert.equal((await runPreset()).data.state, 'failed');
+  assert.equal((await capture()).length, 6);
+  const cleared = await request('/api/studio/agents', { ...definition, id, execution: { task: '执行预设任务', skills: [] } });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(cleared.data.execution.skills, []);
+  const clearedRules = await rules();
+  assert.equal(clearedRules.rules[0].skill, undefined);
+  assert.equal(clearedRules.agents[file.rules[0].to].use, 'dsh');
+  assert.deepEqual(clearedRules.rules[0].when, file.rules[0].when);
+  const reassigned = await request('/api/studio/agents', { ...definition, id, execution: { ...definition.execution, skills: [names[1]] } });
+  assert.equal(reassigned.status, 200);
+  const existingRule = await rules();
+  assert.deepEqual(existingRule.rules[0], { ...clearedRules.rules[0], skill: names[1] });
+  assert.equal(existingRule.agents[file.rules[0].to].use, 'command');
 });
 
 test('Egg discovers tools and extends the original workflow in place, rolling back invalid bindings and stale edits', async t => {

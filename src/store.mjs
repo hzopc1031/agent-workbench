@@ -339,6 +339,7 @@ export function openStore(file, { readOnly = false } = {}) {
   }
 
   const selectedCli = "COALESCE(c.cli, CASE WHEN a.provider='dsh' THEN 'dsh' ELSE 'codex' END) AS cli, COALESCE(m.model, '') AS model";
+  const defaultAgentCli = () => studioSetting('default_agent_cli') ?? 'codex';
   const studioAgentRow = agent => ({ ...agent, scope: 'global', builtin: agent.id === eggBotId,
     execution: agentDefinition(JSON.parse(studioSetting('agent_execution/' + agent.id) ?? '{}'), { allowUnavailableTool: true }),
     presetContext: JSON.parse(studioSetting('agent_context/' + agent.id) ?? 'null') });
@@ -377,15 +378,15 @@ export function openStore(file, { readOnly = false } = {}) {
   }
 
   function writeStudioAgent({ id, name, provider, description, cli, model, execution }) {
-    if (id) studioAgent(id);
+    const previous = id ? studioAgent(id) : null;
     const duplicate = q('SELECT id FROM studio_agents WHERE name=?').get(name);
     if (duplicate && duplicate.id !== id) throw failure(409, '已存在同名 Agent：' + name);
     const key = id || randomUUID();
     q(`INSERT INTO studio_agents VALUES (?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,
        description=excluded.description,updated_at=excluded.updated_at`).run(key, name, provider, description, now());
-    if (cli) q(`INSERT INTO studio_agent_cli VALUES (?,?) ON CONFLICT(agent_id)
-      DO UPDATE SET cli=excluded.cli`).run(key, cli);
+    q(`INSERT INTO studio_agent_cli VALUES (?,?) ON CONFLICT(agent_id)
+      DO UPDATE SET cli=excluded.cli`).run(key, cli || previous?.cli || defaultAgentCli());
     if (model !== undefined) {
       if (model) q(`INSERT INTO studio_agent_model VALUES (?,?) ON CONFLICT(agent_id)
         DO UPDATE SET model=excluded.model`).run(key, model);
@@ -394,6 +395,7 @@ export function openStore(file, { readOnly = false } = {}) {
     if (execution !== undefined) {
       let definition;
       try { definition = agentDefinition(execution); } catch (error) { throw failure(400, error.message); }
+      if (definition.skills === undefined && previous?.execution.skills !== undefined) definition.skills = previous.execution.skills;
       definition.task = safeText(definition.task);
       setStudioSetting('agent_execution/' + key, JSON.stringify(definition));
     }
@@ -861,6 +863,8 @@ export function openStore(file, { readOnly = false } = {}) {
     setEggCli: cli => setStudioSetting('egg_cli', cli),
     eggModel: () => studioSetting('egg_model') ?? '',
     setEggModel: model => setStudioSetting('egg_model', model ?? ''),
+    defaultAgentCli,
+    setDefaultAgentCli: cli => setStudioSetting('default_agent_cli', cli),
     cliDirectory: cli => studioSetting('cli_directory/' + cli) ?? '',
     setCliDirectory: (cli, directory) => setStudioSetting('cli_directory/' + cli, directory),
     saveStudioAgent: input => tx(() => writeStudioAgent(input)),

@@ -24,6 +24,14 @@ const studioBinding = target => {
 const targetIn = (file, kind, id) => Object.hasOwn(file.agents ?? {}, legacyStudioTarget(kind, id))
   || (file.rules ?? []).some(rule => rule.to === legacyStudioTarget(kind, id)) ? legacyStudioTarget(kind, id) : studioTarget(kind, id);
 
+function withAgentSkills(rule, kind, bot) {
+  if (kind !== 'agent' || bot.execution?.skills === undefined) return rule;
+  const entry = { ...rule };
+  if (bot.execution.skills.length) entry.skill = bot.execution.skills.join(', ');
+  else delete entry.skill;
+  return entry;
+}
+
 export function readAutoloopJson(home, file) {
   try { return JSON.parse(readFileSync(path.join(home, file), 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
@@ -131,7 +139,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
       if (existing && existing.to !== to) throw failure(409, '已有同名规则，绑定到其他 Bot 或本地配置');
       file.agents[to] = buildAgentEntry({ kind, bot, executable, workflowCommand });
       const task = rule.prompt || bot.execution?.task || bot.description;
-      const entry = { ...rule, to, cwd, ...(task ? { prompt: task } : {}) };
+      const entry = withAgentSkills({ ...rule, to, cwd, ...(task ? { prompt: task } : {}) }, kind, bot);
       if (entry.prompt === '') delete entry.prompt;
       file.rules = existing ? file.rules.map(candidate => candidate === existing ? entry : candidate) : [...file.rules, entry];
       await validateAutoloopRules(file);
@@ -144,14 +152,17 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
     return serialize(async () => {
       const file = readRules(), to = targetIn(file, kind, bot.id);
       if (!Object.hasOwn(file.agents, to)) return false;
-      if (kind === 'agent' && !executable && !workflowCommand) return false;
       if (kind === 'workflow' && !workflowCommand) return false;
       const current = file.agents[to];
-      // Tool agents run through run-bot-workflow.mjs; keep that command unless the caller supplies a new one.
       const runner = current.use === 'command' && (current.command ?? []).some(part => String(part).includes('run-bot-workflow')) ? current.command : undefined;
-      const next = buildAgentEntry({ kind, bot, executable, workflowCommand: workflowCommand ?? runner });
-      if (JSON.stringify(file.agents[to]) === JSON.stringify(next)) return false;
+      const backToNative = executable && !bot.execution?.toolId && bot.execution?.skills?.length === 0;
+      const command = workflowCommand ?? (backToNative ? undefined : runner);
+      const next = kind === 'agent' && !executable && !command ? current
+        : buildAgentEntry({ kind, bot, executable, workflowCommand: command });
+      const rules = file.rules.map(rule => rule.to === to ? withAgentSkills(rule, kind, bot) : rule);
+      if (JSON.stringify(current) === JSON.stringify(next) && JSON.stringify(file.rules) === JSON.stringify(rules)) return false;
       file.agents[to] = next;
+      file.rules = rules;
       await validateAutoloopRules(file);
       writeAutoloopJson(home, 'rules.json', file);
       return true;

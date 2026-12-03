@@ -139,6 +139,13 @@ test('studio separates created workflows from global Agents and opens each refer
         if (deskUnavailable) throw new TypeError('工作室列表暂不可用');
         return { ok: true, json: async () => desk };
       }
+      if (url === '/api/cli/default') {
+        desk.studio.defaultCli = body.cli;
+        return { ok: true, json: async () => body };
+      }
+      if (url === '/api/studio/skills') return { ok: true, json: async () => ({ skills: [
+        { name: 'weekly-review' }, { name: 'format-note' }
+      ] }) };
       if (url === '/api/studio/agents') return { ok:true, json:async () => ({...globalNode,...body}) };
       if (url === '/api/studio/run?id=a1') return { ok: true, json: async () => ({ run: null }) };
       if (url === '/api/studio/run') return { ok: true, json: async () => ({ state: 'finished', output: '任务结果' }) };
@@ -419,6 +426,8 @@ test('studio separates created workflows from global Agents and opens each refer
   listeners.get('hashchange')();
   assert.equal(by('#view').findAll('h1')[0].textContent, '贝塔');
 
+  desk.studio.defaultCli = 'codex';
+  desk.studio.canConfigureSkills = true;
   location.hash = '#cli';
   listeners.get('hashchange')();
   assert.equal(by('#view').findAll('h1')[0].textContent, 'CLI 设置');
@@ -430,11 +439,35 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.match(by('.cli-settings').textContent, /D:\/Codex Tools\/codex.exe/);
   assert.deepEqual(requests.find(request => request.url === '/api/cli/directory')?.body,
     { cli: 'codex', directory: 'D:/Codex Tools' });
+  by('#view').findAll('button').find(item => item.textContent === '设置默认 CLI').emit('click');
+  by('[name="default-cli"]').value = 'dsh';
+  await by('#dialog-content').findAll('form')[0].emit('submit');
+  assert.deepEqual(requests.find(request => request.url === '/api/cli/default').body, { cli: 'dsh' });
+  assert.match(by('.cli-kpi').textContent, /默认执行 CLIDSH CLI/);
 
   desk.studio.canChatBots = true;
   desk.autoloop = { online: true };
   location.hash = '#overview';
   listeners.get('hashchange')();
+  desk.studio.agentNodeExecution = true;
+  by('#view').findAll('button').find(item => item.textContent === '新建 Bot').emit('click');
+  by('.project-type-choice').emit('click');
+  assert.equal(by('[name="cli"]').value, 'dsh');
+  await tick();
+  const skill = by('[value="weekly-review"]');
+  assert.equal(skill.checked, false);
+  skill.checked = true;
+  skill.emit('change');
+  const format = by('[value="format-note"]');
+  format.checked = true;
+  format.emit('change');
+  by('[name="name"]').value = '多技能 Agent';
+  await by('#agent-settings-form').emit('submit');
+  const agentSave = requests.findLast(request => request.url === '/api/studio/agents').body;
+  assert.equal(agentSave.cli, 'dsh');
+  assert.deepEqual(agentSave.execution.skills, ['weekly-review', 'format-note']);
+  delete desk.studio.agentNodeExecution;
+  delete desk.studio.canConfigureSkills;
   by('[data-studio-kind="agent"]').emit('click');
   assert.equal(by('[aria-label="运行 进度巡查"]'), undefined);
   clickCard('a1');

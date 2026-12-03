@@ -9,7 +9,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const validSession = (cli, id) => uuid.test(id ?? '') || (cli === 'dsh' && /^session-[a-z0-9-]{4,96}$/i.test(id ?? ''));
 const running = new Set(['queued', 'claimed']);
 
-export function studioConversation({ store, autoloop, run, assertAvailable, workspaces, workspace, verifyReceipt = verifyRecordedDraft }) {
+export function studioConversation({ store, autoloop, run, assertAvailable, workspaces, workspace, skillsDirectory, verifyReceipt = verifyRecordedDraft }) {
   const capturedWorkflowRuns = new Set();
   function find(kind, id) {
     if (typeof id !== 'string' || id.length > 80 || !['agent', 'workflow'].includes(kind))
@@ -161,7 +161,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
           automatic = store.chatAutomations(kind, botId).find(item => !running.has(item.state) && item.text);
         }
         const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun,
-          workspace, rules, preset, inputs, provided: preset ? prompt : undefined,
+          workspace, skillsDirectory, rules, preset, inputs, provided: preset ? prompt : undefined,
           cwd: path.join(workspaces, bot.id), directoryFor: cli => store.cliDirectory(cli), onNode: stage => {
             if (kind !== 'workflow') return;
             stages.set(stage.id, { ...stages.get(stage.id), ...stage });
