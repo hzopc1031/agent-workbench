@@ -66,9 +66,13 @@ function localDefinition(value, cleanText, defaultCli) {
   const cli = value.cli ?? defaultCli ?? (value.provider === 'dsh' ? 'dsh' : 'codex');
   const provider = value.provider ?? (value.cli === 'dsh' ? 'dsh' : 'codex');
   if (!['codex','dsh','grok'].includes(provider) || !['codex','agy','dsh'].includes(cli)) throw Error('局部 Agent 的来源或执行 CLI 无效');
+  const model = typeof value.model === 'string' ? value.model.trim() : value.model;
+  if (model !== undefined && (typeof model !== 'string' || !/^[A-Za-z0-9._:/-]{0,80}$/.test(model)))
+    throw Error('局部 Agent 的模型名称格式无效');
   const execution = agentDefinition(value.execution);
   execution.task = cleanText(execution.task);
-  return { name: cleanText(value.name.trim()), description: cleanText(description.trim()), provider, cli, execution };
+  return { name: cleanText(value.name.trim()), description: cleanText(description.trim()), provider, cli,
+    ...(model !== undefined && { model }), execution };
 }
 
 // Save-time check for the rules of type input-source-binding (config/egg-rules.json). It mirrors the run:
@@ -270,7 +274,9 @@ export function preserveGraphDetails(incoming, saved) {
         const skills = previous.localAgent.execution?.skills;
         const retained = execution === undefined ? previous.localAgent.execution
           : execution && skills !== undefined && execution.skills === undefined ? { ...execution, skills } : execution;
-        merged.localAgent = { ...merged.localAgent, cli: merged.localAgent.cli ?? previous.localAgent.cli,
+        const cli = merged.localAgent.cli ?? previous.localAgent.cli;
+        const model = merged.localAgent.model ?? (cli === previous.localAgent.cli ? previous.localAgent.model : undefined);
+        merged.localAgent = { ...merged.localAgent, cli, model,
           execution: retained };
       }
       if (merged.scope === 'local') merged.agentId = 'local:' + merged.id;

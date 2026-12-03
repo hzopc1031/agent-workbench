@@ -219,12 +219,18 @@ test('default execution CLI persists independently of Egg and is used only for n
   assert.equal((await after('/api/studio/agents', { id: old.id, name: old.name, provider: 'codex', cli: 'codex' })).data.cli, 'codex');
   assert.equal((await after('/api/studio/agents', { name: '新全局', provider: 'codex' })).data.cli, 'agy');
   assert.equal((await after('/api/studio/egg', { prompt: '创建 Agent' })).data.project.cli, 'agy');
-  const graph = { nodes: [{ id: 'local-step', scope: 'local', localAgent: { name: '新局部' } }], edges: [] };
+  const graph = { nodes: [{ id: 'local-step', scope: 'local', localAgent: { name: '新局部', model: 'gemini-4-neon-high' } }], edges: [] };
   const flow = (await after('/api/studio/workflows', { name: '有局部的画布', graph })).data;
   assert.equal(flow.agentNodes[0].cli, 'agy');
+  assert.equal(flow.agentNodes[0].model, 'gemini-4-neon-high');
   await after('/api/cli/default', { cli: 'codex' });
+  delete graph.nodes[0].localAgent.model;
   const edited = await after('/api/studio/workflows', { id: flow.id, revision: flow.updated_at, name: flow.name, graph });
   assert.equal(edited.data.agentNodes[0].cli, 'agy');
+  assert.equal(edited.data.agentNodes[0].model, 'gemini-4-neon-high');
+  graph.nodes[0].localAgent.model = '';
+  const cleared = await after('/api/studio/workflows', { id: flow.id, revision: edited.data.updated_at, name: flow.name, graph });
+  assert.equal(cleared.data.agentNodes[0].model, '');
 });
 
 test('configured skills reach CLI stdin for presets, chat, workflow nodes and scheduled Agent runs', async t => {

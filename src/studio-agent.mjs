@@ -113,7 +113,7 @@ export function agentResult(raw, expected = []) {
 export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, sessionId, onInput }) {
   if (agent.cli === 'agy') {
     // Antigravity has no Autoloop adapter in the pinned version; it runs through its own print mode.
-    const reply = await runAgyConversation(cwd, input, cliDirectory, sessionId || null, agent.model);
+    const reply = await runAgyConversation(cwd, input, cliDirectory, sessionId || null, agent.model, onInput);
     return { ...agentResult(reply.text, outputs), sessionId: reply.sessionId ?? null };
   }
   const program = findCli(agent.cli, agent.cli === 'dsh' ? '.cmd' : '.exe', cliDirectory);
