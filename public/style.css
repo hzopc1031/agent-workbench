@@ -2437,10 +2437,13 @@ dialog.workflow-dialog {
 .wf-palette-item:hover .wf-pal-plus { color: var(--accent); }
 .wf-pal-empty { font-size: 12px; padding: 6px 4px; }
 .wf-palette-foot {
+  display: grid;
+  gap: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
 .wf-palette-foot .button { width: 100%; min-height: 32px; font-size: 12.5px; }
+.wf-palette-foot .link-button { justify-self: center; font-size: 12px; }
 
 /* Center Infinite Pan & Zoom Canvas */
 .wf-canvas-wrap {
@@ -2462,7 +2465,8 @@ dialog.workflow-dialog {
   user-select: none;
   touch-action: none;
 }
-.wf-stage.is-panning { cursor: grabbing; }
+.wf-stage.is-panning,
+.wf-stage.is-node-dragging { cursor: grabbing; }
 .wf-stage.is-connecting { cursor: crosshair; }
 .wf-plane {
   position: absolute;
@@ -2484,12 +2488,17 @@ dialog.workflow-dialog {
 }
 .wf-arrow-fill { fill: var(--line-strong); }
 .wf-arrow-active-fill { fill: var(--accent); }
+.wf-arrow-done-fill { fill: #10b981; }
 .wf-edge-path {
   fill: none;
   stroke: var(--line-strong);
   stroke-width: 2.2;
   stroke-linecap: round;
   transition: stroke 160ms var(--ease), stroke-width 160ms var(--ease);
+}
+.wf-edge-path.is-done {
+  stroke: #10b981;
+  stroke-width: 2.3;
 }
 .wf-edge-path.is-highlight {
   stroke: var(--accent);
@@ -2560,6 +2569,7 @@ dialog.workflow-dialog {
   box-shadow: var(--shadow-xs);
   transition: opacity 140ms var(--ease), background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease), transform 140ms var(--ease);
 }
+.wf-edge-mid.is-visible .wf-edge-del { opacity: 0.88; }
 .wf-edge-mid:hover .wf-edge-del,
 .wf-edge-mid:focus-within .wf-edge-del,
 .wf-edge-del:hover {
@@ -2581,8 +2591,17 @@ dialog.workflow-dialog {
   border-top-width: 3px;
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
+  cursor: grab;
+  touch-action: none;
   transition: border-color 160ms var(--ease), box-shadow 160ms var(--ease);
 }
+.graph-node.wf-node.is-dragging {
+  cursor: grabbing;
+  z-index: 16;
+  border-color: var(--accent);
+  box-shadow: var(--shadow-lg), 0 0 0 3px var(--accent-ring);
+}
+.graph-node.wf-node.is-dragging .graph-node-name { cursor: grabbing; }
 .graph-node.wf-node[data-run-state="running"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 4px var(--accent-ring), var(--shadow-md);
@@ -2603,8 +2622,9 @@ dialog.workflow-dialog {
   display: grid;
   gap: 4px;
   align-content: start;
-  padding: 0 18px 0 0;
+  padding: 0 42px 0 0;
   min-height: 0;
+  cursor: grab;
 }
 .wf-node-head {
   display: flex;
@@ -2660,18 +2680,39 @@ dialog.workflow-dialog {
 .wf-node .graph-node-status[data-state="skipped"] { color: var(--warn-ink); }
 .wf-node .graph-handle {
   position: absolute;
-  top: 6px;
-  right: 26px;
+  top: 5px;
+  right: 46px;
   z-index: 2;
-  min-width: 22px;
-  min-height: 22px;
+  min-width: 20px;
+  min-height: 20px;
   padding: 0;
-  font-size: 12px;
+  font-size: 11px;
   border-radius: 5px;
-  opacity: 0.45;
+  opacity: 0.35;
 }
+.wf-node-dup {
+  position: absolute;
+  top: 4px;
+  right: 25px;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+  opacity: 0;
+  transition: opacity 140ms var(--ease), background 140ms var(--ease), color 140ms var(--ease);
+}
+.wf-node:hover .wf-node-dup,
+.wf-node.is-selected .wf-node-dup,
+.wf-node-dup:focus-visible { opacity: 0.85; }
+.wf-node-dup:hover { background: var(--accent-soft); color: var(--accent-dark); opacity: 1; }
 .wf-node:hover .graph-handle,
-.wf-node.is-selected .graph-handle { opacity: 1; }
+.wf-node.is-selected .graph-handle { opacity: 0.9; }
 .wf-node .graph-handle:hover { background: var(--surface-2); color: var(--ink); }
 .wf-node .wf-node-del { opacity: 0.35; }
 .wf-node:hover .wf-node-del,

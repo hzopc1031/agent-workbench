@@ -1125,8 +1125,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const savedNodes = new Set(workflow?.graph?.nodes.map(item => item.id));
   const NODE_W = 240, NODE_H = 104, PORT_Y = 48;
   const vp = { x: 0, y: 0, zoom: 1 };
-  let selected = nodes[0]?.id, pointer, connectFrom, dirty = false;
-  let dragPan = null, pendingConn = null, connecting = null, suppressPortClick = false;
+  let selected = nodes[0]?.id, connectFrom, dirty = false;
+  let dragPan = null, dragNode = null, pendingConn = null, connecting = null;
+  let suppressPortClick = false, suppressCardClick = false;
   let showMinimap = true, quickMenuOpen = false;
   const undoStack = [], redoStack = [];
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1152,7 +1153,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const edgeSvg = svgEl('svg', { class: 'wf-edges', 'aria-hidden': 'true' }) ?? node('div', { class: 'wf-edges', 'aria-hidden': 'true' });
   const edgeControls = node('div', { class: 'wf-edge-controls' });
   const cards = node('div', { class: 'graph-nodes' });
-  const plane = node('div', { class: 'graph-plane wf-plane' }, edgeSvg, edgeControls, cards);
+  const plane = node('div', { class: 'graph-plane wf-plane' }, edgeSvg, cards, edgeControls);
   const quickPopover = node('div', { class: 'wf-quick-popover', hidden: true, role: 'dialog', 'aria-label': '快速追加节点' });
   const emptyOverlay = node('div', { class: 'wf-empty-overlay', hidden: true });
   const minimapCanvas = node('div', { class: 'wf-minimap-canvas' });
@@ -1291,7 +1292,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       markerNormal.append(svgEl('path', { d: 'M 0 1 L 9 5 L 0 9 z', class: 'wf-arrow-fill' }));
       const markerActive = svgEl('marker', { id: 'wf-arrow-active', viewBox: '0 0 10 10', refX: '8.5', refY: '5', markerWidth: '6.5', markerHeight: '6.5', orient: 'auto-start-reverse' });
       markerActive.append(svgEl('path', { d: 'M 0 1 L 9 5 L 0 9 z', class: 'wf-arrow-active-fill' }));
-      defs.append(markerNormal, markerActive);
+      const markerDone = svgEl('marker', { id: 'wf-arrow-done', viewBox: '0 0 10 10', refX: '8.5', refY: '5', markerWidth: '6.5', markerHeight: '6.5', orient: 'auto-start-reverse' });
+      markerDone.append(svgEl('path', { d: 'M 0 1 L 9 5 L 0 9 z', class: 'wf-arrow-done-fill' }));
+      defs.append(markerNormal, markerActive, markerDone);
       const parts = [defs];
 
       for (const edge of graph.edges) {
@@ -1301,18 +1304,20 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         const srcState = nodeRunStates.get(src.id)?.state;
         const dstState = nodeRunStates.get(dst.id)?.state;
         const isFlowing = activeRun || srcState === 'running' || dstState === 'running';
+        const isDone = !isFlowing && srcState === 'finished' && dstState === 'finished';
         const isSelectedEdge = selected === edge.from || selected === edge.to;
         const d = bezierPath(x1, y1, x2, y2);
+        const marker = isFlowing || isSelectedEdge ? 'url(#wf-arrow-active)' : isDone ? 'url(#wf-arrow-done)' : 'url(#wf-arrow)';
         parts.push(svgEl('path', {
           d,
-          class: 'wf-edge-path' + (isFlowing ? ' is-flowing' : '') + (isSelectedEdge ? ' is-highlight' : ''),
-          'marker-end': isFlowing || isSelectedEdge ? 'url(#wf-arrow-active)' : 'url(#wf-arrow)'
+          class: 'wf-edge-path' + (isFlowing ? ' is-flowing' : isDone ? ' is-done' : '') + (isSelectedEdge ? ' is-highlight' : ''),
+          'marker-end': marker
         }));
         const mx = Math.round((x1 + x2) / 2), my = Math.round((y1 + y2) / 2);
         const bindLabel = edge.bindings?.length
           ? edge.bindings.map(b => (b.output === 'output' ? 'output' : b.output) + '→' + (b.input || '?')).join(', ')
           : '';
-        const wrap = node('div', { class: 'wf-edge-mid' + (bindLabel ? ' has-binding' : '') },
+        const wrap = node('div', { class: 'wf-edge-mid' + (bindLabel ? ' has-binding' : '') + (isSelectedEdge ? ' is-visible' : '') },
           bindLabel && node('button', {
             type: 'button', class: 'wf-edge-pill', title: '点击编辑字段映射：' + bindLabel,
             onclick: event => { event?.stopPropagation?.(); openNode(dst, true); }
@@ -1346,8 +1351,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
 
   function drawMinimap() {
-    if (!showMinimap) return;
-    if (!nodes.length) { minimapCanvas.replaceChildren(); return; }
+    minimap.hidden = !showMinimap || !nodes.length;
+    if (minimap.hidden) { minimapCanvas.replaceChildren(); return; }
     const mapW = 160, mapH = 98;
     const minX = Math.min(0, ...nodes.map(n => n.x)) - 48;
     const minY = Math.min(0, ...nodes.map(n => n.y)) - 48;
@@ -1714,20 +1719,37 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     }));
   }
 
+  function duplicateNode(item) {
+    if (nodes.length >= 20) { notify('画布最多支持 20 个节点', true); return; }
+    pushSnapshot();
+    const copy = structuredClone(item);
+    copy.id = newId();
+    if (copy.scope === 'local') copy.agentId = 'local:' + copy.id;
+    copy.name = copy.name ? copy.name + ' 副本' : '';
+    copy.x = Math.min(3900, (item.x ?? 40) + 32);
+    copy.y = Math.min(3900, (item.y ?? 40) + 32);
+    nodes.push(copy);
+    selected = copy.id;
+    markDirty();
+    renderGraph();
+  }
+
   function renderEmptyOverlay() {
     emptyOverlay.hidden = nodes.length > 0;
     if (nodes.length > 0) return;
     emptyOverlay.replaceChildren(
       node('div', { class: 'wf-empty-card' },
-        node('h3', {}, '开始编排多 Agent 工作流'),
+        node('h3', {}, '3 秒开启你的多 Agent 工作流'),
         node('p', { class: 'muted' }, '从左侧节点库点击或拖拽到画布，或一键套用经典编排模板：'),
         node('div', { class: 'wf-template-grid' },
           node('button', { type: 'button', class: 'wf-template-btn', onclick: () => applyTemplate('linear') },
-            node('strong', {}, '双步串行流水线'), node('span', {}, '调研分析 → 结论汇总，经典两段式协作')),
+            node('strong', {}, '串行接力 · 调研 → 总结'), node('span', {}, '两阶段流水线，适合资料分析后提炼结论')),
           node('button', { type: 'button', class: 'wf-template-btn', onclick: () => applyTemplate('parallel') },
-            node('strong', {}, '多视角并行评审'), node('span', {}, '双路并行拆解 → 自动汇合决策')),
+            node('strong', {}, '并行评审 · 多视角 → 汇合'), node('span', {}, '双分支并行拆解，再交由汇总节点统一决策')),
+          node('button', { type: 'button', class: 'wf-template-btn', onclick: () => { workflowDialog.close(); openEggBot(); } },
+            node('strong', {}, 'Egg Bot 一句话生成'), node('span', {}, '用自然语言描述目标，AI 自动搭建整张流程')),
           node('button', { type: 'button', class: 'wf-template-btn', onclick: () => applyTemplate('single') },
-            node('strong', {}, localEnabled ? '从空白局部节点起步' : '添加首个 Agent 节点'), node('span', {}, '自由定制提示词与字段连线')))));
+            node('strong', {}, localEnabled ? '空白局部节点起步' : '添加首个 Agent 节点'), node('span', {}, '自由定制提示词与字段连线')))));
   }
 
   function renderGraph() {
@@ -1750,32 +1772,31 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         class: 'graph-node wf-node' + (item.id === selected ? ' is-selected' : '') + (item.id === connectFrom ? ' is-link-source' : ''),
         'data-node-kind': kind,
         'data-run-state': runState,
+        onpointerdown: event => {
+          if (event.button !== 0) return;
+          if (event.target?.closest?.('.wf-port, .wf-quick-add, .wf-node-del, .wf-node-dup')) return;
+          event?.stopPropagation?.();
+          closeQuickMenu();
+          dragNode = {
+            id: event.pointerId,
+            item,
+            tile,
+            startX: event.clientX,
+            startY: event.clientY,
+            origX: item.x,
+            origY: item.y,
+            active: false,
+            snap: JSON.stringify({ nodes: graph.nodes, edges: graph.edges })
+          };
+        },
         onfocusin: () => { selected = item.id; for (const other of cards.children) other.classList.toggle('is-selected', other === tile); },
         onkeydown: event => {
           if (event.key === 'Delete' && event.target.tagName !== 'INPUT') { event.preventDefault(); deleteNode(item); }
         }
       });
       nodeTilesMap.set(item.id, tile);
-      let movedDuringDrag = false;
       const handle = node('button', { type: 'button', class: 'graph-handle', 'aria-label': '移动 ' + nodeName(item),
-        title: '拖动移动节点，或用方向键微调', onpointerdown: event => {
-          if (event.button !== 0) return;
-          event?.stopPropagation?.();
-          movedDuringDrag = false;
-          pointer = { id: event.pointerId, startX: event.clientX, startY: event.clientY, origX: item.x, origY: item.y, snap: JSON.stringify({ nodes: graph.nodes, edges: graph.edges }) };
-          handle.setPointerCapture?.(event.pointerId);
-        }, onpointermove: event => {
-          if (pointer?.id === event.pointerId) {
-            if (!movedDuringDrag && Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) > 3) {
-              movedDuringDrag = true;
-              undoStack.push(pointer.snap);
-              if (undoStack.length > 40) undoStack.shift();
-              redoStack.length = 0;
-              updateUndoButtons();
-            }
-            move(item, tile, pointer.origX + (event.clientX - pointer.startX) / vp.zoom, pointer.origY + (event.clientY - pointer.startY) / vp.zoom);
-          }
-        }, onlostpointercapture: () => { pointer = null; }, onkeydown: event => {
+        title: '拖动卡片任意位置移动，或用方向键微调', onkeydown: event => {
           const delta = { ArrowUp: [0, -20], ArrowDown: [0, 20], ArrowLeft: [-20, 0], ArrowRight: [20, 0] }[event.key];
           if (delta) { event.preventDefault(); move(item, tile, item.x + delta[0], item.y + delta[1]); }
         } }, '⋮⋮');
@@ -1795,8 +1816,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         onpointerdown: event => {
           if (event.button !== 0) return;
           event?.stopPropagation?.();
+          closeQuickMenu();
           pendingConn = { id: event.pointerId, fromId: item.id, startX: event.clientX, startY: event.clientY, dragged: false };
-          stage.setPointerCapture?.(event.pointerId);
         },
         onclick: event => {
           event?.stopPropagation?.();
@@ -1813,9 +1834,15 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
           openQuickMenu(item.x + NODE_W + 76, item.y, item.id);
         }
       }, '+');
+      const dupBtn = node('button', {
+        type: 'button', class: 'wf-node-dup', title: '复制此节点',
+        'aria-label': '复制节点 ' + nodeName(item),
+        onclick: event => { event?.stopPropagation?.(); duplicateNode(item); }
+      }, '⧉');
       tile.append(
         node('button', { type: 'button', class: 'graph-node-name', 'data-graph-id': item.id,
-          'aria-pressed': String(item.id === selected), 'aria-haspopup': connectFrom ? undefined : 'dialog', onclick: () => linkTo(item)
+          'aria-pressed': String(item.id === selected), 'aria-haspopup': connectFrom ? undefined : 'dialog',
+          onclick: () => { if (suppressCardClick) { suppressCardClick = false; return; } linkTo(item); }
         },
         node('div', { class: 'wf-node-head' },
           avatarEl,
@@ -1826,12 +1853,13 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         previewText && node('p', { class: 'wf-node-preview' }, previewText),
         node('div', { class: 'wf-node-foot' }, status, duration)),
         handle,
+        dupBtn,
         node('button', { type: 'button', class: 'graph-port graph-port-in wf-port wf-port-in', 'data-graph-to': item.id,
           'aria-label': '连接到 ' + nodeName(item), title: '作为连线终点', onclick: () => linkTo(item) }),
         portOut,
         quickAppend,
         node('button', { type: 'button', class: 'graph-node-remove wf-node-del', 'aria-label': '删除节点 ' + nodeName(item),
-          title: '删除节点（选中后也可按 Delete）', onclick: () => deleteNode(item) }, '×'));
+          title: '删除节点（选中后也可按 Delete）', onclick: event => { event?.stopPropagation?.(); deleteNode(item); } }, '×'));
       tilePosition(tile, item);
       return tile;
     }));
@@ -1842,7 +1870,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     renderEmptyOverlay();
   }
 
-  // Infinite Canvas Pan, Zoom, Magnetic Wire Drag & Palette Drag-and-Drop
+  // Infinite Canvas Pan, Whole-Card Node Drag, Zoom, Magnetic Wire Drag & Palette Drag-and-Drop
   stage.addEventListener?.('pointerdown', event => {
     if (event.button !== 0) return;
     if (event.target === stage || event.target === plane || event.target === edgeSvg) {
@@ -1853,6 +1881,25 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     }
   });
   stage.addEventListener?.('pointermove', event => {
+    if (dragNode && dragNode.id === event.pointerId) {
+      const dx = (event.clientX - dragNode.startX) / vp.zoom;
+      const dy = (event.clientY - dragNode.startY) / vp.zoom;
+      if (!dragNode.active && Math.hypot(dx, dy) > 4) {
+        dragNode.active = true;
+        stage.setPointerCapture?.(event.pointerId);
+        undoStack.push(dragNode.snap);
+        if (undoStack.length > 40) undoStack.shift();
+        redoStack.length = 0;
+        updateUndoButtons();
+        dragNode.tile.classList?.toggle?.('is-dragging', true);
+        stage.classList?.toggle?.('is-node-dragging', true);
+      }
+      if (dragNode.active) {
+        const snapPos = v => event.shiftKey ? v : Math.round(v / 8) * 8;
+        move(dragNode.item, dragNode.tile, snapPos(dragNode.origX + dx), snapPos(dragNode.origY + dy));
+      }
+      return;
+    }
     if (dragPan && dragPan.id === event.pointerId) {
       vp.x = dragPan.origX + (event.clientX - dragPan.startX);
       vp.y = dragPan.origY + (event.clientY - dragPan.startY);
@@ -1860,8 +1907,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       return;
     }
     if (pendingConn && pendingConn.id === event.pointerId) {
-      if (!pendingConn.dragged && Math.hypot(event.clientX - pendingConn.startX, event.clientY - pendingConn.startY) > 6) {
+      if (!pendingConn.dragged && Math.hypot(event.clientX - pendingConn.startX, event.clientY - pendingConn.startY) > 5) {
         pendingConn.dragged = true;
+        stage.setPointerCapture?.(event.pointerId);
         const w = clientToWorld(event.clientX, event.clientY);
         connecting = { fromId: pendingConn.fromId, x: w.x, y: w.y, targetId: null };
         stage.classList?.toggle?.('is-connecting', true);
@@ -1873,7 +1921,18 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       }
     }
   });
-  stage.addEventListener?.('pointerup', event => {
+  const finishStagePointer = event => {
+    if (dragNode && dragNode.id === event.pointerId) {
+      const wasActive = dragNode.active;
+      const draggedTile = dragNode.tile;
+      dragNode = null;
+      if (wasActive) {
+        suppressCardClick = true;
+        setTimeout(() => { suppressCardClick = false; }, 0);
+        draggedTile.classList?.toggle?.('is-dragging', false);
+        stage.classList?.toggle?.('is-node-dragging', false);
+      }
+    }
     if (dragPan && dragPan.id === event.pointerId) {
       dragPan = null;
       stage.classList?.toggle?.('is-panning', false);
@@ -1902,7 +1961,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         }
       }
     }
-  });
+  };
+  stage.addEventListener?.('pointerup', finishStagePointer);
+  stage.addEventListener?.('pointercancel', finishStagePointer);
   stage.addEventListener?.('wheel', event => {
     event.preventDefault();
     const factor = event.deltaY < 0 ? 1.08 : 0.92;
@@ -2151,7 +2212,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     node('div', { class: 'wf-palette-head' }, node('strong', {}, '节点库'), paletteCount),
     paletteSearch,
     paletteBody,
-    node('div', { class: 'wf-palette-foot' }, addNode));
+    node('div', { class: 'wf-palette-foot' },
+      addNode,
+      linkButton('+ 新建全局 Agent', () => { workflowDialog.close(); editStudioAgent(); })));
 
   const save = node('button', { type: 'submit', class: 'button ' + (workflow ? 'primary' : 'primary') }, '保存工作流');
   async function saveGraph(nodeId) {
@@ -2238,10 +2301,12 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     }
   };
   document.addEventListener?.('keydown', onGraphKeydown);
+  window.addEventListener?.('pointerup', finishStagePointer);
   const cleanupGraph = () => {
     clearTimeout(closeTimer);
     clearTimeout(runTimer);
     document.removeEventListener?.('keydown', onGraphKeydown);
+    window.removeEventListener?.('pointerup', finishStagePointer);
     workflowDialog.removeEventListener?.('close', cleanupGraph);
   };
   workflowDialog.addEventListener?.('close', cleanupGraph);

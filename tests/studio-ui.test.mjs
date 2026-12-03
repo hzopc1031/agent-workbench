@@ -756,6 +756,14 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.ok(by('.wf-dock'));
   assert.ok(by('.wf-dock').findAll('button').some(b => b.textContent === '自动排版'));
   assert.ok(by('.wf-dock').findAll('button').some(b => b.textContent === '撤销'));
+  // Whole-card pointer dragging anywhere on .wf-node moves the node without needing the handle
+  const firstNode = by('.graph-nodes').findAll('.graph-node')[0];
+  const beforeLeft = firstNode.style.left;
+  firstNode.emit('pointerdown', { button: 0, pointerId: 7, clientX: 100, clientY: 100, target: firstNode });
+  by('.wf-stage').emit('pointermove', { button: 0, pointerId: 7, clientX: 148, clientY: 132 });
+  by('.wf-stage').emit('pointerup', { button: 0, pointerId: 7, clientX: 148, clientY: 132 });
+  assert.notEqual(firstNode.style.left, beforeLeft);
+  assert.ok(by('.wf-node-dup'));
   by('#workflow-dialog').close();
   location.hash = '#cli';
   listeners.get('hashchange')();
