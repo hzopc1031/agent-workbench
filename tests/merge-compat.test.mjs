@@ -134,3 +134,25 @@ test('local nodes without a node name are titled by their local Agent name when 
   const flow = desk.data.studio.workflows.find(item => item.id === created.data.id);
   assert.deepEqual(flow.graph.nodes.map(node => node.name), ['采集', '写稿']);
 });
+test('editing a scheduled Codex bot retains its provisioned workspace only', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'native-workspace-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const api = createAutoloop({home}), bot = {id:'one',name:'demo',cli:'codex',description:'run'};
+  const target = 'agent-workbench-agent-one';
+  const params = {kind:'agent', bot, executable:'codex', cwd:home};
+  const file = () => readAutoloopJson(home, 'rules.json');
+  const rule = {name:'morning',when:{cron:'0 8 * * *'}};
+  await api.saveRule({...params,rule});
+  assert.equal(file().agents[target].access,'read');
+  const setup = file();
+  setup.agents[target].access='edit';
+  writeAutoloopJson(home,'rules.json',setup);
+  await api.syncBotAgent({...params, bot:{...bot, name:'renamed'}});
+  assert.equal(file().agents[target].access,'edit');
+  await api.saveRule({...params,rule:{...rule,prompt:'new'}});
+  assert.equal(file().agents[target].access,'edit');
+  await assert.rejects(api.saveRule({...params,cwd:path.join(home,'other'),rule:{...rule,name:'other'}}),/工作目录/);
+  assert.equal(file().rules.length,1);
+  await api.saveRule({...params,cwd:path.join(home,'other'),rule});
+  assert.equal(file().agents[target].access,'read');
+});

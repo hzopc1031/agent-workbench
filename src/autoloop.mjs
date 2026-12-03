@@ -118,7 +118,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
   // The worker name comes from the running hub's config, so older installations keep their worker.
   const workerName = () => readAutoloopJson(home, 'config.json')?.worker?.name || autoloopWorker;
 
-  function buildAgentEntry({ kind, bot, executable, workflowCommand }) {
+  function buildAgentEntry({ kind, bot, executable, workflowCommand, access = 'read' }) {
     const worker = workerName();
     const codexModel = bot.model || process.env.CODEX_MODEL || 'gpt-6.2-sol';
     const agyModel = bot.model || process.env.AGY_MODEL || '';
@@ -128,8 +128,23 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
         ? { name: bot.name, worker, use: 'command',
           command: [executable, '--print', '{prompt}', '--mode', 'plan', '--disable-slash-commands', ...(agyModel ? ['--model', agyModel] : [])],
           access: 'read', maxActive: 1, timeout: 25 }
-        : { name: bot.name, worker, use: bot.cli, access: 'read',
+        : { name: bot.name, worker, use: bot.cli, access,
           ...(bot.cli === 'codex' && { model: codexModel }), program: executable, maxActive: 1 };
+  }
+
+  // Native access belongs to a shared runner. Preserve a provisioned editable
+  // workspace on ordinary edits, without extending it to another directory.
+  function retainedAccess(file, to, bot, cwd, ruleName) {
+    const current = file.agents[to];
+    if (current?.use !== 'codex' || bot.cli !== 'codex' || current.access !== 'edit') return 'read';
+    const rules = file.rules.filter(r => r.to === to);
+    if (!rules.length) return 'read';
+    if (cwd && rules.some(r => path.resolve(r.cwd) !== path.resolve(cwd))) {
+      if (rules.some(r => r.name !== ruleName))
+        throw failure(409, '这些定时规则共享可写工作目录，请为其他目录选择独立 Bot');
+      return 'read';
+    }
+    return 'edit';
   }
 
   function saveRule({ rule, kind, bot, executable, workflowCommand, cwd }) {
@@ -137,7 +152,8 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
       const file = readRules(), to = targetIn(file, kind, bot.id);
       const existing = file.rules.find(candidate => candidate.name === rule.name);
       if (existing && existing.to !== to) throw failure(409, '已有同名规则，绑定到其他 Bot 或本地配置');
-      file.agents[to] = buildAgentEntry({ kind, bot, executable, workflowCommand });
+      file.agents[to] = buildAgentEntry({ kind, bot, executable, workflowCommand,
+        access: kind === 'agent' && !workflowCommand ? retainedAccess(file, to, bot, cwd, rule.name) : 'read' });
       const task = rule.prompt || bot.execution?.task || bot.description;
       const entry = withAgentSkills({ ...rule, to, cwd, ...(task ? { prompt: task } : {}) }, kind, bot);
       if (entry.prompt === '') delete entry.prompt;
@@ -158,7 +174,8 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
       const backToNative = executable && !bot.execution?.toolId && bot.execution?.skills?.length === 0;
       const command = workflowCommand ?? (backToNative ? undefined : runner);
       const next = kind === 'agent' && !executable && !command ? current
-        : buildAgentEntry({ kind, bot, executable, workflowCommand: command });
+        : buildAgentEntry({ kind, bot, executable, workflowCommand: command,
+          access: kind === 'agent' && !command ? retainedAccess(file, to, bot) : 'read' });
       const rules = file.rules.map(rule => rule.to === to ? withAgentSkills(rule, kind, bot) : rule);
       if (JSON.stringify(current) === JSON.stringify(next) && JSON.stringify(file.rules) === JSON.stringify(rules)) return false;
       file.agents[to] = next;
