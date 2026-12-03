@@ -56,6 +56,27 @@ test('单篇要求审稿降为草稿，Article 不降为普通帖', async t=>{
   f.opts.inputs.submission.reviewOnly=true;
   await deliverColumn(f.opts); assert.equal(f.writes.at(-1).mode,'draft');
 });
+test('发布后可以接已登记的本地记账节点，分支或其他后续工具不会放行', async t => {
+  const f = setup(t, 'publish');
+  const { placement, policies } = f.opts;
+  policies.w.afterDeliveryTool = 'pht.save-draft';
+  placement.terminal = false;
+  for (const nextTool of [undefined, 'another.tool']) {
+    await assert.rejects(deliverColumn({ ...f.opts, placement: { ...placement, nextTool } }), /未登记/);
+  }
+  assert.equal(f.writes.length, 0);
+  const result = await deliverColumn({ ...f.opts, placement: { ...placement, nextTool: 'pht.save-draft' } });
+  assert.equal(result.fields.state, 'published');
+  assert.equal(f.writes.filter(w => w.type === 'fill').length, 1);
+});
+test('切换发布模式时已到点的轮次仍按原草稿模式，后续时段直接发布', async t => {
+  const before = setup(t, 'publish');
+  before.opts.policies.w.publishFrom = '2026-06-01T12:00:00Z';
+  assert.equal((await deliverColumn(before.opts)).fields.state, 'awaiting-user-review');
+  const after = setup(t, 'publish');
+  after.opts.policies.w.publishFrom = '2026-06-01T08:00:00Z';
+  assert.equal((await deliverColumn(after.opts)).fields.state, 'published');
+});
 test('发送结果未知保留原 ID，再次运行只读核对', async t=>{
   const f=setup(t,'publish');
   const request=async (route,b)=>{

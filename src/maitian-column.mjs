@@ -33,7 +33,8 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     !s.sourceUrls.some(url => s.content.includes(url)) || !Array.isArray(s.images) || typeof s.reviewOnly !== 'boolean') throw Error('定稿缺少完整正文、署名、来源、素材清单或审核范围');
   if (s.format !== 'post') throw Error('当前麦田栏目接口仅核实普通 X 帖能力。长文及封面保留在画布，本轮没有降级或投递');
   const p = (policies ?? read(policyFile))[placement?.workflowId];
-  if (!p || !placement?.terminal || placement.nodeId !== p.nodeId || !['draft','publish'].includes(p.mode)) throw Error('此末节点未登记栏目投递权限');
+  const bookkeeping = p?.afterDeliveryTool && p.afterDeliveryTool === placement?.nextTool;
+  if (!p || (!placement?.terminal && !bookkeeping) || placement.nodeId !== p.nodeId || !['draft','publish'].includes(p.mode)) throw Error('此节点未登记栏目投递权限');
   if (!placement.schedule) return { text: '手动预览，未投递。\n\n' + s.content, fields: { state: 'preview', postId: '' } };
   const { at, rule } = placement.schedule;
   const time = Date.parse(at);
@@ -43,7 +44,8 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   if (!p.times.includes(clock) || read(p.activationFile).active !== true) throw Error('此时段或栏目尚未启用');
   const slot = day + '/' + clock, runKey = p.keyPrefix + slot;
   const folder = path.join(p.jobs, day, clock.replace(':','')), receipt = path.join(folder, 'workflow-delivery.json');
-  const mode = s.reviewOnly ? 'draft' : p.mode;
+  const beforeCutover = p.publishFrom && !(time >= Date.parse(p.publishFrom));
+  const mode = s.reviewOnly || beforeCutover ? 'draft' : p.mode;
   if (p.weightModule && (await import(pathToFileURL(p.weightModule))).xWeightedCount(s.content) > p.maxWeight)
     throw Error('超过本栏 X 正文计权限制，本轮未投递');
   if (s.images.length > 4) throw Error('普通 X 帖最多支持四张图片');

@@ -148,7 +148,14 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       record(node, 'skipped', { output: '上游未完成：' + blocked.map(parent => parent.name).join('、') });
       continue;
     }
-    const unmet = graph.edges.filter(edge => edge.to === node.id).flatMap(edge =>
+    const incoming = graph.edges.filter(edge => edge.to === node.id);
+    const preview = !schedule && incoming.some(edge => results.get(edge.from).fields?.state === 'preview'
+      && edge.require?.some(condition => condition.field === 'state' && condition.equals === 'published'));
+    if (preview) {
+      record(node, 'skipped', { output: '本轮仅预览，跳过发帖后的处理。' });
+      continue;
+    }
+    const unmet = incoming.flatMap(edge =>
       (edge.require ?? []).map(rule => unmetRequirement(results.get(edge.from), rule)).filter(Boolean));
     if (unmet.length) {
       record(node, 'failed', { output: unmet.join('；') + '。本步未执行。' });
@@ -166,12 +173,15 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       const input = agentInput(agent, profile, task, outputs, skillText);
       checkRunnable(node.agentId);
       record(node, 'running', { input, inputSent: false });
+      const outgoing = graph.edges.filter(edge => edge.from === node.id);
+      const next = outgoing.length === 1 && graph.nodes.find(item => item.id === outgoing[0].to);
+      const nextTool = next && !graph.edges.some(edge => edge.from === next.id) && agents.get(next.agentId)?.execution?.toolId;
       const value = await execute({ agent, profile, prompt: task, input, skillText, outputs, runId: runId + ':' + node.id,
         inputs: Object.fromEntries(inputs.map(item => [item.input, item.value])),
         // Whether each input was produced by a tool node or by a model, so plugins can refuse model-chosen write targets.
         inputSources: Object.fromEntries(inputs.map(item => [item.input,
           agents.get(graph.nodes.find(other => other.id === item.nodeId)?.agentId)?.execution?.toolId ? 'tool' : 'agent'])),
-        placement: { workflowId: workflow.id, nodeId: node.id, terminal: !graph.edges.some(edge => edge.from === node.id), schedule },
+        placement: { workflowId: workflow.id, nodeId: node.id, terminal: !outgoing.length, ...(nextTool && { nextTool }), schedule },
         cwd: profile.cwd, cliDirectory: directoryFor(agent.cli),
         onInput: actual => record(node, 'running', invocationFromInput(actual)),
         // A built-in tool that starts a CLI of its own (e.g. to pick a column) records that spawn without replacing the tool input.
@@ -192,7 +202,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
   const list = [...results.values()], failed = list.filter(node => node.state === 'failed');
   const stoppers = list.filter(node => node.stop && node.state === 'finished');
   const notTerminal = new Set(graph.edges.map(edge => edge.from));
-  const conclusions = list.filter(node => node.state === 'finished' && !notTerminal.has(node.id));
+  const conclusions = list.filter(node => node.state === 'finished' &&
+    (!notTerminal.has(node.id) || ['published', 'preview'].includes(node.fields?.state)));
   const text = [...failed.map(node => '未完成节点：' + node.name + '\n' + node.output),
     ...conclusions.map(node => node.name + '：' + node.output)].join('\n\n');
   // A quality stop with nothing failed ends the run as "nothing to do": the first line is what Autoloop reads as that outcome.
