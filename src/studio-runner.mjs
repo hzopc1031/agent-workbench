@@ -37,7 +37,8 @@ async function executeAgent(options) {
   if (!toolId) return runAgentCli(options);
   const tool = studioTool(toolId);
   // Plugin tools run in their own child process; see src/tool-plugin-host.mjs.
-  if (tool.spec) return runPluginTool({ tool, inputs: options.inputs, inputSources: options.inputSources, runId: options.runId, onInput: options.onInput });
+  if (tool.spec) return runPluginTool({ tool, inputs: options.inputs, inputSources: options.inputSources, runId: options.runId,
+    placement: options.placement, onInput: options.onInput });
   options.onInput?.(JSON.stringify({ tool: tool.id, inputs: options.inputs }, null, 2));
   return tools[tool.id]({ receiptFile: defaultReceipts, ...options });
 }
@@ -112,7 +113,7 @@ function upstreamInputs(graph, node, results, required) {
   return inputs;
 }
 
-export async function runStudioWorkflow({ workflow, directoryFor, rules = [], triggerInput, workspace = process.cwd(),
+export async function runStudioWorkflow({ workflow, directoryFor, rules = [], triggerInput, schedule, workspace = process.cwd(),
   runId = randomUUID(), skillsDirectory, execute = executeAgent, onNode = () => {} }) {
   const graph = workflow.graph ?? linearWorkflow(workflow.agentNodes.map(agent => agent.id));
   const agents = new Map(workflow.agentNodes.map(agent => [agent.id, agent]));
@@ -152,7 +153,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       record(node, 'failed', { output: unmet.join('；') + '。本步未执行。' });
       continue;
     }
-    const agent = agents.get(node.agentId), profile = agentProfile(agent, rules, workspace);
+    const workdirs = new Set(rules.filter(rule => rule.botKind === 'workflow' && rule.botId === workflow.id && rule.cwd).map(rule => rule.cwd));
+    const agent = agents.get(node.agentId), profile = agentProfile(agent, rules, workdirs.size === 1 ? [...workdirs][0] : workspace);
     try {
       const inputs = upstreamInputs(graph, node, results, profile.inputs);
       const outputs = outputFieldSpecs(graph, node, agents);
@@ -167,6 +169,7 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         // Whether each input was produced by a tool node or by a model, so plugins can refuse model-chosen write targets.
         inputSources: Object.fromEntries(inputs.map(item => [item.input,
           agents.get(graph.nodes.find(other => other.id === item.nodeId)?.agentId)?.execution?.toolId ? 'tool' : 'agent'])),
+        placement: { workflowId: workflow.id, nodeId: node.id, terminal: !graph.edges.some(edge => edge.from === node.id), schedule },
         cwd: profile.cwd, cliDirectory: directoryFor(agent.cli),
         onInput: actual => record(node, 'running', invocationFromInput(actual)),
         // A built-in tool that starts a CLI of its own (e.g. to pick a column) records that spawn without replacing the tool input.

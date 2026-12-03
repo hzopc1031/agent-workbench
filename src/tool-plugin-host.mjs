@@ -54,12 +54,12 @@ function writeLog(dir, record) {
   } catch { return null; }
 }
 
-export async function runPluginTool({ tool, inputs = {}, inputSources = {}, runId = '', logDir = toolLogDir(), onInput }) {
+export async function runPluginTool({ tool, inputs = {}, inputSources = {}, runId = '', placement, logDir = toolLogDir(), onInput }) {
   const { spec, loaded } = tool;
   const values = checkInputs(spec, inputs, inputSources);
   // Re-check the whole package right before running: a change after loading must not run.
   if (packageDigest(loaded).digest !== tool.digest) throw fail('插件包在登记后发生变化，已拒绝执行，请重新登记');
-  const request = { protocol: pluginProtocol, tool: spec.id, runId, inputs: values };
+  const request = { protocol: pluginProtocol, tool: spec.id, runId, inputs: values, ...(placement && { placement }) };
   const m = loaded.manifest;
   const env = {};
   for (const key of [...alwaysEnv, ...(m.env ?? [])]) if (process.env[key] !== undefined) env[key] = process.env[key];

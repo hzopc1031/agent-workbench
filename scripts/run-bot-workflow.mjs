@@ -42,7 +42,10 @@ try {
       ? [profile.task, triggerInput && '本轮定时规则与资料：\n' + triggerInput].filter(Boolean).join('\n\n') : undefined;
     result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli], prompt }) };
   } else {
-    result = await runStudioWorkflow({ workflow: bot, rules, triggerInput, workspace: process.cwd(), directoryFor: cli => directories[cli],
+    const tick = trigger && context.events?.length === 1 && context.events[0];
+    const schedule = tick?.source === 'schedule' && tick.type === 'schedule.tick' && typeof tick.id === 'string' && tick.id.startsWith(trigger.name + '@')
+      ? { rule: trigger.name, at: tick.id.slice(trigger.name.length + 1) } : { rule: trigger?.name, at: null };
+    result = await runStudioWorkflow({ workflow: bot, rules, triggerInput, schedule, workspace: process.cwd(), directoryFor: cli => directories[cli],
       onNode: node => console.error(workflowEventPrefix + JSON.stringify(node)) });
   }
   console.log(result.text);
