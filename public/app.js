@@ -223,7 +223,7 @@ function confirmByName(fieldName, value, label) {
 const linkButton = (label, onclick) => node('button', { type: 'button', class: 'link-button', onclick }, label);
 const directoryHref = id => '#directories/' + id;
 const directoryOptions = () => model.desk.projects.map(directory => [directory.id, directory.name]);
-const cliNames = { agy: 'Antigravity (AGY)', codebuddy: 'CodeBuddy CLI', claude: 'Claude Code CLI', zcode: 'ZCode CLI（智谱）' };
+const cliNames = { agy: 'Antigravity (AGY)', codebuddy: 'CodeBuddy CLI', claude: 'Claude Code CLI' };
 const formatAgent = agent => agentName[agent] ?? cliNames[agent] ?? (agent === 'autoloop' ? 'Autoloop' : '未指定');
 const studioData = () => model.desk.studio ?? { agents: [], workflows: [] };
 const defaultAgentCli = () => studioData().defaultCli ?? 'codex';
@@ -1145,7 +1145,7 @@ function cliSettingsPage() {
   const cards = choices.map(cli => {
     const location = cli.executable ?? (cli.directory || 'PATH 中未找到启动文件');
     const models = cli.models ?? [];
-    const tone = { agy: 'agy', dsh: 'dsh', zcode: 'zcode' }[cli.id] ?? 'codex';
+    const tone = cli.id === 'agy' ? 'agy' : cli.id === 'dsh' ? 'dsh' : 'codex';
     const previewModels = models.slice(0, 6);
     return node('article', { class: 'cli-card' + (cli.available ? ' is-ready' : ' is-missing'), 'data-cli': tone },
       node('header', { class: 'cli-card-head' },
@@ -1174,7 +1174,7 @@ function cliSettingsPage() {
     node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, 'Egg Bot 当前引擎'), node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(eggData().cli))),
     studioData().defaultCli && node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '默认执行 CLI'),
       node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(defaultAgentCli()))));
-  return [heading('CLI 设置', '管理工作台执行引擎（Codex / Antigravity / DSH / CodeBuddy / Claude Code / ZCode）的安装目录与自动发现模型。',
+  return [heading('CLI 设置', '管理工作台执行引擎（Codex / Antigravity / DSH）的安装目录与自动发现模型。',
     studioData().defaultCli && button('设置默认 CLI', () => editDefaultAgentCli(choices))),
     kpi,
     !studioData().canRunAgents && text('普通 Agent 的执行入口将在工作台服务更新后显示。'),
@@ -1944,7 +1944,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     cards.replaceChildren(...nodes.map(item => {
       const refAgent = nodeAgent(item);
       const kind = nodeKindOf(item);
-      const cliLabel = { agy: 'AGY', dsh: 'DSH', codex: 'Codex', codebuddy: 'CodeBuddy', claude: 'Claude', zcode: 'ZCode' }[refAgent?.cli] ?? '';
+      const cliLabel = { agy: 'AGY', dsh: 'DSH', codex: 'Codex', codebuddy: 'CodeBuddy', claude: 'Claude' }[refAgent?.cli] ?? '';
       const subMeta = [cliLabel, refAgent?.model].filter(Boolean).join(' · ');
       const previewText = item.instructions || refAgent?.execution?.task || refAgent?.description || '';
       const runState = nodeRunStates.get(item.id)?.state ?? '';
@@ -4405,7 +4405,7 @@ function guidePage() {
 
     panel('四步快速上手',
       node('div', { class: 'guide-steps' },
-        stepCard('01', '确认执行 CLI', '前往「CLI 设置」检查本机的 Codex、Antigravity、DSH、CodeBuddy、Claude Code 和 ZCode。填写启动文件所在的目录可手动指定路径。', '#cli', '打开 CLI 设置'),
+        stepCard('01', '确认执行 CLI', '前往「CLI 设置」检查本机的 Codex、Antigravity、DSH、CodeBuddy 和 Claude Code。填写启动文件所在的目录可手动指定路径。', '#cli', '打开 CLI 设置'),
         stepCard('02', '用 Egg Bot 或手动建 Bot', '在「工作室」打开 Egg Bot，直接描述想要的结果（如定时汇总、多步内容流程），它会查已有 Bot、工具和本机技能后自动生成；也可右上角「新建 Bot」手动创建。', '#overview', '前往工作室'),
         stepCard('03', '画布编排与字段连线', '点工作流卡片进入画布，点「添加节点」创建局部 Agent、引用全局 Agent 或添加工具节点；拖出连线绑定完整产物或工具输入/输出字段，点顶部「运行」直接执行。', '#overview', '管理工作流'),
         stepCard('04', '插件扩展与定时自动化', '在「插件」页通过本机 plugin.json 预览权限后登记工具插件；在「自动化」或 Bot 定时规则中配置北京时间 Cron / 事件触发与人工答复卡片。', '#plugins', '查看插件管理'))),
@@ -4425,7 +4425,6 @@ function guidePage() {
         engineRow('Antigravity (AGY)', '使用 Google Antigravity 订阅账号，自动发现订阅内可用模型（Gemini / Claude 等），支持原生多轮续会话（--conversation）与只读模式，无需额外配置 API Key。', 'Google 订阅'),
         engineRow('DSH CLI', '支持 DeepSeek Harness 命令行执行与日志采集；通过 DSH_HOME 指定数据目录（默认 ~/.dsh）。若 Egg Bot 返回格式异常，服务端会自动纠偏重试一次。', 'DeepSeek'),
         engineRow('CodeBuddy 和 Claude Code', '可以选择本机已登录的 CLI 运行 Agent、画布节点和定时任务，支持继续原 CLI 会话。', '本机 CLI'),
-        engineRow('ZCode（智谱）', '使用本机已登录的 ZCode CLI 运行 Agent、画布节点和定时任务，可继续原 CLI 会话。桌面版安装目录或 PATH 均可发现启动文件；模型按「模型$推理档位」选择，留空为 GLM-5.4 的最高档 max。CLI 需在本机终端单独运行 zcode login 授权，桌面版的登录不通用。', '智谱 GLM'),
         engineRow('会话自动容错', '旧会话无法续接时，工作台可用最近 5 轮已完成的问答开启新会话。', '连续对话'))),
 
     panel('常用配置与常见问题（FAQ）',
@@ -4498,7 +4497,7 @@ function openCommandPalette() {
     { group: '页面导航', title: '下发记录', sub: '查看规划与通知回执状态', badge: '#dispatch', run: () => { location.hash = '#dispatch'; } },
     { group: '页面导航', title: '插件管理', sub: '预览权限、登记本机 plugin.json 与查看调用日志', badge: '#plugins', run: () => { location.hash = '#plugins'; } },
     { group: '页面导航', title: '工作目录', sub: '管理已登记的本机项目目录', badge: '#directories', run: () => { location.hash = '#directories'; } },
-    { group: '页面导航', title: 'CLI 设置', sub: '检查 Codex / Antigravity / DSH / ZCode 引擎状态', badge: '#cli', run: () => { location.hash = '#cli'; } },
+    { group: '页面导航', title: 'CLI 设置', sub: '检查 Codex / Antigravity / DSH 引擎状态', badge: '#cli', run: () => { location.hash = '#cli'; } },
     { group: '页面导航', title: '使用指南', sub: '快速上手、字段契约、质量门与快捷键', badge: '#guide', run: () => { location.hash = '#guide'; } },
     ...model.desk.projects.slice(0, 12).map(project => ({
       group: '工作目录',
