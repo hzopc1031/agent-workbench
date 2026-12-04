@@ -12,6 +12,16 @@ test('boundProduct keeps the longer field copy when output is only a short summa
 });
 
 const clean = value => value;
+test('stage overview groups nodes without changing executable dependencies and survives older editors',()=>{
+  const nodes=['a','b','c'].map(id=>({id,agentId:id}));
+  const edges=[{from:'a',to:'b'},{from:'b',to:'c',require:[{field:'review',equals:'approved'}]}];
+  const stages=[{name:'准备',nodes:['a']},{name:'交付',nodes:['b','c']}];
+  const graph=validateWorkflowGraph({nodes,edges,stages},clean);
+  assert.deepEqual(graph.stages,stages);assert.deepEqual(graph.edges,edges);
+  const edit=preserveGraphDetails({nodes:nodes.slice(1),edges:edges.slice(1)},graph,{replaceEdges:true});
+  assert.deepEqual(validateWorkflowGraph(edit,clean).stages,[stages[1]]);
+  assert.throws(()=>validateWorkflowGraph({...graph,stages:[...stages,stages[0]]},clean),/重复/);
+});
 test('a cut downstream is not launched as a new root, and manual coordinates survive validation', async () => {
   const graph = validateWorkflowGraph({layout:'manual', nodes:[
     {id:'a',agentId:'a',x:-350,y:4200}, {id:'b',agentId:'b',awaitingConnection:true}, {id:'c',agentId:'c'}

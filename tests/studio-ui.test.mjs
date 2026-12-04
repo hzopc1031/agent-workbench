@@ -957,4 +957,11 @@ test('studio separates created workflows from global Agents and opens each refer
   dockAction('撤销'); assert.ok(wire('start','join'));
   dockAction('重做'); assert.ok(!wire('start','join'));
   by('#workflow-dialog').close();
+  split.graph.stages=[{name:'准备',nodes:['start']},{name:'处理',nodes:split.graph.nodes.map(n=>n.id).filter(id=>id!=='start')}];
+  listeners.get('hashchange')(); by('[data-studio-id="two-lanes"]').emit('click');
+  assert.equal(by('.wf-stage-summary').hidden,false);
+  assert.equal(canvas.findAll('.wf-stage-card').length,2);
+  assert.ok(by('.workflow-meta').textContent.includes('2 个阶段') || canvas.textContent.includes('2 个阶段'));
+  canvas.findAll('button').find(b=>b.textContent==='编辑节点与连线').emit('click');
+  assert.equal(by('.wf-stage-summary').hidden,true);assert.ok(tileFor('join'));
 });

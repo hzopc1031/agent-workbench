@@ -256,6 +256,21 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
   });
   for (const node of nodes) if (node.awaitingConnection && edges.some(edge => edge.to === node.id)) delete node.awaitingConnection;
   const result = { nodes, edges, ...(graph.layout === 'manual' && {layout:'manual'}) };
+  if (graph.stages !== undefined) {
+    if (!Array.isArray(graph.stages) || graph.stages.length > maxWorkflowNodes) throw Error('阶段列表无效');
+    const used = new Set();
+    const stages = graph.stages.map(stage => {
+      if (typeof stage?.name !== 'string' || !stage.name.trim() || stage.name.length > 60 ||
+          !Array.isArray(stage.nodes) || stage.nodes.length > maxWorkflowNodes) throw Error('阶段名称或成员无效');
+      const members = stage.nodes.filter(id => ids.has(id));
+      for (const id of members) {
+        if (used.has(id)) throw Error('节点不能重复归入阶段');
+        used.add(id);
+      }
+      return {name:cleanText(stage.name.trim()),nodes:members};
+    }).filter(stage=>stage.nodes.length);
+    if (stages.length) result.stages=stages;
+  }
   orderedWorkflow(result);
   return result;
 }
@@ -265,6 +280,7 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
 // Values the editor sends win; anything it leaves out is taken from the saved graph.
 export function preserveGraphDetails(incoming, saved, { replaceEdges = false } = {}) {
   if (!incoming || !Array.isArray(incoming.nodes) || !Array.isArray(incoming.edges) || !saved) return incoming;
+  if (incoming.stages === undefined && saved.stages) incoming={...incoming,stages:saved.stages};
   const savedNodes = new Map((saved.nodes ?? []).map(node => [node.id, node]));
   const byAgentId = new Map((saved.nodes ?? []).filter(node => node.scope === 'local').map(node => ['local:' + node.id, node]));
   const nodes = incoming.nodes.map(node => {

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { application } from '../server.mjs';
 import { createAutoloop } from '../src/autoloop.mjs';
 import { studioTools } from '../src/studio-tool-catalog.mjs';
+import { runStudioWorkflow } from '../src/studio-runner.mjs';
 
 // A demo plugin shaped like pht: make -> topicId, save needs topic_id (source:"tool") and text.
 const cli = fileURLToPath(new URL('../scripts/tool-plugin.mjs', import.meta.url));
@@ -25,7 +26,7 @@ const manifest = { schemaVersion: 1, id: 'demo', name: '测试插件', version: 
   package: { root: '..', files: ['plugin/plugin.json', 'plugin/tool.cjs'] },
   command: { program: process.execPath, args: ['${pluginDir}/tool.cjs'], cwd: '${packageRoot}' }, env: [],
   tools: [
-    tool('demo.make', { inputs: [], outputs: [io('topicId', { description: '素材包编号' })] }),
+    tool('demo.make', { inputs: [io('hint',{required:false})], outputs: [io('topicId', { description: '素材包编号' })] }),
     tool('demo.save', { inputs: [io('topic_id', { source: 'tool', description: '决定写入哪个素材包' }), io('text')], outputs: [io('saved')] })
   ] };
 writeFileSync(path.join(pkg, 'plugin', 'plugin.json'), JSON.stringify(manifest, null, 2));
@@ -53,6 +54,16 @@ const graphOf = fromForTopic => ({
   edges: [{ from: 'make', to: 'pick', bindings: [{ output: 'topicId', input: 'topic' }] },
     { from: fromForTopic, to: 'save', bindings: [{ output: fromForTopic === 'make' ? 'topicId' : 'topic_id', input: 'topic_id' }] },
     ...(fromForTopic === 'make' ? [{ from: 'pick', to: 'save', bindings: [{ output: 'text', input: 'text' }] }] : [])]
+});
+
+test('a stored tool node may omit an input declared optional by its plugin',async()=>{
+  const id='demo.make', workflow={agentNodes:[{id,name:id,cli:'codex',execution:{toolId:id,inputs:['hint']}}],
+    graph:{nodes:[{id:'make',agentId:id}],edges:[]}};
+  let calls=0;
+  const r=await runStudioWorkflow({workflow,directoryFor:()=>'',execute:async ({inputs})=>{
+    calls++; assert.deepEqual(inputs,{}); return {text:'ok',fields:{topicId:'test'}};
+  }});
+  assert.equal(r.failed,false); assert.equal(calls,1);
 });
 
 test('Egg sees source, required, type and description of every tool field', () => {

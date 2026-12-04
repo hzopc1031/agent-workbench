@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { loadEggRules } from './egg-rules.mjs';
+import { requiredInputNames } from './studio-tool-catalog.mjs';
 import { agentDefinition, assertOutputFieldRules, assertToolInputSources, fillDefaultBindings, linearWorkflow, validateWorkflowGraph } from './workflow-graph.mjs';
 import { executionClis } from './cli-types.mjs';
 
@@ -728,7 +729,8 @@ export function openStore(file, { readOnly = false } = {}) {
           if (!execution.toolId) continue;
           const bound = graph.edges.filter(edge => edge.to === node.id).flatMap(edge => edge.bindings?.map(link => link.input)
             ?? (execution.inputs.length === 1 ? execution.inputs : []));
-          if (execution.inputs.some(key => !bound.includes(key))) throw failure(422, '工具节点缺少上游绑定：' + execution.inputs.join('、'));
+          const missing = requiredInputNames(execution.toolId, execution.inputs).filter(key => !bound.includes(key));
+          if (missing.length) throw failure(422, '工具节点缺少上游绑定：' + missing.join('、'));
         }
         try { project = writeStudioWorkflow({ name: target?.name ?? name, description: target?.description ?? description,
           ...(target && { id: target.id, revision: target.updated_at }), graph: validated }); }

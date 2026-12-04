@@ -36,6 +36,11 @@ export function studioTools() {
   return studioToolEntries().map(({ spec, loaded, digest, ...tool }) => tool);
 }
 
+export function requiredInputNames(toolId, names) {
+  const specs = toolId ? studioToolEntries().find(tool => tool.id === toolId)?.inputSpecs : [];
+  return names.filter(name => specs?.find(spec => spec.name === name)?.required !== false);
+}
+
 // What each registered plugin says about itself (manifest description plus a short README excerpt),
 // so Egg Bot can understand a project from its own documents instead of from rules built into the prompt.
 export function studioPluginGuides() {

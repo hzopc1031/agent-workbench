@@ -3354,3 +3354,14 @@ dialog.workflow-dialog {
 }
 .integrated-agent-panel .top .brand{display:none}
 .integrated-agent-panel .top{justify-content:flex-end;min-height:42px}
+
+.wf-stage-summary[hidden], .show-stages .wf-studio-body { display:none; }
+.wf-stage-summary { display:flex; align-items:flex-start; gap:18px; padding:clamp(18px,4vw,60px); overflow:auto; background:var(--canvas-bg); flex:1; }
+.wf-stage-card { flex:1 1 210px; min-width:156px; border:1px solid var(--line); border-radius:14px; background:var(--surface); }
+.wf-stage-card summary { cursor:pointer; padding:18px; display:grid; gap:8px; }
+.wf-stage-card summary small:first-child { color:var(--muted); }
+.wf-stage-card summary strong { font-size:1.1rem; }
+.wf-stage-state:empty { display:none; }
+.wf-stage-step { display:grid; text-align:left; gap:4px; background:transparent; border:0; border-top:1px solid var(--line); color:inherit; padding:12px 16px; width:100%; cursor:pointer; }
+.wf-stage-step:hover { background:var(--canvas-bg); }
+@media(max-width:800px){ .wf-stage-summary {flex-direction:column;align-items:stretch;} .wf-stage-card {flex:none;} }
