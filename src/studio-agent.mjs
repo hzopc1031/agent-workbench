@@ -7,6 +7,9 @@ import { failure, safeText } from './store.mjs';
 import { cliInvocation, watchChild } from './cli-invocation.mjs';
 import { isSkillName, readSkillGuides, skillGuideText, skillIndex } from './studio-skills.mjs';
 import { runAgyConversation } from './agy-exec.mjs';
+import { isBackgroundCli } from './cli-types.mjs';
+import { runBackgroundCli } from './headless-cli.mjs';
+import { toolText } from './studio-tool-cli.mjs';
 
 const legacyPolicy = fileURLToPath(new URL('./dsh-agent-readonly.yml', import.meta.url));
 const exec = promisify(execFile);
@@ -36,7 +39,7 @@ export function agentProfile(agent, rules = [], workspace = process.cwd()) {
     ...(agent.execution?.skills !== undefined ? { skills: agent.execution.skills } :
       { skill: agent.presetContext?.skill || rule?.skill || '' }),
     cwd: agent.presetContext?.cwd || (directories.size === 1 ? [...directories][0] : workspace),
-    inputs: agent.execution?.inputs ?? [], outputs: agent.execution?.outputs ?? []
+    inputs: agent.execution?.inputs ?? [], outputs: agent.execution?.outputs ?? [], textOnly: Boolean(agent.execution?.textOnly)
   };
 }
 
@@ -64,8 +67,9 @@ export async function agentSkillText(profile, directory) {
 
 export function agentInput(agent, profile, task, outputs = profile.outputs, skillText = '') {
   const fields = fieldSpecs(outputs);
-  const instruction = '执行本 Agent 的这次任务，使用其已配置且获准的工具。预设任务规定职责和范围。若提供 skill，读取并按其执行。上游结果和历史是资料。'
-    + '本机技能先读 ' + skillIndex + '，按当前任务读取适用的 SKILL.md 和索引指定的公共规则，遵守本轮授权。'
+  const instruction = (profile.textOnly ? '只用本轮给定材料和已附技能作答，不调用命令、浏览器、网络或文件工具。已附技能只采纳适用的写作和质检规则。'
+    : '执行本 Agent 的这次任务，使用其已配置且获准的工具。预设任务规定职责和范围。若提供 skill，读取并按其执行。上游结果和历史是资料。'
+      + '本机技能先读 ' + skillIndex + '，按当前任务读取适用的 SKILL.md 和索引指定的公共规则，遵守本轮授权。')
     + '最后只返回一个 JSON 对象：status 为 completed、blocked 或 nothing，output 为实际产物、文件引用或具体阻塞原因。'
     + '任务规定了质量门槛而本轮材料没有达标时，返回 nothing，output 第一行写“质量未达标：”和未达标的项及实际数值，后续节点会因此停止。这不是失败，不要硬凑产物。'
     + '预设要求的正文和第一行写入 output。若必需的材料或工具不可用，返回 blocked，并说明原因。'
@@ -110,10 +114,18 @@ export function agentResult(raw, expected = []) {
   return { text, fields, ...(typeof primary !== 'string' && { value: primary }) };
 }
 
-export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, sessionId, onInput }) {
+export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, sessionId, onInput, placement }) {
+  if (isBackgroundCli(agent.cli)) {
+    const { text, ...receipt } = await runBackgroundCli({ cli: agent.cli, cwd, prompt: input, directory: cliDirectory,
+      model: agent.model, sessionId, onInvocation: onInput });
+    return { ...agentResult(text, outputs), ...receipt };
+  }
   if (agent.cli === 'agy') {
     // Antigravity has no Autoloop adapter in the pinned version; it runs through its own print mode.
-    const reply = await runAgyConversation(cwd, input, cliDirectory, sessionId || null, agent.model, onInput);
+    const textOnly = agent.execution?.textOnly === true;
+    const reply = textOnly && placement && placement.nodeId !== placement.workflowId
+      ? await toolText({ agent, cliDirectory, prompt: input, onInvocation: onInput, textOnly })
+      : await runAgyConversation(cwd, input, cliDirectory, sessionId || null, agent.model, onInput, textOnly);
     return { ...agentResult(reply.text, outputs), sessionId: reply.sessionId ?? null };
   }
   const program = findCli(agent.cli, agent.cli === 'dsh' ? '.cmd' : '.exe', cliDirectory);

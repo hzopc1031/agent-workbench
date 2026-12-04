@@ -15,7 +15,7 @@ export const studioCreation = {
       defaultCli: '/api/cli/default', skillCatalog: '/api/studio/skills' },
     skills: '创建时用 skills 列出 availableSkills 中需要的准确目录名。工作台在每次执行时读取相应的 SKILL.md。',
     tools: '按用户目标查询 availableTools。需要确定的外部动作时绑定匹配的 toolId，沿用工具声明的输入和输出。普通 CLI 任务留空。',
-    scope: '全局 Agent 独立运行和工作流调用共用其执行 CLI（codex / agy / dsh）、可选 model、预设任务和工具。inputs 为空可直接运行。provider 用于读取历史。' },
+    scope: '全局 Agent 独立运行和工作流调用共用其执行 CLI、可选 model、预设任务和工具。inputs 为空可直接运行。provider 用于读取历史。' },
   workflow: { fields: ['name', 'description', 'steps'], minimumGeneratedSteps: 1,
     references: '每步有自己的 instructions。在工作流中创建的 Agent 默认 scope=local，直接保存在当前画布。明确要求跨工作流复用的新步骤填 scope=global。引用工作室已有 Agent 时填其真实 id。独立 Agent 项目进入工作室。',
     share: '明确要求把某个已有局部节点加入工作室时用 kind=share，workflowId 和 afterNodeId 指定原画布和节点。其他工作流随后可引用它。',

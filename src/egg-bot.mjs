@@ -8,6 +8,8 @@ import { getCachedAgyModels, runAgyText } from './agy-exec.mjs';
 import { dshEggText } from './egg-dsh.mjs';
 import { agents, executionClis, failure } from './store.mjs';
 import { studioCreation } from './studio-contract.mjs';
+import { backgroundClis } from './cli-types.mjs';
+import { findBackgroundCli, runBackgroundCli } from './headless-cli.mjs';
 
 const string = { type: 'string' };
 const provider = { type: 'string', enum: ['', ...agents] };
@@ -92,12 +94,20 @@ const adapters = {
   agy: { label: 'Antigravity (AGY)', extension: '.exe', models: dir => [...new Set([process.env.AGY_MODEL, ...getCachedAgyModels(dir)].filter(Boolean))],
     generate: async (cwd, input, cliDirectory, _onInvocation, model) => JSON.parse(await agyEggText(cwd, input, cliDirectory, model)) },
   dsh: { label: 'DSH CLI', extension: '.cmd', models: () => [], generate: (cwd, input, cliDirectory, onInvocation) => requestDshPlan(correction => dshEggText(cwd,
-    instructions + '\nJSON Schema：' + JSON.stringify(schema) + '\n输入：' + input + correction, cliDirectory, onInvocation)) }
+    instructions + '\nJSON Schema：' + JSON.stringify(schema) + '\n输入：' + input + correction, cliDirectory, onInvocation)) },
+  ...Object.fromEntries(Object.entries(backgroundClis).map(([cli, label]) => [cli, {
+    label, locate: directory => findBackgroundCli(cli, directory), models: () => ['sonnet', 'opus', 'haiku'],
+    generate: (cwd, input, directory, onInvocation, model) => requestDshPlan(async correction => {
+      const prompt = instructions + '\nJSON Schema：' + JSON.stringify(schema) + '\n输入：' + input + correction;
+      const { text } = await runBackgroundCli({ cli, cwd, prompt, directory, model, onInvocation });
+      return text.replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i, '$1').trim();
+    })
+  }]))
 };
 
-export const eggClis = (directories = {}) => Object.entries(adapters).map(([id, { label, extension, models }]) => {
+export const eggClis = (directories = {}) => Object.entries(adapters).map(([id, { label, extension, locate, models }]) => {
   const directory = directories[id] ?? '';
-  const executable = findCli(id, extension, directory) ?? null;
+  const executable = (locate ? locate(directory) : findCli(id, extension, directory)) ?? null;
   return { id, label, available: Boolean(executable), directory, executable, models: models(directory) };
 });
 

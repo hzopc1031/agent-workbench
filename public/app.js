@@ -223,7 +223,8 @@ function confirmByName(fieldName, value, label) {
 const linkButton = (label, onclick) => node('button', { type: 'button', class: 'link-button', onclick }, label);
 const directoryHref = id => '#directories/' + id;
 const directoryOptions = () => model.desk.projects.map(directory => [directory.id, directory.name]);
-const formatAgent = agent => agentName[agent] ?? (agent === 'agy' ? 'Antigravity (AGY)' : agent === 'autoloop' ? 'Autoloop' : '未指定');
+const cliNames = { agy: 'Antigravity (AGY)', codebuddy: 'CodeBuddy CLI', claude: 'Claude Code CLI' };
+const formatAgent = agent => agentName[agent] ?? cliNames[agent] ?? (agent === 'autoloop' ? 'Autoloop' : '未指定');
 const studioData = () => model.desk.studio ?? { agents: [], workflows: [] };
 const defaultAgentCli = () => studioData().defaultCli ?? 'codex';
 const eggData = () => model.desk.egg ?? { cli: 'codex', choices: [] };
@@ -675,6 +676,8 @@ function agentSettingsFields(agent, onEdit) {
   const outputs = names(agent?.execution?.outputs, '例如：候选清单、来源链接');
   const tools = studioData().tools ?? [];
   const tool = select([['', '由 CLI 执行'], ...tools.map(item => [item.id, item.name])], agent?.execution?.toolId ?? '');
+  const textOnly = node('input', { type: 'checkbox' });
+  textOnly.checked = agent?.execution?.textOnly === true;
   const custom = { inputs: required.value, outputs: outputs.value };
   const showToolFields = () => {
     const current = tools.find(item => item.id === tool.value);
@@ -693,11 +696,12 @@ function agentSettingsFields(agent, onEdit) {
       ...((modelPicker.control.value || agent?.model) ? { model: modelPicker.control.value } : {}),
       description: description.value.trim(),
       ...(canConfigure && { execution: { task: task.value.trim(), inputs: list(required), outputs: list(outputs),
-        ...(tool.value && { toolId: tool.value }), ...(selected !== undefined && { skills: selected }) } }) };
+        ...(tool.value && { toolId: tool.value }), ...(textOnly.checked && { textOnly: true }),
+        ...(selected !== undefined && { skills: selected }) } }) };
   };
   if (onEdit) {
     for (const box of [name, description, task, required, outputs]) box.addEventListener('input', () => onEdit(read()));
-    for (const box of [provider, cli, modelPicker.control, tool]) box.addEventListener('change', () => onEdit(read()));
+    for (const box of [provider, cli, modelPicker.control, tool, textOnly]) box.addEventListener('change', () => onEdit(read()));
   }
   return { read, fields: [
     node('div', { class: 'bot-fields' }, field('名称', name), studioData().canRunAgents && field('执行 CLI', cli)),
@@ -707,6 +711,7 @@ function agentSettingsFields(agent, onEdit) {
     skills?.field,
     node('details', { class: 'bot-advanced' }, node('summary', {}, '高级设置'),
       tools.length > 0 && field('预设任务的执行工具', tool),
+      canConfigure && node('label', { class: 'row' }, textOnly, '仅使用已提供的材料'),
       canConfigure && field('必填输入（顿号分隔）', required), canConfigure && field('命名输出（顿号分隔）', outputs),
       field('历史记录来源', provider), text('用于统一询问读取历史。'), studioData().canRunAgents && pathText)
   ] };
@@ -1916,7 +1921,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     cards.replaceChildren(...nodes.map(item => {
       const refAgent = nodeAgent(item);
       const kind = nodeKindOf(item);
-      const cliLabel = refAgent?.cli ? (refAgent.cli === 'agy' ? 'AGY' : refAgent.cli === 'dsh' ? 'DSH' : 'Codex') : '';
+      const cliLabel = { agy: 'AGY', dsh: 'DSH', codex: 'Codex', codebuddy: 'CodeBuddy', claude: 'Claude' }[refAgent?.cli] ?? '';
       const subMeta = [cliLabel, refAgent?.model].filter(Boolean).join(' · ');
       const previewText = item.instructions || refAgent?.execution?.task || refAgent?.description || '';
       const runState = nodeRunStates.get(item.id)?.state ?? '';
@@ -4371,7 +4376,7 @@ function guidePage() {
 
     panel('四步快速上手',
       node('div', { class: 'guide-steps' },
-        stepCard('01', '确认 CLI 执行引擎', '前往「CLI 设置」检查 Codex CLI、Antigravity (AGY) 或 DSH CLI 是否显示可用。填启动文件目录可手动指定路径，留空自动按 PATH 查找。', '#cli', '打开 CLI 设置'),
+        stepCard('01', '确认执行 CLI', '前往「CLI 设置」检查本机的 Codex、Antigravity、DSH、CodeBuddy 和 Claude Code。填写启动文件所在的目录可手动指定路径。', '#cli', '打开 CLI 设置'),
         stepCard('02', '用 Egg Bot 或手动建 Bot', '在「工作室」打开 Egg Bot，直接描述想要的结果（如定时汇总、多步内容流程），它会查已有 Bot、工具和本机技能后自动生成；也可右上角「新建 Bot」手动创建。', '#overview', '前往工作室'),
         stepCard('03', '画布编排与字段连线', '点工作流卡片进入画布，点「添加节点」创建局部 Agent、引用全局 Agent 或添加工具节点；拖出连线绑定完整产物或工具输入/输出字段，点顶部「运行」直接执行。', '#overview', '管理工作流'),
         stepCard('04', '插件扩展与定时自动化', '在「插件」页通过本机 plugin.json 预览权限后登记工具插件；在「自动化」或 Bot 定时规则中配置北京时间 Cron / 事件触发与人工答复卡片。', '#plugins', '查看插件管理'))),
@@ -4390,7 +4395,8 @@ function guidePage() {
         engineRow('Codex CLI', '支持按 Agent 或 Egg Bot 选择模型（自动读取本机可用模型列表），支持原生会话续接（resume）、只读沙箱执行以及本机项目会话采集与原会话通知。', '默认引擎'),
         engineRow('Antigravity (AGY)', '使用 Google Antigravity 订阅账号，自动发现订阅内可用模型（Gemini / Claude 等），支持原生多轮续会话（--conversation）与只读模式，无需额外配置 API Key。', 'Google 订阅'),
         engineRow('DSH CLI', '支持 DeepSeek Harness 命令行执行与日志采集；通过 DSH_HOME 指定数据目录（默认 ~/.dsh）。若 Egg Bot 返回格式异常，服务端会自动纠偏重试一次。', 'DeepSeek'),
-        engineRow('会话自动容错', '当 Codex / AGY 的旧会话 ID 失效、过期或切换模型后无法续接时，服务端会自动回退为新会话并注入 SQLite 中最近 5 轮成功问答作为上下文，避免对话中断。', '高可用'))),
+        engineRow('CodeBuddy 和 Claude Code', '可以选择本机已登录的 CLI 运行 Agent、画布节点和定时任务，支持继续原 CLI 会话。', '本机 CLI'),
+        engineRow('会话自动容错', '旧会话无法续接时，工作台可用最近 5 轮已完成的问答开启新会话。', '连续对话'))),
 
     panel('常用配置与常见问题（FAQ）',
       node('div', { class: 'stack' },

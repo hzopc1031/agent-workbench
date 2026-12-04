@@ -6,6 +6,8 @@ Agent 工作台
 
 ## 本机运行
 
+「CLI 设置」支持 Codex、Antigravity、DSH、CodeBuddy 和 Claude Code。CodeBuddy 和 Claude Code 可从 PATH 发现，也可指定启动文件所在的本机目录。Agent、工作流节点和定时任务使用同一执行入口，会话使用 CLI 返回的会话编号续接。需要事先在本机安装并登录所选 CLI。
+
 需要 Node.js 24。克隆后运行 `git submodule update --init` 检出固定版本的 Autoloop。
 
 运行 `npm start`，打开 [本机工作台](http://127.0.0.1:3351/)；依赖及数据库由 Node 自带。页面有「同步来源」，同步和查询均为只读采集，查询历史和本地记录保存在忽略目录 `.local/`。

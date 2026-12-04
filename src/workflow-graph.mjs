@@ -1,6 +1,7 @@
 import { conditionHolds } from './egg-rules.mjs';
 import { studioTool } from './studio-tool-catalog.mjs';
 import { validateSkillReferences } from './studio-skills.mjs';
+import { executionClis } from './cli-types.mjs';
 
 export const maxWorkflowNodes = 20;
 export const workflowEventPrefix = 'WORKFLOW_NODE ';
@@ -15,7 +16,9 @@ export function agentDefinition(value = {}, { allowUnavailableTool = false } = {
   if (!value || Array.isArray(value) || typeof value !== 'object') throw Error('Agent 执行配置无效');
   const task = value.task ?? '';
   if (typeof task !== 'string' || task.length > 8000) throw Error('预设任务最多 8000 字');
-  const base = { task: task.trim(), ...(value.skills !== undefined && { skills: validateSkillReferences(value.skills) }) };
+  if (value.textOnly !== undefined && typeof value.textOnly !== 'boolean') throw Error('写作模式须为布尔值');
+  const base = { task: task.trim(), ...(value.skills !== undefined && { skills: validateSkillReferences(value.skills) }),
+    ...(value.textOnly && { textOnly: true }) };
   function fields(list = []) {
     if (!Array.isArray(list) || list.length > 16 || new Set(list).size !== list.length) throw Error('最多允许 16 个不重复字段');
     return list.map(fieldName);
@@ -65,7 +68,7 @@ function localDefinition(value, cleanText, defaultCli) {
   if (typeof description !== 'string' || description.trim().length > 600) throw Error('局部 Agent 职责最多 600 字');
   const cli = value.cli ?? defaultCli ?? (value.provider === 'dsh' ? 'dsh' : 'codex');
   const provider = value.provider ?? (value.cli === 'dsh' ? 'dsh' : 'codex');
-  if (!['codex','dsh','grok'].includes(provider) || !['codex','agy','dsh'].includes(cli)) throw Error('局部 Agent 的来源或执行 CLI 无效');
+  if (!['codex','dsh','grok'].includes(provider) || !executionClis.includes(cli)) throw Error('局部 Agent 的来源或执行 CLI 无效');
   const model = typeof value.model === 'string' ? value.model.trim() : value.model;
   if (model !== undefined && (typeof model !== 'string' || !/^[A-Za-z0-9._:/-]{0,80}$/.test(model)))
     throw Error('局部 Agent 的模型名称格式无效');

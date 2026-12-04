@@ -1,5 +1,6 @@
 import { failure, safeText } from './store.mjs';
 import { enrichAutoloopInvocation } from './cli-invocation.mjs';
+import { isBackgroundCli } from './cli-types.mjs';
 
 const ruleFields = new Set(['name', 'when', 'prompt', 'skill', 'title', 'group', 'parallel', 'maxActive', 'resume', 'tell', 'emits', 'channels']);
 const positiveId = value => {
@@ -27,7 +28,7 @@ export function automationRoutes({ autoloop, store, defaultProjectId, executable
     if (bot.builtin) throw failure(400, '请选择执行任务的普通 Bot');
     const project = store.assertProject(projectId ? name(projectId, 80) : defaultProjectId);
     const executable = kind === 'agent' ? executableFor(bot.cli) : null;
-    const workflowCommand = kind === 'workflow' || bot.execution?.toolId || bot.execution?.skills?.length
+    const workflowCommand = kind === 'workflow' || isBackgroundCli(bot.cli) || bot.execution?.toolId || bot.execution?.skills?.length
       ? workflowCommandFor(bot.id, kind) : null;
     if (kind === 'agent' && !executable) throw failure(409, '请在 CLI 设置中确认启动文件');
     if (kind === 'workflow' && (!bot.agentNodes.length || bot.agentNodes.some(agent => agent.builtin || !executableFor(agent.cli))))

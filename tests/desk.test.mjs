@@ -49,6 +49,60 @@ async function fixture(t, config = {}) {
   } };
 }
 
+test('CodeBuddy and Claude can run in Agents, via native session resume and the scheduled command runner', async t => {
+  const app = await fixture(t);
+  const { request } = app;
+  const directory = path.join(app.dir, 'CLI fixtures');
+  await mkdir(directory);
+  const session = randomUUID();
+  const fixtureFile = path.join(directory, 'cli.cjs');
+  await writeFile(fixtureFile, `
+    const fs = require('node:fs');
+    const [cli, ...flags] = process.argv.slice(2);
+    if (!flags.includes('--print') || !flags.includes('plan')) process.exit(11);
+    if (flags.includes('--resume') && flags[flags.indexOf('--resume')+1] !== '${session}') process.exit(12);
+    const prompt = fs.readFileSync(0, 'utf8');
+    const text = JSON.stringify(prompt.includes('你是工作室的通用助手 Egg Bot')
+      ? {kind:'answer',message:cli+':egg'}
+      : {status:'completed',output:cli+':'+(flags.includes('--resume')?'resume':prompt.includes('计划材料')?'scheduled':'first')});
+    console.log(JSON.stringify(cli==='claude'?{type:'result',result:text,session_id:'${session}'}:{response:text,metadata:{sessionId:'${session}'}}));
+  `);
+  for (const cli of ['codebuddy', 'claude']) {
+    const windows = process.platform === 'win32';
+    const launcher = windows ? '@echo off\r\n"' + process.execPath + '" "%~dp0cli.cjs" ' + cli + ' %*\r\n'
+      : '#!/bin/sh\nexec "' + process.execPath + '" "$(dirname "$0")/cli.cjs" ' + cli + ' "$@"\n';
+    await writeFile(path.join(directory, cli + (windows ? '.cmd' : '')), launcher, { mode: 0o700 });
+    const set = await request('/api/cli/directory', { cli, directory });
+    assert.equal(set.status, 200, JSON.stringify(set.data));
+    assert.equal((await request('/api/studio/egg/settings', { cli })).status, 200);
+    const egg = await request('/api/studio/egg', { cli, prompt:'请告诉我工作室的用途' });
+    assert.equal(egg.status, 200, JSON.stringify(egg.data));
+    assert.equal(egg.data.message, cli+':egg');
+    const agent = await request('/api/studio/agents', { name: '测试 ' + cli, provider: 'codex', cli, model: 'sonnet' });
+    assert.equal(agent.status, 201);
+    for (const mode of ['first','resume']) {
+      const reply = await request('/api/studio/conversation', { kind:'agent', botId:agent.data.id, id:randomUUID(), prompt:'测试会话' });
+      const chat = await request('/api/studio/conversation?kind=agent&id='+agent.data.id);
+      const last = chat.data.messages.at(-1);
+      assert.equal(reply.data.state, 'finished', JSON.stringify({ text:last.text, code:last.invocation?.exitCode, stderr:last.invocation?.stderr }));
+      assert.equal(last.text, cli+':'+mode);
+    }
+    const rule = '定时 ' + cli;
+    const scheduled = await request('/api/autoloop/rules', { botId:agent.data.id, rule:{ name:rule, when:{cron:'0 9 * * *'}, prompt:'计划材料' } });
+    assert.equal(scheduled.status, 200, JSON.stringify(scheduled.data));
+    const cfg = JSON.parse(await readFile(path.join(app.dir,'rules.json'),'utf8'));
+    const runner = cfg.agents[cfg.rules.find(item=>item.name===rule).to];
+    assert.equal(runner.use, 'command');
+    const [file, ...args] = runner.command;
+    const { stdout } = await promisify(execFile)(file,args.map(arg=>arg==='{prompt}'?'Agent 自动化中台按规则「'+rule+'」把这件活派给你。发生了：':arg),
+      {cwd:app.dir,env:{ ...process.env,AGENT_AUTOLOOP_HOME:app.dir }});
+    assert.match(stdout, new RegExp(cli+':scheduled'));
+    const flow = await request('/api/studio/workflows',{name:'新 CLI '+cli,graph:{nodes:[{id:'draft',localAgent:{name:'本地写作',provider:'codex',cli},scope:'local'}],edges:[]}});
+    assert.equal(flow.status, 201);
+    assert.equal(flow.data.agentNodes[0].cli, cli);
+  }
+});
+
 test('studio cards retain each schedule and mark only pauses reported by Autoloop', async t => {
   const rules = ['30 8,11,17 * * *', '0 15 * * *'].map((cron, i) => ({
     name: '排期' + i, botId: 'demo', botKind: 'agent', when: { cron }

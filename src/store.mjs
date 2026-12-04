@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { loadEggRules } from './egg-rules.mjs';
 import { agentDefinition, assertOutputFieldRules, assertToolInputSources, fillDefaultBindings, linearWorkflow, validateWorkflowGraph } from './workflow-graph.mjs';
+import { executionClis } from './cli-types.mjs';
 
 const now = () => new Date().toISOString();
 export const digest = text => createHash('sha256').update(text).digest('hex');
@@ -13,7 +14,8 @@ export const projectKey = cwd => {
 };
 
 export const agents = ['codex', 'dsh', 'grok'];
-export const executionClis = ['codex', 'agy', 'dsh'];
+export { executionClis };
+const cliChoicesSql = executionClis.map(cli => "'" + cli + "'").join(',');
 export const taskStates = ['pending', 'running', 'blocked', 'review', 'done'];
 export const reportKinds = ['stage', 'blocked', 'decision', 'finished'];
 const eggBotId = 'system-egg-bot';
@@ -108,7 +110,7 @@ export function openStore(file, { readOnly = false } = {}) {
     );
     CREATE TABLE IF NOT EXISTS studio_agent_cli (
       agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
-      cli TEXT NOT NULL CHECK(cli IN ('codex','agy','dsh'))
+      cli TEXT NOT NULL CHECK(cli IN (${cliChoicesSql}))
     );
     CREATE TABLE IF NOT EXISTS studio_agent_model (
       agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
@@ -142,12 +144,12 @@ export function openStore(file, { readOnly = false } = {}) {
     if (!q("PRAGMA table_info(studio_chat_turns)").all().some(column => column.name === 'invocation'))
       db.exec('ALTER TABLE studio_chat_turns ADD COLUMN invocation TEXT');
     const cliTableSql = q("SELECT sql FROM sqlite_master WHERE type='table' AND name='studio_agent_cli'").get()?.sql ?? '';
-    if (cliTableSql && (!cliTableSql.includes("'agy'") || cliTableSql.includes("'gemini'"))) {
+    if (cliTableSql && (executionClis.some(cli => !cliTableSql.includes("'" + cli + "'")) || cliTableSql.includes("'gemini'"))) {
       db.exec(`
         BEGIN IMMEDIATE;
         CREATE TABLE studio_agent_cli_v2 (
           agent_id TEXT PRIMARY KEY REFERENCES studio_agents(id) ON DELETE CASCADE,
-          cli TEXT NOT NULL CHECK(cli IN ('codex','agy','dsh'))
+          cli TEXT NOT NULL CHECK(cli IN (${cliChoicesSql}))
         );
         INSERT INTO studio_agent_cli_v2(agent_id, cli)
           SELECT agent_id, CASE WHEN cli='gemini' THEN 'agy' ELSE cli END FROM studio_agent_cli;

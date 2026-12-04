@@ -62,7 +62,11 @@ function parseAgyEnvelope(stdout, schemaFile, streamed) {
     const text = schemaFile && parsed.structured_output && typeof parsed.structured_output === 'object'
       ? JSON.stringify(parsed.structured_output)
       : String(parsed.response ?? '').trim();
-    if (!text) throw new Error('Antigravity CLI 未返回有效文本');
+    if (!text) {
+      if (Array.isArray(parsed.denied_actions) && parsed.denied_actions.some(item => item?.action === 'command'))
+        throw new Error('Antigravity 后台请求的命令未获授权，未生成正文。');
+      throw new Error('Antigravity CLI 未返回有效文本');
+    }
     return { text, sessionId: parsed.conversation_id ?? null };
   }
   return { text: raw, sessionId: null };

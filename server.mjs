@@ -13,6 +13,7 @@ import { checkPlanRules, loadEggRules } from './src/egg-rules.mjs';
 import { ruleSummaries, studioCreation, studioLimits } from './src/studio-contract.mjs';
 import { studioPluginGuides, studioTools, toolPluginStatus } from './src/studio-tool-catalog.mjs';
 import { maxGuidesPerTurn, readSkillGuides, skillCatalog, validateSkillReferences } from './src/studio-skills.mjs';
+import { isBackgroundCli } from './src/cli-types.mjs';
 import { runStudioConversation, runStudioText } from './src/studio-runner.mjs';
 import { agentProfile, manualAgentInputs } from './src/studio-agent.mjs';
 import { createAutoloop } from './src/autoloop.mjs';
@@ -592,11 +593,11 @@ export async function application({
         if (id) {
           // Scheduled skill runs use the same runner that reads the Agent definition on each run.
           const executable = eggSettings().choices.find(option => option.id === saved.cli)?.executable;
-          const workflowCommand = dbFile !== ':memory:' && (saved.execution.toolId || saved.execution.skills?.length)
+          const workflowCommand = dbFile !== ':memory:' && (isBackgroundCli(saved.cli) || saved.execution.toolId || saved.execution.skills?.length)
             ? workflowCommandFor(saved.id, 'agent') : undefined;
           try { await autoloop.syncBotAgent?.({ kind: 'agent', bot: saved, executable, workflowCommand }); }
           catch (error) {
-            if (saved.execution.skills !== undefined) saved.automationError = safeText(error.message);
+            if (isBackgroundCli(saved.cli) || saved.execution.skills !== undefined) saved.automationError = safeText(error.message);
           }
         }
         return send(res, id ? 200 : 201, saved);

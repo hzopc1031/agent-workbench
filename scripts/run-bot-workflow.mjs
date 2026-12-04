@@ -7,6 +7,7 @@ import { workflowEventPrefix } from '../src/workflow-graph.mjs';
 import { autoloopHome, createAutoloop } from '../src/autoloop.mjs';
 import { readAutoloopWorkflowNodes } from '../src/autoloop-output.mjs';
 import { recoverTerminalReceipt } from '../src/workflow-receipt.mjs';
+import { isBackgroundCli } from '../src/cli-types.mjs';
 
 let store;
 try {
@@ -34,8 +35,8 @@ try {
     ? { rule: trigger.name, at: tick.id.slice(trigger.name.length + 1) } : { rule: trigger?.name, at: null };
   let result;
   if (kind === 'agent') {
-    const usesSkills = Boolean(bot.execution?.skills?.length);
-    const profile = agentProfile(bot, usesSkills && trigger ? [trigger] : rules);
+    const usesPrompt = isBackgroundCli(bot.cli) || Boolean(bot.execution?.skills?.length);
+    const profile = agentProfile(bot, usesPrompt && trigger ? [trigger] : rules);
     const eventInputs = [];
     for (const event of context.events ?? []) {
       // Autoloop's event.detail is a string. Only an explicit input envelope
@@ -46,7 +47,7 @@ try {
     }
     if (eventInputs.length > 1) throw Error('本轮收到多组材料，请按单稿触发');
     const inputs = manualAgentInputs(profile, eventInputs[0]);
-    const prompt = usesSkills
+    const prompt = usesPrompt
       ? [profile.task, triggerInput && '本轮定时规则与资料：\n' + triggerInput].filter(Boolean).join('\n\n') : undefined;
     const placement = { workflowId: bot.id, nodeId: bot.id, terminal: true, schedule };
     result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli], prompt, placement, checkRunnable }) };
