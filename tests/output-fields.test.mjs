@@ -97,6 +97,16 @@ test('the Agent prompt only asks for fields when a downstream tool needs them, a
   assert.match(withTool, /本轮下游工具需要命名输出/);
 });
 
+test('the plain-text writing node receives its configured writing skill inside the editorial prompt', () => {
+  const agent = { name: '写稿', description: '写中文稿', cli: 'agy' };
+  const profile = { task: '写稿', outputs: [], textOnly: true, editorialDraft: true };
+  const plain = agentInput(agent, profile, '本节点任务：写稿', []);
+  assert.doesNotMatch(plain, /已配置技能|最后只返回一个 JSON/);
+  const withSkill = agentInput(agent, profile, '本节点任务：写稿', [], '已配置技能 post-writing 的 SKILL.md\n先找到判断');
+  assert.match(withSkill, /已配置技能 post-writing 的 SKILL\.md\n先找到判断\n\n本节点任务：写稿$/);
+  assert.ok(withSkill.startsWith(plain.slice(0, plain.indexOf('\n\n本节点任务'))));
+});
+
 test('runStudioWorkflow asks the upstream Agent for the tool inputSpecs, not just a field name', async () => {
   const captured = [];
   const workflow = {

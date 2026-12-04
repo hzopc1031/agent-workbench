@@ -1,10 +1,14 @@
 const noDraft = '质量未达标：';
 
-export function editorialDraftPrompt(task) {
+export function editorialDraftPrompt(task, skillText = '') {
   return '根据本轮已核实的资料写一则原创中文 X 稿件。保留具体用途、证据、限制、来源与署名。'
     + '只用纯文本，不调用工具或输出 JSON。先逐行写「标题：」「备选标题：」「备选标题：」「来源作者：」「选题理由：」。'
     + '若资料已确认一个可回复的 X 原帖，可以另写「原帖：」和「拟回复：」。随后单独一行写「正文：」，下一行开始只放正文，保留来源完整网址。'
-    + '正文不重复标题，含标题最多 850 个可见字符。缺少合格材料时只写「质量未达标：」和具体原因。需要额外图片但材料未提供时写「需要素材：」和需求。\n\n' + task;
+    + '正文不重复标题，含标题最多 850 个可见字符。缺少合格材料时只写「质量未达标：」和具体原因。需要额外图片但材料未提供时写「需要素材：」和需求。'
+    // The writing node has no tools, so its configured writing skill is attached here instead of being read by the CLI.
+    // Only the method applies; the reply keeps the fixed layout above.
+    + (skillText ? '\n\n写法按下面附上的写作技能：只取其中找判断、写正文、起标题和去 AI 味的要求。它讲的交付格式、机器校验、盲测、配图制作和发布在本节点不做，输出格式只以上面为准。\n\n' + skillText : '')
+    + '\n\n' + task;
 }
 
 export function parseEditorialDraft(raw, outputs) {

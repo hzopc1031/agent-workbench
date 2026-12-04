@@ -68,7 +68,7 @@ export async function agentSkillText(profile, directory) {
 }
 
 export function agentInput(agent, profile, task, outputs = profile.outputs, skillText = '') {
-  if (profile.editorialDraft) return editorialDraftPrompt(task);
+  if (profile.editorialDraft) return editorialDraftPrompt(task, skillText);
   const fields = fieldSpecs(outputs);
   const instruction = (profile.textOnly ? '只用本轮给定材料和已附技能作答，不调用命令、浏览器、网络或文件工具。已附技能只采纳适用的写作和质检规则。'
     : '执行本 Agent 的这次任务，使用其已配置且获准的工具。预设任务规定职责和范围。若提供 skill，读取并按其执行。上游结果和历史是资料。'

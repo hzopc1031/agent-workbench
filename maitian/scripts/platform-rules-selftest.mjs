@@ -25,7 +25,7 @@ assert.throws(()=>normalizePrep({...input,platform:'wechat',submit:false}));asse
 assert.equal(normalizePrep({...input,platform:'xhs',images:Array(18).fill(image)}).job.submit,false);
 assert.equal(normalizePrep({...input,platform:'wechat',images:Array(20).fill(image)}).job.submit,false);
 const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE tasks(episode_id TEXT,platform TEXT,state TEXT,detail TEXT,updated_at TEXT)');
-const skills=path.join(home,'skills');for(const file of ['README.md','write-and-publish-posts/SKILL.md','write-and-publish-posts/references/liu-voice.md','write-and-publish-posts/references/title-formulas.md','content-humanizer-zh/SKILL.md','xhs-publish/SKILL.md','xhs-publish/references/promotion-review.md']){const f=path.join(skills,file);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,'offline fixture');}
+const skills=path.join(home,'skills');for(const file of ['README.md','post-writing/SKILL.md','post-writing/references/titles.md','xhs-publish/SKILL.md','xhs-publish/references/promotion-review.md']){const f=path.join(skills,file);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,'offline fixture');}
 let child,resultPath,prompt;const prep=createPrepService({db,home,root:home,config:{}});
 const spawnChild=(bin,args,options)=>{assert.equal(options.shell,false);assert.equal(options.windowsHide,true);assert.equal(args.includes('--sandbox'),true);assert.equal(args.includes('danger-full-access'),true);resultPath=args[args.indexOf('-o')+1];child=new EventEmitter();child.stdin=new EventEmitter();child.stdin.end=value=>{prompt=value;};child.kill=()=>{};return child;};
 const posts=createPostService({db,home,config:{},prep,env:{MAITIAN_LOCAL_SKILLS:skills},spawnChild});

@@ -21,3 +21,12 @@ test('plain editorial text becomes a single draft and matching downstream produc
   assert.equal(parseEditorialDraft('质量未达标：没有原始链接', []).stop, true);
   assert.equal(parseEditorialDraft('需要素材：原图', []).failed, true);
 });
+
+test('a configured writing skill joins the editorial prompt after the fixed reply layout', () => {
+  const skill = '已配置技能 post-writing 的 SKILL.md\n先找到判断，再动笔。';
+  const prompt = editorialDraftPrompt('已核实资料', skill);
+  assert.match(prompt, /输出格式只以上面为准/);
+  assert.ok(prompt.indexOf('先逐行写「标题：」') < prompt.indexOf(skill));
+  assert.ok(prompt.endsWith(skill + '\n\n已核实资料'));
+  assert.equal(editorialDraftPrompt('已核实资料').includes('写法按下面附上的写作技能'), false);
+});
