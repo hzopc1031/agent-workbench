@@ -109,7 +109,7 @@ function forwardApplication(req,res,url){
     response.pipe(res);
   });
   relay.setTimeout(300000,()=>relay.destroy());
-  relay.on('error',()=>{if(!res.headersSent)reply(res,502,agentPage?'家里的项目调度台暂时无法连接':'家里的麦田工作台暂时无法连接');else res.destroy();});
+  relay.on('error',()=>{if(!res.headersSent)reply(res,502,agentPage?'家里的Agent工作室暂时无法连接':'家里的麦田工作台暂时无法连接');else res.destroy();});
   res.once('close',()=>{if(!res.writableFinished)relay.destroy();});
   req.pipe(relay);
 }

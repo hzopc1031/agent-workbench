@@ -1139,19 +1139,76 @@ function editDefaultAgentCli(choices) {
 }
 
 function chooseAllAgentClis(choices) {
-  const available = choices.filter(c => c.available);
-  if (!available.length) return notify('本机还没有可用 CLI', true);
-  const control = select(available.map(c => [c.id, c.label]),
-    available.find(c => c.id === defaultAgentCli())?.id ?? available[0].id, {name:'cli'});
+  if (!choices.length) return notify('工作台尚未接入 CLI', true);
+  const control = select(choices.map(c => [c.id, c.label + (c.available ? '' : '（未找到启动文件）')]),
+    choices.find(c => c.id === defaultAgentCli())?.id ?? choices[0].id, {name:'cli'});
+  const warning = text('');
+  const missing = () => !choices.find(c => c.id === control.value)?.available;
+  const update = () => {
+    warning.hidden = !missing();
+    warning.textContent = '本机尚未找到这个 CLI。应用后所有 Agent 都会改用它，安装或设置目录前无法执行任务。';
+  };
+  control.addEventListener('change',update); update();
   openDialog('切换所有 Agent 的 CLI', dialogForm('应用到全部 Agent', [
-    field('执行 CLI', control),
+    field('执行 CLI', control), warning,
     text('同时更新 Egg Bot、全局 Agent、所有工作流的局部 Agent 和新建默认值。切换引擎的节点将使用新 CLI 的默认模型，已保存的运行记录保留。')
   ], async form => {
-    const result = await api('/api/cli/all', {cli:form.get('cli')});
+    const result = await api('/api/cli/all', {cli:form.get('cli'), allowMissing:missing()});
     dialog.close();
     model.desk = await api('/api/desk'); render();
     notify('已切换到 ' + eggCliLabel(result.cli) + '，更新了 ' + result.globals + ' 个普通全局 Agent、' + result.locals + ' 个局部节点。');
   }));
+}
+
+function openZcodeLogin() {
+  const route = '/api/cli/zcode/login', region = select([['bigmodel','智谱国内账号'],['zai','Z.AI 国际账号']], 'bigmodel');
+  const status = node('p',{role:'status'},'正在读取本次登录状态…');
+  const link = node('a',{class:'button primary',target:'_blank',rel:'noopener noreferrer',hidden:true},'打开智谱官方授权页');
+  const start = button('开始网页授权',()=>request({action:'start',region:region.value}));
+  const cancel = button('取消本次授权',()=>request({action:'cancel'}));
+  const holder = node('div',{class:'stack'},field('账号地区',region),status,
+    node('div',{class:'actions'},start,link,cancel),text('在官方网页完成登录后回到这里，工作台会自动显示授权结果。'));
+  let timer, seq=0;
+  const active=()=>dialog.open && holder.isConnected;
+  async function request(command) {
+    const turn=++seq; clearTimeout(timer);
+    start.disabled=cancel.disabled=true;
+    try {
+      const state=await api(route,command);
+      if (!active() || turn!==seq) return;
+      const pending=['starting','waiting'].includes(state.phase);
+      region.disabled=pending;
+      if(pending && state.region) region.value=state.region;
+      start.hidden=pending; cancel.hidden=!pending; link.hidden=state.phase!=='waiting';
+      if(!link.hidden) link.href=state.url; else link.removeAttribute('href');
+      status.textContent=({idle:'可发起网页授权。',starting:'正在获取官方授权地址…',waiting:'等待你在官方网页确认授权。',confirmed:'智谱 CLI 已确认本次登录成功。',expired:'本次授权已过期，请重新开始。',cancelled:'本次授权已取消。',failed:'智谱 CLI 未完成授权，请检查网络或安装目录后重试。'})[state.phase];
+      if(pending) timer=setTimeout(()=>{if(active())void request()},1000);
+    } catch (error) { if(active() && turn===seq) { status.textContent=error.message; start.hidden=false; } }
+    finally { if(turn===seq) start.disabled=cancel.disabled=false; }
+  }
+  start.hidden=cancel.hidden=true;
+  openDialog('智谱 CLI 网页登录',holder);
+  void request();
+}
+
+function cliAccountButton(cli) {
+  if(!studioData().canLoginClis) return null;
+  if(cli.id==='zcode' && cli.available) return button('网页登录',openZcodeLogin,'primary');
+  const instructions = {codex:'登录窗口会调用 codex login，请在官方浏览器页面确认。',
+    agy:'在本机 Antigravity 窗口选择 Google 登录方式，然后在浏览器确认。已有登录时可能直接进入 CLI。',
+    codebuddy:'在 CodeBuddy 启动界面选择国内站或国际站，然后在浏览器确认。',
+    claude:'登录窗口会调用 claude auth login，请在官方浏览器页面确认。',
+    dsh:'此版本使用 DSH 配置中的模型供应商和凭据。请在 DSH 客户端配置对应供应商，本页不接收密钥。'};
+  return button(cli.id==='dsh'?'账号配置':'登录',()=>{
+    const message=text(instructions[cli.id] || '请使用该 CLI 的官方登录方式。');
+    const open=button('在本机发起授权',async()=>{
+      open.disabled=true;
+      try { await api('/api/cli/login',{cli:cli.id}); message.textContent+=' 已打开本机登录窗口，授权结果以 CLI 提示为准。'; }
+      catch(e) { showDialogError(e.message); open.disabled=false; }
+    },'primary');
+    openDialog(cli.label+' 账号',message,!cli.available && text('未检测到启动文件。安装后可在本卡片设置目录。'),
+      !cli.available ? button('设置目录',()=>editCliDirectory(cli)) : ['agy','claude','codebuddy','codex'].includes(cli.id) && open);
+  });
 }
 
 function cliSettingsPage() {
@@ -1172,7 +1229,8 @@ function cliSettingsPage() {
             node('div', { class: 'cli-card-badges' },
               badge(cli.available ? '已找到' : '未找到', cli.available ? 'ok' : 'dim'),
               badge(cli.directory ? '手动指定' : '自动查找', 'dim')))),
-        button('设置目录', () => editCliDirectory(cli), 'secondary')),
+        node('div',{class:'actions'},cliAccountButton(cli),
+          button('设置目录', () => editCliDirectory(cli), 'secondary'))),
       node('div', { class: 'cli-card-path' },
         node('span', { class: 'cli-path-label' }, '启动路径'),
         node('code', { class: 'cli-path-code wrap' }, location)),
@@ -1190,7 +1248,7 @@ function cliSettingsPage() {
     node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, 'Egg Bot 当前引擎'), node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(eggData().cli))),
     studioData().defaultCli && node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '默认执行 CLI'),
       node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(defaultAgentCli()))));
-  return [heading('CLI 设置', '管理工作台执行引擎（Codex / Antigravity / DSH / CodeBuddy / Claude Code / ZCode）的安装目录与自动发现模型。',
+  return [heading('CLI 设置', '管理本机执行引擎的安装目录、登录方式和可用模型。',
     studioData().defaultCli && button('设置默认 CLI', () => editDefaultAgentCli(choices)),
     studioData().canSwitchAllClis && button('切换所有 Agent 的 CLI', () => chooseAllAgentClis(choices), 'primary')),
     kpi,
@@ -1493,11 +1551,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       const defs = svgEl('defs');
       const markerNormal = svgEl('marker', { id: 'wf-arrow', viewBox: '0 0 10 10', refX: '8.5', refY: '5', markerWidth: '6.5', markerHeight: '6.5', orient: 'auto-start-reverse' });
       markerNormal.append(svgEl('path', { d: 'M 0 1 L 9 5 L 0 9 z', class: 'wf-arrow-fill' }));
-      const markerActive = svgEl('marker', { id: 'wf-arrow-active', viewBox: '0 0 10 10', refX: '8.5', refY: '5', markerWidth: '6.5', markerHeight: '6.5', orient: 'auto-start-reverse' });
-      markerActive.append(svgEl('path', { d: 'M 0 1 L 9 5 L 0 9 z', class: 'wf-arrow-active-fill' }));
-      const markerDone = svgEl('marker', { id: 'wf-arrow-done', viewBox: '0 0 10 10', refX: '8.5', refY: '5', markerWidth: '6.5', markerHeight: '6.5', orient: 'auto-start-reverse' });
-      markerDone.append(svgEl('path', { d: 'M 0 1 L 9 5 L 0 9 z', class: 'wf-arrow-done-fill' }));
-      defs.append(markerNormal, markerActive, markerDone);
+      defs.append(markerNormal);
       const parts = [defs];
 
       const visibleEdges = graph.edges.filter(edge => !lanes.has(edge) || showDataEdges);
@@ -1513,13 +1567,12 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         const isFlowing = dstState === 'running' && srcState === 'finished';
         const isDone = srcState === 'finished' && dstState === 'finished';
         const isSelectedEdge = selectedEdge === edge;
-        const marker = isFlowing || isSelectedEdge ? 'url(#wf-arrow-active)' : isDone ? 'url(#wf-arrow-done)' : 'url(#wf-arrow)';
         parts.push(svgEl('path', {
           d: route.d,
-          class: 'wf-edge-path' + (isFlowing ? ' is-flowing' : isDone ? ' is-done' : '') + (isSelectedEdge ? ' is-highlight' : ''),
+          class: 'wf-edge-path' + (isSelectedEdge ? ' is-highlight' : ''),
           'aria-hidden': 'true',
           'data-supplemental': index === undefined ? undefined : 'true',
-          'marker-end': marker
+          'marker-end': 'url(#wf-arrow)'
         }));
         const openEdge = () => {
           changingEnd = connectFrom = null;
@@ -1530,6 +1583,10 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         const hit = svgEl('path', { d: route.d, class: 'wf-edge-hit', role: 'button', tabindex: 0,
           'aria-pressed': String(isSelectedEdge), 'aria-label': nodeName(src) + ' → ' + nodeName(dst),
           'data-edge-from': edge.from, 'data-edge-to': edge.to });
+        const legend = svgEl('title');
+        legend.textContent = isDone ? '两端已执行。复核是否通过请看节点结果。' :
+          isFlowing ? '下游正在执行' : '两端尚未都执行完成。请看下游节点是否等待、跳过或中断。';
+        hit.append(legend);
         hit.addEventListener('click', openEdge);
         hit.addEventListener('keydown', event => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -2596,6 +2653,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
           node('div', { class: 'wf-outline-head' }, node('h4', {}, '节点总览'), node('span', { class: 'muted' }, '单击定位 · 双击编辑')),
           outlineList),
         node('div', { class: 'wf-shortcut-tip' },
+          text('连线表示上下游关系，执行结果看节点文字。'),
           text('右侧圆点拖到下游左侧圆点可新增连线。点已有线可改上游或下游。'),
           text('点节点右上角 × 可删除该步及其连线。支持撤销，保存工作流后生效。')))));
   model.editingGraph = true; model.workflowId = workflow?.id ?? '';
@@ -4490,7 +4548,7 @@ function guidePage() {
         engineRow('Antigravity (AGY)', '使用 Google Antigravity 订阅账号，自动发现订阅内可用模型（Gemini / Claude 等），支持原生多轮续会话（--conversation）与只读模式，无需额外配置 API Key。', 'Google 订阅'),
         engineRow('DSH CLI', '支持 DeepSeek Harness 命令行执行与日志采集；通过 DSH_HOME 指定数据目录（默认 ~/.dsh）。若 Egg Bot 返回格式异常，服务端会自动纠偏重试一次。', 'DeepSeek'),
         engineRow('CodeBuddy 和 Claude Code', '可以选择本机已登录的 CLI 运行 Agent、画布节点和定时任务，支持继续原 CLI 会话。', '本机 CLI'),
-        engineRow('ZCode（智谱）', '使用本机已登录的 ZCode CLI 运行 Agent、画布节点和定时任务，可继续原 CLI 会话。桌面版安装目录或 PATH 均可发现启动文件；模型按「模型$推理档位」选择，留空为 GLM-5.4 的最高档 max。CLI 需在本机终端单独运行 zcode login 授权，桌面版的登录不通用。', '智谱 GLM'),
+        engineRow('ZCode（智谱）', '使用本机已登录的 ZCode CLI 运行 Agent、画布节点和定时任务，可继续原 CLI 会话。桌面版安装目录或 PATH 均可发现启动文件；模型按「模型$推理档位」选择，留空为 GLM-5.4 的最高档 max。在 CLI 设置的智谱卡片点「网页登录」完成授权。', '智谱 GLM'),
         engineRow('会话自动容错', '旧会话无法续接时，工作台可用最近 5 轮已完成的问答开启新会话。', '连续对话'))),
 
     panel('常用配置与常见问题（FAQ）',

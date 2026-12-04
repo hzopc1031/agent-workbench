@@ -31,4 +31,9 @@ test('batch switches the complete studio and scheduled runner without changing t
   await ok('/api/studio/egg/settings',{cli:'dsh',model:'kept'});
   assert.deepEqual(await ok('/api/cli/all',{cli:'dsh'}),{cli:'dsh',globals:0,locals:0});
   assert.equal((await ok('/api/desk')).egg.model,'kept');
+  const setup=await ok('/api/cli/all',{cli:'agy',allowMissing:true});
+  assert.equal(setup.cli,'agy');
+  const pending=await rules();
+  assert.equal(pending.agents[pending.rules[0].to].use,'command');
+  assert.deepEqual(pending.rules,before.rules);
 });

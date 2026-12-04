@@ -9,6 +9,8 @@ import { botPauseControl } from './src/bot-pause.mjs';
 import { agents, executionClis, failure, openStore, reportKinds, safeText, taskStates } from './src/store.mjs';
 import { collect, pushCodex } from './src/sources.mjs';
 import { eggClis, generateEggPlan } from './src/egg-bot.mjs';
+import { zcodeLoginSession } from './src/zcode-login.mjs';
+import { launchInteractiveLogin } from './src/cli-login.mjs';
 import { checkPlanRules, loadEggRules } from './src/egg-rules.mjs';
 import { ruleSummaries, studioCreation, studioLimits } from './src/studio-contract.mjs';
 import { studioPluginGuides, studioTools, toolPluginStatus } from './src/studio-tool-catalog.mjs';
@@ -113,6 +115,7 @@ export async function application({
 } = {}) {
   if (dbFile !== ':memory:') await mkdir(path.dirname(dbFile), { recursive: true });
   const store = openStore(dbFile);
+  const zcodeLogin = zcodeLoginSession();
   const changeBotPause = botPauseControl(store,autoloop);
   const studioProjectId = store.project({ name: 'Agent 工作台', cwd: path.resolve(workspace) });
   let scanning, creatingEgg = false, autoloopTimer, importingAutoloop = false;
@@ -213,7 +216,7 @@ export async function application({
     queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), ...studioSchedule(), canChatBots: true, canPauseBots:true,
       canEditWorkflowGraph: true, canInspectWorkflowNodes: true, canViewWorkflowNodeHistory: true, canRunWorkflows: true,
       canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools(),
-      defaultCli: store.defaultAgentCli(), canSwitchAllClis: true, canConfigureSkills: true },
+      defaultCli: store.defaultAgentCli(), canSwitchAllClis: true, canLoginClis:true, canConfigureSkills: true },
     egg: eggSettings(), autoloop: true
   });
 
@@ -492,7 +495,7 @@ export async function application({
           payload = payload.toString('utf8')
             .replace(/\.\/style\.css(?:\?[^"']*)?/g, './style.css?v=' + version('style.css'))
             .replace(/\.\/app\.js(?:\?[^"']*)?/g, './app.js?v=' + version('app.js'));
-          if (panel) payload = payload.replace('<body>', '<body class="integrated-agent-panel">');
+          if (panel) payload = payload.replace('<body>', '<body class="integrated-agent-panel">').replace('<title>Agent 工作台</title>','<title>Agent工作室</title>');
           else if (mount) payload = payload.replace('<body>', '<body class="integrated-agent-entry">').replace('<div class="workspace-tools">',
             '<div class="workspace-tools"><a class="button secondary" href="/p#/prepare">麦田发布</a>');
         }
@@ -509,6 +512,7 @@ export async function application({
           return send(res, 200, result);
         }
         if (key === '/api/desk') return send(res, 200, data());
+        if (key === '/api/cli/zcode/login') return send(res, 200, zcodeLogin.status());
         if (key === '/api/cli/default') return send(res, 200, { cli: store.defaultAgentCli() });
         if (key === '/api/studio/skills') return send(res, 200, { skills: await skillCatalog(skillsDirectory) });
         if (key === '/api/health') return send(res, 200, { ok: true, service: 'agent-workbench' });
@@ -655,15 +659,30 @@ export async function application({
         else if (cli !== previousCli) store.setEggModel('');
         return send(res, 200, eggSettings());
       }
+      if (key === '/api/cli/login') {
+        const cli=choice(input,'cli',['codex','claude','codebuddy','agy']);
+        const option=eggSettings().choices.find(c=>c.id===cli);
+        if(!option?.executable) throw failure(409,'请先安装该 CLI 或设置目录');
+        return send(res,200,await launchInteractiveLogin(cli,option.executable));
+      }
+      if (key === '/api/cli/zcode/login') {
+        if (input.action === 'cancel') return send(res,200,zcodeLogin.cancel());
+        if (input.action !== 'start') throw failure(400,'请选择登录或取消');
+        const region = choice(input,'region',['bigmodel','zai']);
+        const program = eggSettings().choices.find(c => c.id === 'zcode')?.executable;
+        if (!program) throw failure(409,'未找到智谱 CLI，请先设置安装目录');
+        return send(res,200,zcodeLogin.start(program,region));
+      }
       if (key === '/api/cli/all') {
         const cli = choice(input, 'cli', executionClis);
         const option = eggSettings().choices.find(c => c.id === cli);
-        if (!option?.available) throw failure(409, '本机未找到所选 CLI');
+        if (!option) throw failure(400,'未接入该 CLI');
+        if (!option.available && input.allowMissing !== true) throw failure(409, '本机未找到所选 CLI，请确认安装前无法执行任务');
         const list = () => store.studio().agents.filter(a => !a.builtin);
         const agentsBefore = list();
         const entries = agentsBefore.filter(a => a.cli !== cli).map(a => ({
           bot:{...a, cli, model:''}, executable:option.executable,
-          workflowCommand:dbFile !== ':memory:' && (isBackgroundCli(cli) || a.execution.toolId || a.execution.skills?.length)
+          workflowCommand:dbFile !== ':memory:' && (!option.available || isBackgroundCli(cli) || a.execution.toolId || a.execution.skills?.length)
             ? workflowCommandFor(a.id,'agent') : undefined
         }));
         const commit = () => {
@@ -781,6 +800,7 @@ export async function application({
     }
   }
   function activate(listener, { background = true } = {}) {
+    listener.once('close', () => zcodeLogin.cancel());
     listener.once('close', () => { clearInterval(autoloopTimer); plugins.close(); store.close(); });
     if (!background) return;
     store.recoverDispatches();

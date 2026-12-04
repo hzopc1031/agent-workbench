@@ -26,6 +26,8 @@ npm start -- .local/preview/unified.json
 
 「CLI 设置」支持 Codex、Antigravity、DSH、CodeBuddy、Claude Code 和智谱 ZCode。CodeBuddy、Claude Code 和 ZCode 可从 PATH 发现，也可指定启动文件所在的本机目录；ZCode 桌面版填安装目录即可。Agent、工作流节点和定时任务使用同一执行入口，会话使用 CLI 返回的会话编号续接。需要事先在本机安装并登录所选 CLI。
 
+批量切换列出当前版本接入的全部 CLI。尚未找到启动文件的类型也可保存，安装或设置目录前无法运行。Codex、Claude Code、Antigravity 和 CodeBuddy 的登录入口会在这台 Windows 电脑打开对应的官方 CLI。智谱支持从卡片直接取得官方授权网页，DSH 按模型供应商配置凭据。
+
 正式工作台只监听 8787。麦田首页在 `/`，Agent 工作台在 `/agents/`，定时中台健康检查在 `/scheduler/healthz`。旧端口 3351 和 3350 已撤除。页面的「同步来源」和查询均为只读采集，查询历史和本地记录保存在忽略目录 `.local/`。
 
 工作室显示独立的全局 Agent 和工作流，可按类型筛选、搜索和置顶。在画布点「添加节点」，可自定义仅供当前画布使用的局部 Agent，也可引用工作室的全局 Agent。Egg Bot 默认把工作流中新建的步骤留在画布里。需要共享时，可要求 Egg Bot 设为全局，或在局部节点设置中勾选「保存为全局 Agent」。本机同步到的路径从「管理工作目录」查看。
@@ -43,7 +45,7 @@ npm start -- .local/preview/unified.json
 - 打开 Egg Bot 卡片，在「编辑」中选择生成项目用的 Codex CLI、Antigravity (AGY) 或 DSH CLI，再点「保存 CLI」。
 - 左侧「CLI 设置」集中配置各自的安装目录。填启动文件所在目录，留空使用 PATH 自动查找。修改 Agent 的执行 CLI 或模型时，已绑定的 Autoloop 规则会自动同步；旧会话 ID 失效或跨模型续接失败时会自动回退到 SQLite 近期历史。
 - 左侧「使用指南」（`#guide`）提供页内快速上手、局部/全局节点区别、字段绑定规则、插件登记与常见问题说明。
-- 智谱 ZCode 的模型按「模型$推理档位」选择（如 `GLM-5.4$max`），留空用 GLM-5.4 的最高档 `max`。CLI 需在本机终端单独运行 `zcode login bigmodel`（国际版 `zcode login zai`）授权，桌面版的登录不通用。每次运行用临时配置固定模型，不改 ZCode 自己的默认模型。
+- 智谱 ZCode 的模型按「模型$推理档位」选择（如 `GLM-5.4$max`），留空用 GLM-5.4 的最高档 `max`。在「Agent工作室 → CLI 设置 → ZCode CLI（智谱）→ 网页登录」选择地区，到官方网页完成授权。也可在本机终端运行 `zcode login bigmodel`（国际版 `zcode login zai`）授权，桌面版的登录不通用。每次运行用临时配置固定模型，不改 ZCode 自己的默认模型。
 - 其他本地 AI 可先运行 `node scripts/studio.mjs contract` 核对实际支持的字段、规则与已有 Agent，再运行 `node scripts/studio.mjs create "要创建的 Agent 或工作流"`。这与 Egg Bot 使用同一个创建接口。
 
 ## 插件与规则文件

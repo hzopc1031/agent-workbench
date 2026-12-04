@@ -34,8 +34,8 @@ try {
     assert.equal(geometry.width,width);assert.ok(geometry.scroll<=geometry.client+1,JSON.stringify({page,geometry}));
     if(stage==='after'){
       const nav=await js('[...document.querySelectorAll(".nav a")].map(a=>({text:a.innerText,current:a.getAttribute("aria-current"),left:a.getBoundingClientRect().left,right:a.getBoundingClientRect().right}))');
-      const expected=['总览','发布','评论','数据统计','发布日历','作品库','账号与采集','项目调度台'];
-      if(await js('!!O.siteOn'))expected.splice(4,0,'站点转化');
+      const expected=['Agent工作室','总览','发布','评论','数据统计','发布日历','作品库','账号与采集'];
+      if(await js('!!O.siteOn'))expected.splice(5,0,'站点转化');
       assert.deepEqual(nav.map(n=>n.text),expected);
       assert.equal(nav.filter(n=>n.current==='page').length,1);
       assert.ok(nav.every(n=>n.left>=0&&n.right<=width));

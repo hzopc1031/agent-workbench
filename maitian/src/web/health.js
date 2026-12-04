@@ -1,8 +1,8 @@
 // Shared visible navigation; URLs remain compatible with existing deep links.
 function workbenchNav(on,siteOn=false) {
   const agents='#/agents';
-  const items=[['/','总览','board'],['/p#/prepare','发布','prepare'],['/p#/comments','评论','comments'],['/p#/traffic','数据统计','traffic'],['/p#/calendar','发布日历','calendar'],['/p#/archive','作品库','archive'],['/p#/system','账号与采集','system'],[agents,'项目调度台','agents']];
-  if(siteOn)items.splice(4,0,['/p#/convert','站点转化','convert']);
+  const items=[[agents,'Agent工作室','agents'],['/','总览','board'],['/p#/prepare','发布','prepare'],['/p#/comments','评论','comments'],['/p#/traffic','数据统计','traffic'],['/p#/calendar','发布日历','calendar'],['/p#/archive','作品库','archive'],['/p#/system','账号与采集','system']];
+  if(siteOn)items.splice(5,0,['/p#/convert','站点转化','convert']);
   return `<nav class="nav" aria-label="工作台导航">${items.map(([url,label,key])=>`<a href="${url}" class="${key===on?'on ':''}${key==='prepare'?'nav-publish':''}" ${key===on?'aria-current="page"':''}>${label}</a>`).join('')}</nav>`;
 }
 function workspaceHeader(O, on) {
@@ -21,7 +21,7 @@ function renderAgentPanel(root, overview) {
     root.innerHTML = workspaceHeader(overview, 'agents');
     frame = document.createElement('iframe');
     frame.dataset.agentPanel = '';
-    frame.title = '项目调度台';
+    frame.title = 'Agent工作室';
     frame.src = '/agents/?panel=1' + (section ? '#' + section : '');
     frame.addEventListener('load', () => {
       const sync = () => {
