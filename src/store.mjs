@@ -849,6 +849,11 @@ export function openStore(file, { readOnly = false } = {}) {
 
   return {
     close: () => db.close(), project, projects, assertProject, saveSource, sources, task, updateTask,
+    zcodeReceipt() {
+      try { return JSON.parse(studioSetting('zcode_login_receipt') || 'null'); } catch { return null; }
+    },
+    saveZcodeReceipt: ({program,region,verifiedAt,stamp}) =>
+      setStudioSetting('zcode_login_receipt', JSON.stringify({program,region,verifiedAt,stamp})),
     findXReplyLink(token) {
       return q('SELECT post_id, draft FROM x_reply_links WHERE token=? AND expires_at>?').get(token, Date.now());
     },

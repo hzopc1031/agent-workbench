@@ -13,7 +13,7 @@ function loginFailure(line) {
 
 // Only expose the vendor authorization link and session state. Never relay CLI
 // output, account details, or credentials to the browser or application logs.
-export function zcodeLoginSession({ timeoutMs = 10 * 60_000 } = {}) {
+export function zcodeLoginSession({ timeoutMs = 10 * 60_000, onConfirmed = () => {} } = {}) {
   let active, state = {phase:'idle'};
   const status = () => ({...state});
   function stop(phase) {
@@ -79,6 +79,9 @@ export function zcodeLoginSession({ timeoutMs = 10 * 60_000 } = {}) {
         try { ready = code === 0 && JSON.parse(result).status === 'ready'; } catch {}
         reason = loginFailure(line) ?? reason;
         state = {phase:ready?'confirmed':'failed', region, ...(!ready && reason && {reason})};
+        if (ready) {
+          try { onConfirmed(program,region); } catch { console.error('智谱登录成功回执未能保存'); }
+        }
       }
       result = line = ''; active = undefined;
       cleanup();

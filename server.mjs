@@ -10,6 +10,8 @@ import { agents, executionClis, failure, openStore, reportKinds, safeText, taskS
 import { collect, pushCodex } from './src/sources.mjs';
 import { eggClis, generateEggPlan } from './src/egg-bot.mjs';
 import { zcodeLoginSession } from './src/zcode-login.mjs';
+import { zcodeAccount, zcodeFileStamp } from './src/zcode-account.mjs';
+import { findZcode } from './src/zcode-cli.mjs';
 import { launchInteractiveLogin } from './src/cli-login.mjs';
 import { checkPlanRules, loadEggRules } from './src/egg-rules.mjs';
 import { ruleSummaries, studioCreation, studioLimits } from './src/studio-contract.mjs';
@@ -115,7 +117,8 @@ export async function application({
 } = {}) {
   if (dbFile !== ':memory:') await mkdir(path.dirname(dbFile), { recursive: true });
   const store = openStore(dbFile);
-  const zcodeLogin = zcodeLoginSession();
+  const zcodeLogin = zcodeLoginSession({onConfirmed:(program,region) =>
+    store.saveZcodeReceipt({program,region,verifiedAt:new Date().toISOString(),stamp:zcodeFileStamp()})});
   const changeBotPause = botPauseControl(store,autoloop);
   const studioProjectId = store.project({ name: 'Agent 工作台', cwd: path.resolve(workspace) });
   let scanning, creatingEgg = false, autoloopTimer, importingAutoloop = false;
@@ -142,8 +145,12 @@ export async function application({
   }
   const eggSettings = () => {
     const model = store.eggModel();
-    return { cli: store.eggCli(), choices: listEggClis(cliDirectories()), ...(model ? { model } : {}) };
+    const choices = listEggClis(cliDirectories()).map(c => c.id === 'zcode' ? {...c,
+      account:zcodeAccount(c.executable,store.zcodeReceipt(),zcodeLogin.status())} : c);
+    return { cli: store.eggCli(), choices, ...(model ? { model } : {}) };
   };
+  const zcodeAccountInfo = () => zcodeAccount(listEggClis === eggClis ? findZcode(store.cliDirectory('zcode'))
+    : listEggClis(cliDirectories()).find(c=>c.id==='zcode')?.executable, store.zcodeReceipt(), zcodeLogin.status());
   const workflowCommandFor = (id, kind = 'workflow') => {
     if (dbFile === ':memory:') throw failure(409, '此定时任务需要可持久化的工作台数据库');
     return [process.execPath, path.join(root, 'scripts', 'run-bot-workflow.mjs'), path.resolve(dbFile), id, '{prompt}', kind];
@@ -512,7 +519,8 @@ export async function application({
           return send(res, 200, result);
         }
         if (key === '/api/desk') return send(res, 200, data());
-        if (key === '/api/cli/zcode/login') return send(res, 200, zcodeLogin.status());
+        if (key === '/api/cli/zcode/account') return send(res, 200, zcodeAccountInfo());
+        if (key === '/api/cli/zcode/login') return send(res, 200, {...zcodeLogin.status(), account:zcodeAccountInfo()});
         if (key === '/api/cli/default') return send(res, 200, { cli: store.defaultAgentCli() });
         if (key === '/api/studio/skills') return send(res, 200, { skills: await skillCatalog(skillsDirectory) });
         if (key === '/api/health') return send(res, 200, { ok: true, service: 'agent-workbench' });

@@ -1160,6 +1160,27 @@ function chooseAllAgentClis(choices) {
   }));
 }
 
+function zcodeAccountLabel(account) {
+  const region = account?.region === 'bigmodel' ? '国内' : '国际';
+  return account?.status === 'confirmed' ? '智谱已登录 · ' + region
+    : account?.status === 'pending' ? '智谱等待授权 · ' + region
+    : account?.status === 'unavailable' ? '智谱 CLI 未找到' : '智谱登录未确认';
+}
+function paintZcodeAccount(el,account) {
+  el.textContent = zcodeAccountLabel(account);
+  el.classList.toggle('ok',account?.status==='confirmed');
+  el.title = account?.verifiedAt ? '上次确认登录：' + date(account.verifiedAt) + '。授权可能在官网撤销。' : '工作台尚无可核实的当前登录回执';
+}
+function zcodeBadge(account, clickable=false) {
+  const el = node(clickable?'button':'span', {class:'badge', 'data-zcode-status':'', ...(clickable && {type:'button',onclick:openZcodeLogin})});
+  paintZcodeAccount(el,account); return el;
+}
+function reflectZcode(account) {
+  if (!account) return;
+  const cli = eggData().choices?.find(c=>c.id==='zcode');
+  if (cli) cli.account=account;
+  for (const el of document.querySelectorAll?.('[data-zcode-status]') ?? []) paintZcodeAccount(el,account);
+}
 function openZcodeLogin() {
   const route = '/api/cli/zcode/login', region = select([['bigmodel','智谱国内账号'],['zai','Z.AI 国际账号']], 'bigmodel');
   const status = node('p',{role:'status'},'正在读取本次登录状态…');
@@ -1177,12 +1198,18 @@ function openZcodeLogin() {
       const state=await api(route,command);
       if (!active() || turn!==seq) return;
       const pending=['starting','waiting'].includes(state.phase);
+      reflectZcode(state.account ?? (pending ? {status:'pending',region:state.region} : null));
       region.disabled=pending;
       if(pending && state.region) region.value=state.region;
+      else if(!command && state.account?.status==='confirmed') region.value=state.account.region;
       start.hidden=pending; cancel.hidden=!pending; link.hidden=state.phase!=='waiting';
       if(!link.hidden) link.href=state.url; else link.removeAttribute('href');
       const failures={catalog:'智谱 CLI 未找到内置模型配置，请核对所选的 ZCode 安装目录。',credentialStore:'智谱 CLI 无法使用系统凭据存储，请检查系统凭据服务和 ZCode 安装是否完整。',callback:'智谱 CLI 无法启动本机授权回调，请重试。',network:'智谱 CLI 连接授权服务失败，请检查网络后重试。',startup:'智谱 CLI 未能启动，请核对安装目录。'};
       status.textContent=({idle:'可发起网页授权。',starting:'正在获取官方授权地址…',waiting:'请点击「打开智谱官方授权页」，在网页确认后回到这里。',confirmed:'智谱 CLI 已确认本次登录成功。',expired:'本次授权已过期，请重新开始。',cancelled:'本次授权已取消。',failed:failures[state.reason] || '智谱 CLI 已退出，未确认授权成功。可重新发起授权。'})[state.phase];
+      if (state.account && ['idle','confirmed'].includes(state.phase)) {
+        status.textContent = zcodeAccountLabel(state.account) + (state.account.verifiedAt ? '。上次确认于 ' + date(state.account.verifiedAt) + '。' : '。');
+      }
+      start.textContent = state.account?.status==='confirmed' ? '重新授权或切换账号' : '开始网页授权';
       if(pending) timer=setTimeout(()=>{if(active())void request()},1000);
     } catch (error) { if(active() && turn===seq) { status.textContent=error.message; start.hidden=false; } }
     finally { if(turn===seq) start.disabled=cancel.disabled=false; }
@@ -1229,6 +1256,7 @@ function cliSettingsPage() {
             node('h3', {}, cli.label),
             node('div', { class: 'cli-card-badges' },
               badge(cli.available ? '已找到' : '未找到', cli.available ? 'ok' : 'dim'),
+              cli.id==='zcode' && cli.account && zcodeBadge(cli.account),
               badge(cli.directory ? '手动指定' : '自动查找', 'dim')))),
         node('div',{class:'actions'},cliAccountButton(cli),
           button('设置目录', () => editCliDirectory(cli), 'secondary'))),
@@ -1397,6 +1425,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const linkBanner = node('div', { class: 'wf-link-banner', hidden: true }, linkHint, changeFrom, changeTo, cancelLink);
   const dirtyBadge = node('span', { class: 'wf-dirty-dot', hidden: true }, '未保存更改');
   const nodeMetaBadge = node('span', { class: 'workflow-meta' }, '');
+  const studioZcode = eggData().choices?.find(c=>c.id==='zcode');
+  const canvasAccount = studioZcode?.account && zcodeBadge(studioZcode.account,true);
 
   const edgeSvg = svgEl('svg', { class: 'wf-edges', role: 'group', 'aria-label': '工作流连线' }) ?? node('div', { class: 'wf-edges' });
   const edgeControls = node('div', { class: 'wf-edge-controls' });
@@ -2478,6 +2508,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     if (!workflow || !visible()) return;
     const sequence = ++refreshSequence;
     const current = () => visible() && sequence === refreshSequence;
+    if (canvasAccount) void api('/api/cli/zcode/account').then(account => { if (current()) reflectZcode(account); }).catch(()=>{});
     try {
       const { runs } = await api('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id }));
       if (!current()) return;
@@ -2678,6 +2709,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         node('span', { class: 'studio-card-icon workflow-icon wf-top-icon', 'aria-hidden': 'true' }),
         titleEl,
         nodeMetaBadge,
+        canvasAccount,
         dirtyBadge),
       workflow && runStatus,
       node('div', { class: 'workflow-actions' }, workflow && runButton, workflow && button('运行记录', () => openWorkflowRunLog(workflow)),
