@@ -1,0 +1,127 @@
+import { createServer } from 'node:http';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { once } from 'node:events';
+import { embedScheduler } from './src/unified-scheduler.mjs';
+import { localRequestAllowed } from './maitian/src/web-auth.mjs';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const loopback = '127.0.0.1';
+function reply(res, status, value) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(value));
+}
+async function listen(server, port) {
+  server.listen(port, loopback);
+  await once(server, 'listening');
+  return `http://${loopback}:${server.address().port}`;
+}
+function close(server) {
+  return server?.listening ? new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) : Promise.resolve();
+}
+
+export async function startUnified(options) {
+  const preview = options.mode !== 'live';
+  const { database, maitianConfig, maitianHome, autoloopHome, agentWorkspace, rulesFile, copyEnforce,
+    copyCheck, port = preview ? 18787 : 8787, schedulerPort = preview ? 13350 : 3350,
+    legacyAgentPort = preview ? null : 3351, pluginRegistry } = options;
+  for (const value of [database, maitianConfig, maitianHome, autoloopHome, agentWorkspace, rulesFile])
+    if (!value || !path.isAbsolute(value)) throw Error('配置中的数据库及运行目录必须使用绝对路径');
+  if (!existsSync(database) || !existsSync(maitianConfig) || !existsSync(rulesFile)) throw Error('缺少数据库、麦田配置或定时规则');
+  if (copyCheck && ![copyCheck.program, copyCheck.script].every(file => typeof file === 'string' && path.isAbsolute(file) && existsSync(file)))
+    throw Error('文案检查须配置既有解释器和脚本的绝对路径');
+  if (!preview && path.resolve(rulesFile) === path.join(path.resolve(autoloopHome), 'rules.json'))
+    throw Error('正式合并须使用已迁移的独立定时规则文件');
+  if (!preview && [port, schedulerPort, legacyAgentPort].some(value => !Number.isSafeInteger(value) || value <= 0))
+    throw Error('正式运行须指定原有服务端口');
+  const check = new DatabaseSync(database, { readOnly: true });
+  try {
+    const known = check.prepare('SELECT name FROM sqlite_schema WHERE type=\'table\'').all().map(row => row.name);
+    if (!['publish_posts','agent_tasks','studio_workflows','facts'].every(name => known.includes(name)))
+      throw Error('数据库尚未合并麦田、Agent 和 Autoloop 数据');
+    if (check.prepare('PRAGMA foreign_key_check').all().length) throw Error('统一数据库存在外键问题');
+  } finally { check.close(); }
+
+  let ready = false, media, agent, embedded, databaseHandle, xHistory, pendingXHistory;
+  const handle = async (req,res) => {
+    if (!ready) return reply(res, 503, { error: '工作台正在启动' });
+    if (preview && !['GET','HEAD'].includes(req.method)) return reply(res, 405, { error:'本地合并预览只读' });
+    const route = req.url.split('?')[0];
+    if (route === xHistory.xHistoryRoute) {
+      if (!localRequestAllowed(req) || req.headers[xHistory.xHistoryHeader] !== '1')
+        return reply(res,403,{error:'该入口仅供本机工作流读取'});
+      if (preview || req.method !== 'GET') return reply(res,405,{error:'该入口仅供正式工作台只读'});
+      pendingXHistory ??= xHistory.readMaitianXHistoryWithRetry().finally(() => { pendingXHistory = undefined; });
+      try { return reply(res,200,await pendingXHistory); }
+      catch (error) { return reply(res,502,{error:error.message}); }
+    }
+    if (route === '/api/integration/health') {
+      if (!localRequestAllowed(req)) return reply(res,403,{error:'仅允许本机同源请求'});
+      return reply(res,200,{ ok:true, preview, pid:process.pid, scheduler:embedded.origin });
+    }
+    try { await media.handle(req,res,{agentRoute:(r,s)=>agent.handle(r,s,{mount:'/agents'})}); }
+    catch (error) {
+      console.error(error.message);
+      if (!res.headersSent) reply(res,500,{error:'工作台处理失败'});
+      else res.end();
+    }
+  };
+  const web = createServer(handle);
+  const legacy = legacyAgentPort == null ? null : createServer((req,res) => {
+    if (!ready) return reply(res,503,{error:'工作台正在启动'});
+    if (preview && !['GET','HEAD'].includes(req.method)) return reply(res,405,{error:'本地合并预览只读'});
+    return agent.handle(req,res);
+  });
+  let stopped;
+  function stop() {
+    stopped ??= (async () => {
+      ready = false;
+      await Promise.all([close(web), close(legacy)]);
+      await embedded?.close();
+      databaseHandle?.close();
+    })();
+    return stopped;
+  }
+  try {
+    const origin = await listen(web, port);
+    const agentOrigin = legacy ? await listen(legacy, legacyAgentPort) : origin;
+    mkdirSync(maitianHome, { recursive:true });
+    Object.assign(process.env, { MAITIAN_HOME:maitianHome, MAITIAN_CONFIG:maitianConfig, MAITIAN_DB:database,
+      MAITIAN_REPO:path.join(root,'maitian'), AGENT_WORKBENCH_DB:database, MAITIAN_ORIGIN:origin,
+      AGENT_WORKBENCH_ORIGIN:agentOrigin, AGENT_DESK_RECEIPTS_DB:database,
+      AGENT_DESK_TOOL_LOGS:path.join(path.dirname(database),'tool-logs'), MAITIAN_X_HISTORY_ORIGIN:origin });
+    if (pluginRegistry) process.env.AGENT_DESK_TOOL_PLUGINS = pluginRegistry;
+    if (copyCheck) Object.assign(process.env, { WORKBENCH_COPY_CHECK_PROGRAM:copyCheck.program, WORKBENCH_COPY_CHECK_SCRIPT:copyCheck.script });
+    if (copyEnforce === false) process.env.WORKBENCH_COPY_ENFORCE = 'off';
+    embedded = await embedScheduler({ home:autoloopHome, rulesFile, database, port:schedulerPort, preview });
+    const [mediaModule, { application }, databaseModule] = await Promise.all([
+      import('./maitian/src/web.mjs'), import('./server.mjs'), import('./maitian/src/db.mjs')
+    ]);
+    media = mediaModule;
+    xHistory = await import('./src/maitian-x-history.mjs');
+    databaseHandle = databaseModule.db;
+    const clawbot = preview ? { resume() {}, close() {}, status:()=>({ phase:'preview', running:false }),
+      image() { throw Object.assign(Error('预览不启动微信连接'), {status:404}); } } : undefined;
+    agent = await application({ dbFile:database, workspace:agentWorkspace, autoloop:embedded.autoloop,
+      resumeClawbot:!preview, clawbot });
+    agent.activate(web,{background:!preview});
+    if (!preview) media.initializeWeb();
+    ready = true;
+    if (!preview) media.startWebTimers(web);
+    await embedded.startWorker();
+    return { origin, agentOrigin:legacy?agentOrigin:origin+'/agents', schedulerOrigin:embedded.origin, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const configFile = path.resolve(process.argv[2] ?? '.local/unified.json');
+  const options = JSON.parse(readFileSync(configFile,'utf8'));
+  const app = await startUnified(options);
+  console.log(JSON.stringify({ origin:app.origin, agentOrigin:app.agentOrigin, schedulerOrigin:app.schedulerOrigin, pid:process.pid }));
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => { void app.stop().catch(error=>console.error(error.message)); });
+}

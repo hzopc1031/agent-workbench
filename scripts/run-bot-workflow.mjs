@@ -8,6 +8,7 @@ import { autoloopHome, createAutoloop } from '../src/autoloop.mjs';
 import { readAutoloopWorkflowNodes } from '../src/autoloop-output.mjs';
 import { recoverTerminalReceipt } from '../src/workflow-receipt.mjs';
 import { isBackgroundCli } from '../src/cli-types.mjs';
+import { botSchedule } from '../src/bot-schedule.mjs';
 
 let store;
 try {
@@ -30,9 +31,8 @@ try {
     .filter(key => Array.isArray(context[key]) && context[key].length).map(key => [key, context[key]]));
   const triggerInput = [trigger?.prompt !== bot.description && trigger?.prompt,
     Object.keys(materials).length && JSON.stringify(materials)].filter(Boolean).join('\n\n');
-  const tick = trigger && context.events?.length === 1 && context.events[0];
-  const schedule = tick?.source === 'schedule' && tick.type === 'schedule.tick' && typeof tick.id === 'string' && tick.id.startsWith(trigger.name + '@')
-    ? { rule: trigger.name, at: tick.id.slice(trigger.name.length + 1) } : { rule: trigger?.name, at: null };
+  const tick = botSchedule(trigger, context.events);
+  const schedule = tick.at ? tick : undefined;
   let result;
   if (kind === 'agent') {
     const usesPrompt = isBackgroundCli(bot.cli) || Boolean(bot.execution?.skills?.length);

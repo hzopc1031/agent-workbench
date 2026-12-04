@@ -4605,6 +4605,10 @@ async function showCurrentPage() {
   }
   if (location.hash.startsWith('#reply/')) return;
   render();
+  if (model.loaded && location.hash === '#egg') {
+    history.replaceState(history.state, '', '#overview');
+    openEggBot();
+  }
   if (route().page === 'autoloop') void loadAutoloop();
   if (route().page === 'plugins') void loadPlugins();
 }

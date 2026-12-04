@@ -11,6 +11,17 @@ export const builtinTools = [{
   inputs: ['manuscript'], outputs: ['postId', 'preparationId', 'state'],
   inputSpecs: [{ name: 'manuscript', type: 'string', required: true, source: 'any', description: '完整的纯文字定稿' }],
   outputSpecs: ['postId', 'preparationId', 'state'].map(name => ({ name, type: 'string', required: true, description: '' }))
+}, {
+  id: 'maitian.x-history', name: '麦田 · 读取 X 发帖与草稿',
+  description: '用麦田默认 X 账号的专用浏览器读取近期可见已发帖及原生草稿摘要，附账号和覆盖范围。仅用于选题查重。',
+  inputs: [], outputs: ['evidence'], inputSpecs: [],
+  outputSpecs: [{ name: 'evidence', type: 'json', required: true, description: '本轮实际可见的 X 已发和草稿查重资料' }]
+}, {
+  id: 'workbench.copy-review', name: '文案检查与标题盲测',
+  description: '对完整定稿执行本机文案规则和独立标题理解测试。失败时挡住交付，返回实际检查结果。',
+  inputs: ['submission'], outputs: ['proof'],
+  inputSpecs: [{ name: 'submission', type: 'json', required: true, source: 'any', description: '拟交付稿件，至少包含 title 和 content' }],
+  outputSpecs: [{ name: 'proof', type: 'json', required: true, description: '实际文案检查和标题盲测通过回执' }]
 }];
 
 // Full entries, including the plugin manifest, for the executor.

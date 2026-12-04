@@ -38,13 +38,15 @@ async function chooseReplies(groups, config, skillText) {
     + '任一栏没有合格原帖或上下文不足，返回空数组，不补齐。'
     + (skillText ? '\n\n下列已配置技能只用于拟回复的写法和润色，保留上面的选帖、格式和操作范围。\n' + skillText : '')
     + '\n\n待筛选的原帖资料：\n' + JSON.stringify(groups);
-  const { text } = await toolText({ agent:{ cli:config.cli, model:config.model }, cliDirectory:config.cliDirectory, prompt, textOnly:true });
+  const { text } = await toolText({ agent:{ cli:config.cli, model:config.model }, cliDirectory:config.cliDirectory,
+    prompt, textOnly:true, timeoutMs:210_000 });
   try { return JSON.parse(text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1')); }
   catch { throw Error('执行 Agent 未返回可核对的三栏拟回复'); }
 }
 
 async function wechatReady() {
-  const response = await fetch('http://127.0.0.1:3351/api/plugins/clawbot', { signal:AbortSignal.timeout(5000) });
+  const origin = process.env.AGENT_WORKBENCH_ORIGIN || 'http://127.0.0.1:3351';
+  const response = await fetch(origin + '/api/plugins/clawbot', { signal:AbortSignal.timeout(5000) });
   if (!response.ok) throw Error('无法核对 ClawBot 连接状态');
   const state = await response.json();
   return state.ready === true && state.running === true;

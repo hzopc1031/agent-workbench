@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { agentInput, agentProfile, agentSkillText, runAgentCli } from './studio-agent.mjs';
 import { saveMaitianDraft } from './maitian-draft.mjs';
+import { toolMaitianXHistory } from './maitian-x-history.mjs';
+import { reviewEditorialCopy } from './editorial-copy-review.mjs';
 import { studioTool } from './studio-tool-catalog.mjs';
 import { toolText } from './studio-tool-cli.mjs';
 import { runPluginTool } from './tool-plugin-host.mjs';
@@ -15,8 +17,9 @@ function displayResult(result) {
   return result.text === fields ? fields : result.text + '\n\n输出字段\n' + fields;
 }
 
-const tools = { 'maitian.x-draft': saveMaitianDraft };
-const defaultReceipts = fileURLToPath(new URL('../.local/tool-receipts.sqlite', import.meta.url));
+const tools = { 'maitian.x-draft': saveMaitianDraft, 'maitian.x-history': toolMaitianXHistory,
+  'workbench.copy-review': reviewEditorialCopy };
+const defaultReceipts = process.env.AGENT_DESK_RECEIPTS_DB || fileURLToPath(new URL('../.local/tool-receipts.sqlite', import.meta.url));
 
 export function pendingDraft(node) {
   if (node?.state !== 'failed' || !/草稿状态 unknown|X 草稿待核验/.test(node.output)) return null;

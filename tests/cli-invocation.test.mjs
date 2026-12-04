@@ -133,6 +133,11 @@ test('invocationFromInput keeps plain tool input as text, not a fake command', (
   assert.equal(recorded.invocation, undefined);
 });
 
+test('Antigravity print mode retains the actual node input even with empty stdin', () => {
+  const call = cliInvocation({ file:'agy.exe', args:['--print=上游材料', '--output-format','json'], stdin:'' });
+  assert.equal(invocationFromInput(call).input,'上游材料');
+});
+
 test('Egg turn and Autoloop run API persist the recorded invocation', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'agent-workbench-cli-inv-'));
   const home = path.join(dir, 'autoloop');

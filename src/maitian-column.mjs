@@ -8,9 +8,19 @@ import { readMaitianPublicPost } from './maitian-public-reader.mjs';
 import { xDraftsUrl, xDraftReviewNotice } from './x-links.mjs';
 
 const policyFile = fileURLToPath(new URL('../.local/maitian-columns.json', import.meta.url));
-const origin = 'http://127.0.0.1:8787';
+const origin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
 const read = file => JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const noNotice = { reviewText: '', reviewKey: '' };
+
+export async function columnCopyWeight(workflowId, content, policies) {
+  if (!workflowId) return null;
+  let policy;
+  try { policy = (policies ?? read(policyFile))[workflowId]; }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  if (!policy?.weightModule) return null;
+  const { xWeightedCount } = await import(pathToFileURL(policy.weightModule));
+  return { value: xWeightedCount(content), limit: policy.maxWeight };
+}
 
 function save(file, value, exclusive = false) {
   const tmp = exclusive ? file : file + '.' + randomUUID();
@@ -18,7 +28,7 @@ function save(file, value, exclusive = false) {
   if (!exclusive) renameSync(tmp, file);
 }
 async function api(route, body) {
-  const r = await fetch(origin + '/api/prep/' + route, { redirect: 'error', signal: AbortSignal.timeout(20000),
+  const r = await fetch(origin + '/api/prep/' + route, { redirect: 'error', signal: AbortSignal.timeout(body?.type === 'fill' ? 100000 : 20000),
     ...(body && { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
   const data = await r.json();
   if (!r.ok || data.ok === false) throw Error('麦田 ' + r.status + ' ' + JSON.stringify(data.error ?? data.message));
@@ -30,29 +40,37 @@ async function api(route, body) {
 export async function deliverColumn({ inputs, placement, runId, policies, request = api, readDraft = readMaitianXDraft,
   verifyRetention = verifyMaitianXDraftRetained, readPublic = readMaitianPublicPost, now = Date.now, pause = delay }) {
   const { submission: s, decision } = inputs ?? {};
-  if (decision !== 'approved') throw Error('上游未核准，本次未投递');
+  // 是否值得发由工作流自己决定。这里只挡明确否定的结果（核稿判 nothing/blocked）；
+  // 没有 decision 字段或 approved 都放行，避免为了过这道字段再补一个假节点。
+  if (decision && !['approved'].includes(decision)) throw Error('上游判定本轮不投递：' + decision);
   if (!s || typeof s !== 'object' || typeof s.title !== 'string' || !s.title.trim() || typeof s.content !== 'string' || !s.content.trim() ||
     typeof s.author !== 'string' || !s.author.trim() || !Array.isArray(s.sourceUrls) || !s.sourceUrls.length ||
     !s.sourceUrls.every(url => typeof url === 'string' && /^https?:\/\/[^\s]+$/u.test(url)) ||
     !s.sourceUrls.some(url => s.content.includes(url)) || !Array.isArray(s.images) || typeof s.reviewOnly !== 'boolean') throw Error('定稿缺少完整正文、署名、来源、素材清单或审核范围');
   if (s.format !== 'post') throw Error('当前麦田栏目接口仅核实普通 X 帖能力。长文及封面保留在画布，本轮没有降级或投递');
-  const p = (policies ?? read(policyFile))[placement?.workflowId];
+  const columnPolicies = policies ?? read(policyFile);
+  const p = columnPolicies[placement?.workflowId];
   const bookkeeping = p?.afterDeliveryTool && p.afterDeliveryTool === placement?.nextTool;
   if (!p || (!placement?.terminal && !bookkeeping) || placement.nodeId !== p.nodeId || !['draft','publish'].includes(p.mode)) throw Error('此节点未登记栏目投递权限');
-  if (!placement.schedule) return { text: '手动预览，未投递。\n\n' + s.content, fields: { state: 'preview', postId: '', ...noNotice } };
-  const { at, rule } = placement.schedule;
-  const time = Date.parse(at);
-  if (!Number.isFinite(time) || rule !== p.rule || time > now() + 30000 || (!placement.reconcileOnly && now() - time > 60 * 60 * 1000)) throw Error('定时触发无效或本轮已过期，不补发');
+  if (!placement.reconcileOnly) {
+    const weight = await columnCopyWeight(placement.workflowId, s.content, columnPolicies);
+    if (weight && weight.value > weight.limit)
+      throw Error(`超过本栏 X 正文计权限制（${weight.value}/${weight.limit}），本轮未投递`);
+  }
+  // 什么时候发由 Agent 工作台决定：调度器触发会带 placement.schedule，此时真投递；
+  // 人工点「运行」不带 schedule，只做预览，避免调试时误入草稿箱。
+  // 时点、规则名、启用开关一律不在这里重复判断。
+  if (!placement.schedule && !placement.reconcileOnly)
+    return { text: '手动预览，未投递。\n\n' + s.content, fields: { state:'preview', postId:'', ...noNotice } };
+  const time = placement.schedule?.at ? Date.parse(placement.schedule.at) : now();
+  const effectiveTime = Number.isFinite(time) ? time : now();
   const [day, clock] = new Intl.DateTimeFormat('sv-SE', { timeZone: p.timezone, year:'numeric', month:'2-digit', day:'2-digit',
-    hour:'2-digit', minute:'2-digit', hourCycle:'h23' }).format(time).split(' ');
-  if (!p.times.includes(clock) || read(p.activationFile).active !== true) throw Error('此时段或栏目尚未启用');
+    hour:'2-digit', minute:'2-digit', hourCycle:'h23' }).format(effectiveTime).split(' ');
   const slot = day + '/' + clock, runKey = p.keyPrefix + slot;
   const folder = path.join(p.jobs, day, clock.replace(':','')), receipt = path.join(folder, 'workflow-delivery.json');
   const beforeCutover = p.publishFrom && !(time >= Date.parse(p.publishFrom));
   const mode = s.reviewOnly || beforeCutover ? 'draft' : p.mode;
   if (p.reviewOrigin && mode !== 'draft') throw Error('已启用草稿审阅通知，只允许保存草稿');
-  if (p.weightModule && (await import(pathToFileURL(p.weightModule))).xWeightedCount(s.content) > p.maxWeight)
-    throw Error('超过本栏 X 正文计权限制，本轮未投递');
   if (s.images.length > 4) throw Error('普通 X 帖最多支持四张图片');
   const historyFile = path.join(p.jobs, 'history.json');
   const digest = createHash('sha256').update(s.content).digest('hex');
@@ -98,7 +116,7 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     const status = await request('status');
     if (status.rows.some(r => r.kind === 'post' && (r.note?.includes(p.slotPrefix + slot) || r.title === s.title))) throw Error('麦田已有本时段或同标题稿件，请核对原 ID');
     mkdirSync(folder, { recursive:true });
-    saved = { runKey, digest, mode, at, actor, accountId, submission:s, stage:'creating' };
+    saved = { runKey, digest, mode, at:new Date(effectiveTime).toISOString(), actor, accountId, submission:s, stage:'creating' };
     save(receipt, saved, true);
     // Reserve the source in the existing cross-slot history before a request
     // can escape. An ambiguous create/fill must also block a later slot.
@@ -128,7 +146,12 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     saved.preparationId = x.preparationId; saved.stage = 'dispatched'; save(receipt, saved);
     journal(saved,'awaiting-receipt');
     try { await request('posts', { type:'fill', platform:'x', id, mode, actor, accountId }); }
-    catch (error) { journal(saved,'unknown'); throw error; }
+    catch (error) {
+      journal(saved,'unknown');
+      if (error.name !== 'TimeoutError') throw error;
+      // The platform may have accepted the click while the HTTP client timed out.
+      // Continue through the same read-only receipt path and never send another fill.
+    }
   }
   for (let i = 0; i < 100; i++) {
     x = edition((await request(route)).post);

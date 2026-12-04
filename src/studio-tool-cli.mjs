@@ -9,7 +9,7 @@ import { runBackgroundCli } from './headless-cli.mjs';
 
 // The CLI reasons about metadata and answers chat. Only the bound workbench
 // tool has the ability to send a manuscript to another application.
-export async function toolText({ agent, cliDirectory, prompt, chat, sessionId, conversationDirectory, onInvocation, skillText, textOnly }) {
+export async function toolText({ agent, cliDirectory, prompt, chat, sessionId, conversationDirectory, onInvocation, skillText, textOnly, timeoutMs }) {
   if (skillText) prompt += '\n\n' + skillText;
   const directory = chat && conversationDirectory;
   const cwd = directory || await mkdtemp(path.join(tmpdir(), 'studio-tool-'));
@@ -17,7 +17,7 @@ export async function toolText({ agent, cliDirectory, prompt, chat, sessionId, c
   try {
     if (isBackgroundCli(agent.cli)) return await runBackgroundCli({ cli: agent.cli, cwd, prompt, directory: cliDirectory,
       model: agent.model, sessionId: chat ? sessionId : null, onInvocation });
-    if (agent.cli === 'agy') return await runAgyConversation(cwd, prompt, cliDirectory, chat ? sessionId : null, agent.model, onInvocation, textOnly);
+    if (agent.cli === 'agy') return await runAgyConversation(cwd, prompt, cliDirectory, chat ? sessionId : null, agent.model, onInvocation, textOnly, timeoutMs);
     if (agent.cli === 'dsh') return await runDshTextWithSession(cwd, prompt, cliDirectory, sessionId, onInvocation);
     const run = chat ? runCodexConversation : runCodexTextWithSession;
     return await run(cwd, prompt, cliDirectory, sessionId, { model: agent.model || undefined, onInvocation });

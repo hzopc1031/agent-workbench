@@ -1,0 +1,23 @@
+// Regression from recorded real Chinese X composer DOM. No browser/platform action.
+import assert from 'node:assert/strict';import vm from 'node:vm';import {editorView} from '../src/x-draft-editor.mjs';import {renderedXEditorText,xPageExpression} from '../src/x-rendered-text.mjs';
+const rect={x:0,y:0,width:600,height:800,right:600,bottom:800};
+const node=attrs=>({getClientRects:()=>[rect],getBoundingClientRect:()=>rect,getAttribute:k=>attrs[k]??null,querySelector:()=>null,querySelectorAll:()=>[],closest:()=>null});
+const remover=node({'aria-label':'移除媒体'}),image={...node({}),complete:true,naturalWidth:180},input={files:[{}]};
+const bar={...node({role:'progressbar','aria-valuemax':'100','aria-valuenow':'0'}),parentElement:{querySelector:()=>null},querySelector:()=>({getBoundingClientRect:()=>({width:0})})};
+const composer={...node({}),querySelectorAll:selector=>selector==='input[type=file]'?[input]:selector.includes('removeMedia')?[remover]:selector.includes('attachments')?[image]:selector.includes('progressbar')?[bar]:[]};
+const editor={...node({}),isContentEditable:true,innerText:'完整正文🤝',closest:()=>composer};
+const context=vm.createContext({location:{href:'https://x.com/compose/post'},document:{querySelectorAll:()=>[editor]},getComputedStyle:()=>({visibility:'visible'}),innerWidth:1200,innerHeight:1000,scrollX:0,scrollY:0});
+const read=()=>vm.runInContext(xPageExpression(editorView,['editor','input[type=file]',null,'完整正文🤝',1]),context);
+assert.equal(read().ready,true,'Chinese Remove media + idle navigation bar must pass');
+editor.innerText='错字';assert.equal(read().ready,false);editor.innerText='完整正文🤝';
+image.complete=false;assert.equal(read().ready,false);image.complete=true;
+image.naturalWidth=0;assert.equal(read().ready,false);image.naturalWidth=180;
+remover.getAttribute=k=>k==='aria-label'?'编辑媒体':null;assert.equal(read().ready,false,'Edit media cannot count as Remove');remover.getAttribute=k=>k==='aria-label'?'移除媒体':null;
+bar.querySelector=()=>({getBoundingClientRect:()=>({width:10})});assert.equal(read().ready,false,'nonzero navigation/upload progress still blocks');bar.querySelector=()=>({getBoundingClientRect:()=>({width:0})});
+bar.closest=selector=>selector.includes('attachments')?{}:null;assert.equal(read().ready,false,'zero-percent attachment upload is never ignored');bar.closest=()=>null;
+const original=bar.getAttribute;bar.getAttribute=k=>k==='aria-busy'?'true':original(k);assert.equal(read().ready,false,'explicit busy always blocks');
+const block=(value,placeholder=false)=>({textContent:value,innerText:value,querySelectorAll:()=>[],querySelector:selector=>selector==='br'&&placeholder?{}:null});
+const reopened={querySelectorAll:()=>[block('第一段'),block('',true),block('第三段')]};
+assert.equal(renderedXEditorText(reopened),'第一段\n\n第三段','placeholder BR is not an extra paragraph separator');
+assert.notEqual(renderedXEditorText(reopened),'第一段\n第三段','actual blank paragraph cannot be removed');
+console.log('EDITOR READBACK PASS: real Chinese media label/idle zero-width bar, wrong text/image/label/incomplete upload/explicit busy remain rejected. Controlled fixture; live original-editor proof recorded separately.');

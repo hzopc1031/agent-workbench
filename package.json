@@ -7,7 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node server.mjs",
+    "start": "node unified.mjs",
+    "agent:standalone": "node server.mjs",
     "autoloop": "node scripts/start-autoloop.mjs",
     "remote": "node scripts/start-remote.mjs",
     "vendor:patch": "node scripts/apply-vendor-patches.mjs",

@@ -72,14 +72,38 @@ function parseAgyEnvelope(stdout, schemaFile, streamed) {
   return { text: raw, sessionId: null };
 }
 
-function executeAgy(cwd, prompt, cliDirectory, { schemaFile, sessionId, model, onInvocation, textOnly } = {}) {
+export function agyPrintTimedOut(stderr) {
+  return /AGY_ERROR:[^\r\n]*"reason"\s*:\s*"print_timeout"/.test(String(stderr ?? ''));
+}
+
+export function completedAgyText(stdout, streamed) {
+  try {
+    const raw = stdout.trim();
+    if (!raw) return null;
+    const result = streamed
+      ? raw.split(/\r?\n/).filter(line => line.startsWith('{')).map(line => JSON.parse(line))
+          .findLast(event => event.event === 'result')?.result
+      : JSON.parse(raw);
+    if (result?.status !== 'SUCCESS' || result.error || result.denied_actions?.length ||
+        typeof result.response !== 'string' || !result.response.trim()) return null;
+    return { text:result.response.trim(), sessionId:result.conversation_id ?? null };
+  } catch { return null; }
+}
+
+function executeAgy(cwd, prompt, cliDirectory, { schemaFile, sessionId, model, onInvocation, textOnly,
+  timeoutMs = textOnly ? 240_000 : 120_000 } = {}) {
   const exe = findCli('agy', '.exe', cliDirectory);
   if (!exe) throw new Error('未找到 Antigravity CLI (agy)，请检查安装目录');
   const chosenModel = model || process.env.AGY_MODEL || '';
+  const printTimeoutSec = Math.floor((timeoutMs - 15000) / 1000);
   const options = [
-    '--mode', 'plan',
+    // 纯文本写稿：只读、严格权限，不给工具；其余节点要跑命令和改文件，
+    // 无人值守下 AGY 会自动拒绝需审批的命令，因此显式放行并允许改文件。
+    ...(textOnly
+      ? ['--mode', 'plan', '--settings', JSON.stringify({ toolPermission: 'strict' })]
+      : ['--mode', 'accept-edits', '--dangerously-skip-permissions']),
     '--disable-slash-commands',
-    ...(textOnly ? ['--settings', JSON.stringify({ toolPermission: 'strict' })] : []),
+    ...(textOnly && printTimeoutSec > 0 ? ['--print-timeout', `${printTimeoutSec}s`] : []),
     ...(chosenModel ? ['--model', chosenModel] : []),
     ...(schemaFile ? ['--json-schema', schemaFile] : []),
     ...(sessionId ? ['--conversation', sessionId] : [])
@@ -89,12 +113,19 @@ function executeAgy(cwd, prompt, cliDirectory, { schemaFile, sessionId, model, o
   const streamed = process.platform === 'win32' && windowsCommandLine(exe, single).length > 30_000;
   const args = streamed ? ['--input-format', 'stream-json', '--output-format', 'stream-json', ...options] : single;
   const stdin = streamed ? JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n' : '';
-  const timeoutMs = 120_000;
   return new Promise((resolve, reject) => {
+    let ready, cleanupTimer;
+    const started = Date.now();
     const child = execFile(exe, args, { cwd, windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      clearTimeout(cleanupTimer);
       watched.finish({ exitCode: error ? error.code ?? null : 0, signal: error?.signal ?? null, stdout, stderr });
+      if (agyPrintTimedOut(stderr)) return reject(new Error('Antigravity CLI 报告模型响应未完成（DEADLINE_EXCEEDED）'));
       if (error) {
         const msg = String(stderr || stdout || '');
+        if (error.killed && textOnly) {
+          const complete = ready ?? completedAgyText(stdout, streamed);
+          if (complete) return resolve(complete);
+        }
         if (error.killed) return reject(new Error('Antigravity CLI 执行超时'));
         if (/auth|sign in|login|credential|unauthenticated/i.test(msg)) {
           return reject(new Error('Antigravity CLI (agy) 尚未登录，请在服务器终端运行 agy 完成 Google 账号登录'));
@@ -109,6 +140,17 @@ function executeAgy(cwd, prompt, cliDirectory, { schemaFile, sessionId, model, o
     });
     const watched = watchChild(child, { file: exe, args, cwd, stdin, timeoutMs, schemaFile, role: 'Antigravity CLI' },
       { onUpdate: recorded => { try { onInvocation?.(recorded); } catch (error) { child.kill(); reject(error); } } });
+    if (textOnly) {
+      let transcript = '';
+      child.stdout.on('data', chunk => {
+        if (ready) return;
+        transcript += chunk.toString();
+        ready = completedAgyText(transcript, streamed);
+        // A headless text-only CLI can emit its final result before its background handles close.
+        if (ready && (printTimeoutSec <= 0 || Date.now() - started < printTimeoutSec * 1000))
+          cleanupTimer = setTimeout(() => { if (child.exitCode === null) child.kill(); }, 750);
+      });
+    }
     child.stdin.on('error', () => {});
     child.stdin.end(stdin, 'utf8');
   });
@@ -119,6 +161,6 @@ export async function runAgyText(cwd, prompt, cliDirectory, schemaFile, model) {
   return text.replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i, '$1').trim();
 }
 
-export function runAgyConversation(cwd, prompt, cliDirectory, sessionId, model, onInvocation, textOnly = false) {
-  return executeAgy(cwd, prompt, cliDirectory, { sessionId, model, onInvocation, textOnly });
+export function runAgyConversation(cwd, prompt, cliDirectory, sessionId, model, onInvocation, textOnly = false, timeoutMs) {
+  return executeAgy(cwd, prompt, cliDirectory, { sessionId, model, onInvocation, textOnly, timeoutMs });
 }

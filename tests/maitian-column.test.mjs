@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { deliverColumn } from '../src/maitian-column.mjs';
+import { columnCopyWeight, deliverColumn } from '../src/maitian-column.mjs';
 function setup(t, mode, postId = 'P') {
   const jobs = mkdtempSync(path.join(os.tmpdir(),'studio-column-'));
   t.after(()=>rmSync(jobs,{recursive:true,force:true}));
@@ -40,6 +40,32 @@ for(const mode of ['publish','draft']) test('定时栏目按已有权限交稿�
   assert.deepEqual(f.writes.map(x=>x.type),['create','check','fill']);
   assert.equal(f.writes.at(-1).mode,mode);
   assert.equal(JSON.parse(readFileSync(f.history)).runs.length,1);
+});
+test('正式投递与画布预览采用同一栏目正文计权上限', async t => {
+  const f = setup(t, 'draft');
+  const { opts } = f;
+  const weightModule = path.join(f.jobs, 'weight.mjs');
+  writeFileSync(weightModule, 'export const xWeightedCount = content => [...content].length;');
+  Object.assign(opts.policies.w, { weightModule, maxWeight: 1 });
+  const content = opts.inputs.submission.content;
+  const weight = await columnCopyWeight('w', content, opts.policies);
+  assert.deepEqual(weight, { value: [...content].length, limit: 1 });
+  await assert.rejects(deliverColumn(opts), /X 正文计权限制/);
+  await assert.rejects(deliverColumn({ ...opts, placement: { ...opts.placement, schedule: null } }), /X 正文计权限制/);
+  const readback = await deliverColumn({ ...opts, placement: { ...opts.placement, reconcileOnly: true } });
+  assert.equal(readback.fields.state, 'not_attempted');
+  assert.deepEqual(f.writes, []);
+});
+test('交稿 HTTP 超时后只读回同一稿件的回执', async t => {
+  const f = setup(t, 'publish');
+  const request = async (route, body) => {
+    const result = await f.opts.request(route, body);
+    if (body?.type === 'fill') throw new DOMException('本机等待超时', 'TimeoutError');
+    return result;
+  };
+  const result = await deliverColumn({ ...f.opts, request });
+  assert.equal(result.fields.state, 'published');
+  assert.deepEqual(f.writes.map(call => call.type), ['create', 'check', 'fill']);
 });
 test('核验入箱后发送 X 草稿箱与来源原帖回复，按稿件编号去重',async t=>{
   const id='0a672973-8ab6-4e4d-9ab4-ef5ff985cdb7';
@@ -99,14 +125,21 @@ test('每日榜单可以复用官方来源，同日不重复发布', async t=>{
   await deliverColumn(f.opts);
   assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
 });
-test('手动运行预览，错误的节点、审核、时段和重复来源都不会外发', async t=>{
+test('手动运行预览，错误的节点、审核和重复来源都不会外发', async t=>{
   const f=setup(t,'publish'), o=f.opts;
   assert.equal((await deliverColumn({...o,placement:{...o.placement,schedule:null}})).fields.state,'preview');
-  for(const placement of [{...o.placement,nodeId:'other'},{...o.placement,terminal:false},
-    {...o.placement,schedule:{...o.placement.schedule,rule:'other'}}]) await assert.rejects(deliverColumn({...o,placement}));
+  for(const placement of [{...o.placement,nodeId:'other'},{...o.placement,terminal:false}])
+    await assert.rejects(deliverColumn({...o,placement}));
   await assert.rejects(deliverColumn({...o,inputs:{...o.inputs,decision:'no'}}));
   writeFileSync(f.history,JSON.stringify({runs:[{sourceUrl:o.inputs.submission.sourceUrls[0]}]}));
   await assert.rejects(deliverColumn(o),/历史/); assert.equal(f.writes.length,0);
+});
+
+test('定时规则名与时段由工作台决定，麦田只按调度信息交付', async t=>{
+  const f=setup(t,'publish'), o=f.opts;
+  const out=await deliverColumn({...o,placement:{...o.placement,
+    schedule:{...o.placement.schedule,rule:'别的规则名',at:'2026-12-04T12:00:00.000Z'}}});
+  assert.equal(out.fields.state,'published');
 });
 test('单篇要求审稿降为草稿，Article 不降为普通帖', async t=>{
   const f=setup(t,'publish');

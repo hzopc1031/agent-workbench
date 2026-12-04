@@ -55,8 +55,11 @@ export async function validateAutoloopRules(rules, now = Date.now()) {
   catch (error) { throw failure(400, safeText(error.message)); }
 }
 
-export function createAutoloop({ home = autoloopHome, request = fetch, base = autoloopBase } = {}) {
-  const readRules = () => readAutoloopJson(home, 'rules.json') ?? emptyRules();
+export function createAutoloop({ home = autoloopHome, request = fetch, base = autoloopBase,
+  rulesFile = process.env.AGENT_AUTOLOOP_RULES || path.join(home, 'rules.json') } = {}) {
+  const rulesDirectory = path.dirname(rulesFile), rulesName = path.basename(rulesFile);
+  const readRules = () => readAutoloopJson(rulesDirectory, rulesName) ?? emptyRules();
+  const writeRules = rules => writeAutoloopJson(rulesDirectory, rulesName, rules);
   const outputCache = new Map();
 
   function output(run, kind) {
@@ -161,7 +164,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
       if (entry.prompt === '') delete entry.prompt;
       file.rules = existing ? file.rules.map(candidate => candidate === existing ? entry : candidate) : [...file.rules, entry];
       await validateAutoloopRules(file);
-      writeAutoloopJson(home, 'rules.json', file);
+      writeRules(file);
       return { name: entry.name, ...studioBinding(to), when: entry.when };
     });
   }
@@ -183,7 +186,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
       file.agents[to] = next;
       file.rules = rules;
       await validateAutoloopRules(file);
-      writeAutoloopJson(home, 'rules.json', file);
+      writeRules(file);
       return true;
     });
   }
@@ -213,7 +216,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
       if (file.elsewhere) file.elsewhere = file.elsewhere.filter(rule => rule.to !== to);
       delete file.agents[to];
       await validateAutoloopRules(file);
-      writeAutoloopJson(home, 'rules.json', file);
+      writeRules(file);
       if (snapshot.online) {
         for (let tries = 0; tries < 25; tries++) {
           const current = await call('/v1/state');

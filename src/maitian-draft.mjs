@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { toolText } from './studio-tool-cli.mjs';
 import { readMaitianXDraft } from './maitian-draft-reader.mjs';
 
-const origin = 'http://127.0.0.1:8787';
+const origin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
 const handle = 'PeanutPair';
 async function maitian(route, body) {
   const response = await fetch(origin + '/api/prep/' + route, {

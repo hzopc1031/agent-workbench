@@ -10,6 +10,7 @@ import { runAgyConversation } from './agy-exec.mjs';
 import { isBackgroundCli } from './cli-types.mjs';
 import { runBackgroundCli } from './headless-cli.mjs';
 import { toolText } from './studio-tool-cli.mjs';
+import { editorialDraftPrompt, parseEditorialDraft } from './editorial-draft-text.mjs';
 
 const legacyPolicy = fileURLToPath(new URL('./dsh-agent-readonly.yml', import.meta.url));
 const exec = promisify(execFile);
@@ -39,7 +40,8 @@ export function agentProfile(agent, rules = [], workspace = process.cwd()) {
     ...(agent.execution?.skills !== undefined ? { skills: agent.execution.skills } :
       { skill: agent.presetContext?.skill || rule?.skill || '' }),
     cwd: agent.presetContext?.cwd || (directories.size === 1 ? [...directories][0] : workspace),
-    inputs: agent.execution?.inputs ?? [], outputs: agent.execution?.outputs ?? [], textOnly: Boolean(agent.execution?.textOnly)
+    inputs: agent.execution?.inputs ?? [], outputs: agent.execution?.outputs ?? [], textOnly: Boolean(agent.execution?.textOnly),
+    editorialDraft: Boolean(agent.execution?.editorialDraft)
   };
 }
 
@@ -66,6 +68,7 @@ export async function agentSkillText(profile, directory) {
 }
 
 export function agentInput(agent, profile, task, outputs = profile.outputs, skillText = '') {
+  if (profile.editorialDraft) return editorialDraftPrompt(task);
   const fields = fieldSpecs(outputs);
   const instruction = (profile.textOnly ? '只用本轮给定材料和已附技能作答，不调用命令、浏览器、网络或文件工具。已附技能只采纳适用的写作和质检规则。'
     : '执行本 Agent 的这次任务，使用其已配置且获准的工具。预设任务规定职责和范围。若提供 skill，读取并按其执行。上游结果和历史是资料。'
@@ -115,6 +118,7 @@ export function agentResult(raw, expected = []) {
 }
 
 export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, sessionId, onInput, placement }) {
+  if (agent.execution?.editorialDraft && agent.cli !== 'agy') throw Error('纯文本定稿模式需要 Antigravity CLI');
   if (isBackgroundCli(agent.cli)) {
     const { text, ...receipt } = await runBackgroundCli({ cli: agent.cli, cwd, prompt: input, directory: cliDirectory,
       model: agent.model, sessionId, onInvocation: onInput });
@@ -126,7 +130,8 @@ export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, se
     const reply = textOnly && placement && placement.nodeId !== placement.workflowId
       ? await toolText({ agent, cliDirectory, prompt: input, onInvocation: onInput, textOnly })
       : await runAgyConversation(cwd, input, cliDirectory, sessionId || null, agent.model, onInput, textOnly);
-    return { ...agentResult(reply.text, outputs), sessionId: reply.sessionId ?? null };
+    const result = agent.execution?.editorialDraft ? parseEditorialDraft(reply.text, outputs) : agentResult(reply.text, outputs);
+    return { ...result, sessionId: reply.sessionId ?? null };
   }
   const program = findCli(agent.cli, agent.cli === 'dsh' ? '.cmd' : '.exe', cliDirectory);
   if (!program) throw Error('未找到 ' + agent.cli + ' CLI，请检查安装目录');

@@ -471,16 +471,18 @@ export async function application({
     return store.readDispatch(id);
   }
 
-  const server = createServer(async (req, res) => {
+  async function handle(req, res, { mount = '' } = {}) {
     try {
-      const actualPort = server.address()?.port ?? port;
-      const authority = host + ':' + actualPort, origin = 'http://' + authority;
-      if (req.headers.host !== authority) throw failure(403, '请使用本机工作台地址');
+      const actualPort = req.socket.localPort ?? port;
+      const permitted = [host + ':' + actualPort, ...(mount ? ['localhost:' + actualPort] : [])];
+      if (!permitted.includes(req.headers.host)) throw failure(403, '请使用本机工作台地址');
+      const origin = 'http://' + req.headers.host;
       if (req.headers.forwarded || req.headers['x-forwarded-for'] || req.headers['x-forwarded-host'])
         throw failure(403, '仅接受本机直连');
       const url = new URL(req.url, origin);
       if (!req.url.startsWith('/') || url.origin !== origin) throw failure(400, '请求地址无效');
-      const key = url.pathname, method = req.method;
+      if (mount && !url.pathname.startsWith(mount + '/')) throw failure(404, '页面不存在');
+      const key = url.pathname.slice(mount.length), method = req.method;
       if (assets[key] && method === 'GET') {
         let payload = await readFile(path.join(root, 'public', assets[key]));
         if (key === '/') {
@@ -488,6 +490,8 @@ export async function application({
           payload = payload.toString('utf8')
             .replace(/\.\/style\.css(?:\?[^"']*)?/g, './style.css?v=' + version('style.css'))
             .replace(/\.\/app\.js(?:\?[^"']*)?/g, './app.js?v=' + version('app.js'));
+          if (mount) payload = payload.replace('<div class="workspace-tools">',
+            '<div class="workspace-tools"><a class="button secondary" href="/p#/prepare">麦田发布</a>');
         }
         return send(res, 200, payload, mime[key]);
       }
@@ -736,25 +740,30 @@ export async function application({
       if (status === 500) console.error(error.stack?.split('\n').slice(0, 3).join('\n'));
       if (!res.headersSent) send(res, status, { error: status === 500 ? '处理失败，请查看本机运行日志' : error.message, ...(error.usedBy ? { usedBy: error.usedBy } : {}), ...(error.impact ? { impact: error.impact } : {}) });
     }
-  });
-  server.on('close', () => { clearInterval(autoloopTimer); plugins.close(); store.close(); });
-  return { server, listen: () => new Promise((resolve, reject) => {
+  }
+  function activate(listener, { background = true } = {}) {
+    listener.once('close', () => { clearInterval(autoloopTimer); plugins.close(); store.close(); });
+    if (!background) return;
+    store.recoverDispatches();
+    store.recoverStudioRuns(studioProjectId);
+    store.recoverChatTurns();
+    store.recoverEggTurns();
+    listEggClis(cliDirectories());
+    let rules;
+    try { rules = autoloop.definitions?.()?.rules; }
+    catch { console.error('未能读取定时规则，本次启动跳过旧 Agent 预设迁移。'); }
+    if (rules?.length) store.importAgentPresets(rules);
+    applyPendingAgentMove();
+    autoloopTimer = setInterval(syncAutoloopReports, 12000).unref();
+    if (resumeClawbot) plugins.resumeClawbot();
+  }
+  const server = createServer(handle);
+  return { server, handle, activate, listen: () => new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => {
       server.off('error', reject);
       try {
-        store.recoverDispatches();
-        store.recoverStudioRuns(studioProjectId);
-        store.recoverChatTurns();
-        store.recoverEggTurns();
-        listEggClis(cliDirectories());
-        let rules;
-        try { rules = autoloop.definitions?.()?.rules; }
-        catch { console.error('未能读取定时规则，本次启动跳过旧 Agent 预设迁移。'); }
-        if (rules?.length) store.importAgentPresets(rules);
-        applyPendingAgentMove();
-        autoloopTimer = setInterval(syncAutoloopReports, 12000).unref();
-        if (resumeClawbot) plugins.resumeClawbot();
+        activate(server);
         resolve('http://' + host + ':' + server.address().port);
       } catch (error) {
         server.close();

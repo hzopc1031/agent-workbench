@@ -1,16 +1,31 @@
-# Agent Workbench
+# 麦田与 Agent 工作台
 
 Agent 工作台
 
 在一个本地工作台管理 Agent 和工作流项目，查看进展、阻塞和结束汇报。
 
-## 本机运行
+## 本机合并预览
+
+麦田的「项目调度台」打开同地址下的 `/agents/`。发布状态和 X 评论页可直接打开 Egg Bot，说清任务目标即可。Egg Bot 使用工作台提供的工具和技能目录。麦田、Agent 工作台和 Autoloop 在一个 Node.js 进程内共用一份 SQLite。
+
+需要 Node.js 24。检出固定版本的 Autoloop，再应用本项目补丁。
+
+```powershell
+git submodule update --init
+node scripts/apply-vendor-patches.mjs
+node scripts/prepare-unified.mjs --agent "../Agent 自动化系统" --maitian "../AI自媒体工作台/repo" --out .local/preview
+npm start -- .local/preview/unified.json
+```
+
+打开[本机合并预览](http://127.0.0.1:18787/)。迁移使用源数据库的 SQLite 快照并校验表记录、外键和文件完整性。`.local/preview` 必须指向新的输出位置。预览只读，定时器和网站投递停用。
+
+正式切换时，先等旧实例在途任务结束，再停止旧写入服务。用 `--mode live` 生成新快照和独立定时规则，然后以新配置启动一体化服务，验收后再切换云端中继。保留旧数据库和旧配置用于回退。若新服务已产生写入，回退前先核对新记录和外部投递回执。
+
+## Agent 工作台使用
 
 「CLI 设置」支持 Codex、Antigravity、DSH、CodeBuddy 和 Claude Code。CodeBuddy 和 Claude Code 可从 PATH 发现，也可指定启动文件所在的本机目录。Agent、工作流节点和定时任务使用同一执行入口，会话使用 CLI 返回的会话编号续接。需要事先在本机安装并登录所选 CLI。
 
-需要 Node.js 24。克隆后运行 `git submodule update --init` 检出固定版本的 Autoloop。
-
-运行 `npm start`，打开 [本机工作台](http://127.0.0.1:3351/)；依赖及数据库由 Node 自带。页面有「同步来源」，同步和查询均为只读采集，查询历史和本地记录保存在忽略目录 `.local/`。
+单独启动旧版兼容的 Agent 工作台可用 `npm run agent:standalone`，默认端口为 3351。页面的「同步来源」和查询均为只读采集，查询历史和本地记录保存在忽略目录 `.local/`。
 
 工作室显示独立的全局 Agent 和工作流，可按类型筛选、搜索和置顶。在画布点「添加节点」，可自定义仅供当前画布使用的局部 Agent，也可引用工作室的全局 Agent。Egg Bot 默认把工作流中新建的步骤留在画布里。需要共享时，可要求 Egg Bot 设为全局，或在局部节点设置中勾选「保存为全局 Agent」。本机同步到的路径从「管理工作目录」查看。
 
@@ -37,7 +52,7 @@ Agent 工作台
 
 卡片标题旁标出 Agent 或工作流类型。点 Agent 卡片打开会话，点工作流卡片打开画布。点画布顶部的「运行」执行已保存的流程。点任一节点，在「会话」回看每次执行的输入和输出，切到「编辑」修改这一步。「保存到工作流」后回到原节点。「添加节点」可创建局部 Agent 或引用全局 Agent。[工作流画布设计](docs/WORKFLOW-DESIGN.md)
 
-Agent 和工作流统一叫 Bot。Bot 的「定时规则」显示绑定规则和下次执行，删除 Bot 会移除绑定规则。原生自动化用 `npm run autoloop` 启动。规则和连接说明见 [Autoloop](docs/AUTOLOOP.md)。
+Agent 和工作流统一叫 Bot。Bot 的「定时规则」显示绑定规则和下次执行，删除 Bot 会移除绑定规则。独立运行时用 `npm run autoloop` 启动调度器。合并版随正式服务启动。规则和连接说明见 [Autoloop](docs/AUTOLOOP.md)。
 
 置顶时点开卡片，在 Agent 的「编辑」或画布的「编辑工作流」中点「置顶到工作室首行」。选择立即保存，也可在原处取消。置顶 Bot 独占当前列表的首行，数量多时自动换行。其余 Bot 从下一整行开始。
 
@@ -45,7 +60,7 @@ Agent 和工作流统一叫 Bot。Bot 的「定时规则」显示绑定规则和
 
 ## 远程访问（可选）
 
-可通过一台云服务器把工作台反向转发出去。台式机需开机联网，在本项目目录分别用 `npm start` 和 `npm run remote` 启动工作台与共享中继。中继位置用环境变量 `MAITIAN_REPO` 指定（默认同级目录下的麦田项目），SSH 主机别名为 `tencent`，每 5 秒检查隧道，失联时自动接回。服务器地址和访问密码只保存在本机私有配置里，不入库。
+可通过云服务器反向转发正式工作台。台式机需开机联网，在本项目目录分别启动正式工作台和 `npm run remote`。中继默认使用仓库内的麦田，也可用 `MAITIAN_REPO` 指定目录。SSH 主机别名为 `tencent`，每 5 秒检查隧道，失联时自动接回。服务器地址和访问密码保存在本机私有配置。
 
 ## 给 Agent 上报
 
@@ -68,7 +83,7 @@ Agent 和工作流统一叫 Bot。Bot 的「定时规则」显示绑定规则和
 
 ## 协作与提交规则
 
-统一在 `main` 协作。每次改动验证后立即提交、推送并读回远端提交号。开工和推送前都同步远端，有冲突就停下报告。[协作与提交规则](docs/COLLABORATION.md)
+合并版目前使用本地集成分支。远程仓库确定后按[协作与提交规则](docs/COLLABORATION.md)验证、提交、推送并读回远端提交号。
 
 ## 本机配置与测试
 

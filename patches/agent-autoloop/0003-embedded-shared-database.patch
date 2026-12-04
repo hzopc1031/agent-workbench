@@ -1,0 +1,87 @@
+diff --git a/host/http.ts b/host/http.ts
+index ed49ae3..3c14fc6 100644
+--- a/host/http.ts
++++ b/host/http.ts
+@@ -9,6 +9,10 @@ export function serve(port: number, host = "127.0.0.1", { commit = "dev" }: { co
+     const gone = new AbortController();
+     res.on("close", () => gone.abort());
+     try {
++      if (process.env.AGENT_AUTOLOOP_PREVIEW === "1" && !["GET", "HEAD"].includes(req.method ?? "")) {
++        res.writeHead(405, { "content-type": "application/json" }).end(JSON.stringify({ error: "仅供本地预览" }));
++        return;
++      }
+       const body = !["GET", "HEAD"].includes(req.method!) && {
+         body: Readable.toWeb(req) as ReadableStream,
+         duplex: "half",
+diff --git a/host/runtime.ts b/host/runtime.ts
+index 04881da..d701118 100644
+--- a/host/runtime.ts
++++ b/host/runtime.ts
+@@ -15,9 +15,11 @@ import * as query from "../kernel/query.ts";
+ import { commitLatest, openView } from "../kernel/store.ts";
+ import { parseRules as checkRules, RulesError } from "../protocol/rules.ts";
+
+-privateDirectory(HOME);
++const preview = process.env.AGENT_AUTOLOOP_PREVIEW === "1";
++if (!preview) privateDirectory(HOME);
+ const masterKeyFile = join(HOME, "master.key");
+ if (!existsSync(masterKeyFile)) {
++  if (preview) throw new Error("预览须使用既有的 Autoloop 主密钥文件");
+   writeFileSync(masterKeyFile, randomBytes(32).toString("base64url"), { mode: 0o600, flag: "wx" });
+ }
+ const masterKey = readFileSync(masterKeyFile, "utf8").trim();
+@@ -34,7 +36,7 @@ export const environment = {
+   publicUrl: process.env.AGENT_AUTOLOOP_PUBLIC_URL ?? "",
+ };
+
+-export const db = new DatabaseSync(join(HOME, "hub.db"));
++export const db = new DatabaseSync(process.env.AGENT_AUTOLOOP_DB || join(HOME, "hub.db"));
+ db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;");
+ db.function("card_hash", { deterministic: true }, (id, at) => cardHash(environment, id, at));
+ initialize(db);
+diff --git a/host/server.ts b/host/server.ts
+index 28debb5..cc35707 100644
+--- a/host/server.ts
++++ b/host/server.ts
+@@ -68,6 +68,7 @@ async function adaptWebhook(source: string, headers: Headers, body: string) {
+ }
+
+ export function makeHandler(commit = "dev") {
++  const preview = process.env.AGENT_AUTOLOOP_PREVIEW === "1";
+   let timer: NodeJS.Timeout | undefined;
+   let closed = false;
+   let retryAt: number | undefined;
+@@ -89,7 +90,7 @@ export function makeHandler(commit = "dev") {
+   };
+   const arm = () => {
+     clearTimeout(timer);
+-    if (closed) return;
++    if (closed || preview) return;
+     const due = hub.one<{ at: number }>(
+       "SELECT MIN(json_extract(data, '$.at')) AS at FROM projections WHERE collection='due'",
+     );
+@@ -105,7 +106,7 @@ export function makeHandler(commit = "dev") {
+     arm();
+   });
+   // libuv 1.52 (Node 24.16+) on Windows asserts and exits on the first change in a folder named through an 8.3 short name.
+-  const watcher = watch(realpathSync.native(dirname(RULES_FILE)), (_event, file) => {
++  const watcher = preview ? null : watch(realpathSync.native(dirname(RULES_FILE)), (_event, file) => {
+     if (file === basename(RULES_FILE)) fire();
+   });
+   const handle = createHandler({
+@@ -138,13 +139,13 @@ export function makeHandler(commit = "dev") {
+     stream: logStream,
+     adapt: adaptWebhook,
+   });
+-  fire();
++  if (!preview) fire();
+   return {
+     handle,
+     close() {
+       closed = true;
+       clearTimeout(timer);
+-      watcher.close();
++      watcher?.close();
+       unlisten();
+       wake();
+     },

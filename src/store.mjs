@@ -28,6 +28,12 @@ export function safeText(raw) {
 
 export function openStore(file, { readOnly = false } = {}) {
   const db = new DatabaseSync(file, { enableForeignKeyConstraints: true, readOnly });
+  if (!readOnly) {
+    const legacyTasks = db.prepare("PRAGMA table_info('tasks')").all();
+    const agentTasks = db.prepare("PRAGMA table_info('agent_tasks')").all();
+    if (!agentTasks.length && legacyTasks.some(column => column.name === 'project_id'))
+      db.exec('ALTER TABLE tasks RENAME TO agent_tasks');
+  }
   const q = sql => db.prepare(sql);
   if (!readOnly) {
     db.exec(`
@@ -41,14 +47,14 @@ export function openStore(file, { readOnly = false } = {}) {
       external_id TEXT NOT NULL, title TEXT NOT NULL, observed_at TEXT, checked_at TEXT NOT NULL,
       PRIMARY KEY (project_id, agent, external_id)
     );
-    CREATE TABLE IF NOT EXISTS tasks (
+    CREATE TABLE IF NOT EXISTS agent_tasks (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
       agent TEXT, title TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL,
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS reports (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-      agent TEXT NOT NULL, task_id TEXT REFERENCES tasks(id), run_id TEXT NOT NULL,
+      agent TEXT NOT NULL, task_id TEXT REFERENCES agent_tasks(id), run_id TEXT NOT NULL,
       external_id TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
       source_at TEXT NOT NULL, received_at TEXT NOT NULL, read_at TEXT,
       UNIQUE (agent, external_id)
@@ -66,7 +72,7 @@ export function openStore(file, { readOnly = false } = {}) {
     );
     CREATE TABLE IF NOT EXISTS targets (
       dispatch_id TEXT NOT NULL REFERENCES dispatches(id), project_id TEXT NOT NULL REFERENCES projects(id),
-      external_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, receipt TEXT, task_id TEXT REFERENCES tasks(id),
+      external_id TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, receipt TEXT, task_id TEXT REFERENCES agent_tasks(id),
       PRIMARY KEY (dispatch_id, project_id)
     );
     CREATE TABLE IF NOT EXISTS source_checks (
@@ -138,7 +144,7 @@ export function openStore(file, { readOnly = false } = {}) {
     );
     CREATE INDEX IF NOT EXISTS studio_agent_run_history ON studio_agent_runs(agent_id, created_at);
     CREATE INDEX IF NOT EXISTS reports_group ON reports(project_id, agent, run_id, kind, received_at);
-    CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project_id, updated_at);
+    CREATE INDEX IF NOT EXISTS tasks_project ON agent_tasks(project_id, updated_at);
   `);
     q('DELETE FROM x_reply_links WHERE expires_at<=?').run(Date.now());
     if (!q("PRAGMA table_info(studio_chat_turns)").all().some(column => column.name === 'invocation'))
@@ -229,19 +235,19 @@ export function openStore(file, { readOnly = false } = {}) {
   function task({ projectId, agent = null, title, body = '', state = 'pending' }) {
     assertProject(projectId);
     const id = randomUUID(), at = now();
-    q('INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?)').run(id, projectId, agent, title, body, state, at, at);
-    return q('SELECT * FROM tasks WHERE id=?').get(id);
+    q('INSERT INTO agent_tasks VALUES (?,?,?,?,?,?,?,?)').run(id, projectId, agent, title, body, state, at, at);
+    return q('SELECT * FROM agent_tasks WHERE id=?').get(id);
   }
 
   function updateTask(id, state) {
-    if (!q('UPDATE tasks SET state=?,updated_at=? WHERE id=?').run(state, now(), id).changes)
+    if (!q('UPDATE agent_tasks SET state=?,updated_at=? WHERE id=?').run(state, now(), id).changes)
       throw failure(404, '任务不存在');
-    return q('SELECT * FROM tasks WHERE id=?').get(id);
+    return q('SELECT * FROM agent_tasks WHERE id=?').get(id);
   }
 
   function addReport({ projectId, agent, taskId = null, runId, eventId, kind, title, body, at }) {
     assertProject(projectId);
-    if (taskId && !q('SELECT 1 FROM tasks WHERE id=? AND project_id=?').get(taskId, projectId))
+    if (taskId && !q('SELECT 1 FROM agent_tasks WHERE id=? AND project_id=?').get(taskId, projectId))
       throw failure(400, '任务与项目不匹配');
     const prior = q('SELECT * FROM reports WHERE agent=? AND external_id=?').get(agent, eventId);
     if (prior) {
@@ -263,7 +269,7 @@ export function openStore(file, { readOnly = false } = {}) {
           COUNT(*) OVER (PARTITION BY r.project_id, r.agent, r.run_id, r.kind, CASE WHEN kind='stage' THEN '' ELSE r.id END) AS count,
           ROW_NUMBER() OVER (PARTITION BY r.project_id, r.agent, r.run_id, r.kind, CASE WHEN kind='stage' THEN '' ELSE r.id END
             ORDER BY r.source_at DESC, r.received_at DESC, r.rowid DESC) AS rank
-        FROM reports r JOIN projects p ON p.id=r.project_id LEFT JOIN tasks t ON t.id=r.task_id
+        FROM reports r JOIN projects p ON p.id=r.project_id LEFT JOIN agent_tasks t ON t.id=r.task_id
         LEFT JOIN answers a ON a.report_id=r.id
       )
       SELECT * FROM ranked WHERE rank=1
@@ -846,7 +852,7 @@ export function openStore(file, { readOnly = false } = {}) {
     findXReplyLink(token) {
       return q('SELECT post_id, draft FROM x_reply_links WHERE token=? AND expires_at>?').get(token, Date.now());
     },
-    tasks: () => q('SELECT * FROM tasks ORDER BY updated_at DESC LIMIT 1000').all(),
+    tasks: () => q('SELECT * FROM agent_tasks ORDER BY updated_at DESC LIMIT 1000').all(),
     addReport, reportGroups, timeline, markRead, answer, findAnswer, saveQuery, getQuery,
     queryHistory: () => q(`SELECT id,input,created_at,json_extract(result,'$.workflow.id') AS workflow_id,
       json_extract(result,'$.workflow.name') AS workflow_name FROM queries ORDER BY created_at DESC,rowid DESC LIMIT 30`).all(),

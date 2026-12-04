@@ -21,7 +21,7 @@ test('validateWorkflowGraph keeps require on a control edge, and the editor does
   const graph = validateWorkflowGraph({
     nodes: [
       local('save', '存草稿', { task: '存', toolId: 'maitian.x-draft', inputs: ['manuscript'], outputs: ['postId', 'state'] }),
-      local('mark', '登记', { task: '登记', toolId: 'pht.save-draft', inputs: ['topic_id', 'rationale', 'manuscript'] })
+      local('mark', '登记', { task: '登记', inputs: ['manuscript'] })
     ],
     edges: [{ from: 'save', to: 'mark', bindings: [], require: [{ field: 'state', equals: 'draft_saved' }, { field: 'postId' }] }]
   }, clean);

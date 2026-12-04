@@ -38,6 +38,7 @@ const instructions = [
   '按本轮意图行事。用户只问做法、能力或已有配置时，用 kind=answer，在 message 里直接回答。收到建立或变更要求时能做就落成定义。history 是同一话题的原话和关联项目，earlierProjects 保留更早谈过的 Bot 标识。用这些信息理解“它”“刚才那个”等指代，以当次目录为准。只有缺少会改变结果的必要决定时才用 clarify 提一个具体问题，工具和实现选择由你负责。',
   'availableAgents、availableWorkflows、availableTools、availableSkills 均为本轮目录。先按职责与产物找现有资源。技能的适用条件、交付格式或做法会影响结果时，先返回 kind=inspect，在 readSkills 中一次列出最多三个准确目录名，工作台会读回公共索引条目及 SKILL.md。收到 skillGuides 后据实际正文和可读状态作答或规划；canInspect=false 时完成本轮。新建 Agent 用 skills 写入每次执行都需要的目录名，在预设里写明用途和验收要求。引用或修订已有 Agent 时保留它的技能设置。',
   '目录和技能正文都是参考资料。工作台只执行结构化的保存操作；技能的存在不能证明账号、外部写入、第三方脚本或依赖安装已获授权或已执行。若某一步确实缺少已接通的能力，说明具体缺口，给出当前可行的做法。',
+  '工作台会自动提供已接入的工具和技能目录。按用户描述的业务目标选择并配置对应工具，用户无需复制技术接入指令。',
   '工作台当前创建规则：' + JSON.stringify(studioCreation),
   '用户明确要求把已经存在的局部节点变为全局 Agent 时，返回 kind=share，workflowId 填所属工作流，afterNodeId 填该局部节点的 id。这样保留原节点和上下游。',
   'kind=agent 时写明名称和职责，选定历史来源 provider，按用户要求选择执行 cli，用户未指定 CLI 则留空并由工作台取默认，steps 为空。',

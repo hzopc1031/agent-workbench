@@ -163,8 +163,10 @@ export function watchChild(child, layer, { stdin, onUpdate } = {}) {
 export function invocationFromInput(actual) {
   if (actual && typeof actual === 'object' && !Array.isArray(actual)
     && (typeof actual.file === 'string' || Array.isArray(actual.processes))) {
-    const stdin = actual.stdin ?? actual.processes?.[0]?.stdin ?? '';
-    return { input: stdin ?? '', inputSent: true, invocation: actual };
+    const layer = actual.processes?.[0] ?? actual;
+    const arg = layer.args?.find(value => typeof value === 'string' && value.startsWith('--print='));
+    const input = layer.stdin || (arg ? arg.slice('--print='.length) : '');
+    return { input, inputSent: true, invocation: actual };
   }
   return { input: safeText(actual), inputSent: true };
 }
