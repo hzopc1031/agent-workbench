@@ -10,8 +10,8 @@ import { codexOptions } from '../src/codex-exec.mjs';
 async function fixture(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'agent-workbench-merge-'));
   const home = path.join(dir, 'autoloop');
-  writeAutoloopJson(home, 'config.json', { url: 'http://127.0.0.1:3350', owner: 'fixture-owner', source: { key: 'fixture-source' } });
-  const autoloop = createAutoloop({ home, base: 'http://127.0.0.1:3350', request: async url =>
+  writeAutoloopJson(home, 'config.json', { url: 'http://127.0.0.1:8787/scheduler', owner: 'fixture-owner', source: { key: 'fixture-source' } });
+  const autoloop = createAutoloop({ home, base: 'http://127.0.0.1:8787/scheduler', request: async url =>
     new URL(url).pathname === '/v1/state' ? Response.json({ lines: [], runs: [] }) : Response.json({ error: 'fixture' }, { status: 404 }) });
   const app = await application({ port: 0, workspace: dir, dbFile: path.join(dir, 'test.sqlite'), autoloop,
     getSource: async agent => ({ agent, check: { state: 'partial', checkedAt: '2026-12-02T00:00:00.000Z', note: 'fixture' }, projects: [] }) });
@@ -97,12 +97,12 @@ test('an installation from before the rename keeps its database, Autoloop target
   const home = path.join(dir, 'runtime');
   const id = 'ab0d5a6b-816f-49b7-ac98-7eff6e257ed4';
   const command = [process.execPath, 'scripts/run-bot-workflow.mjs', 'db.sqlite', id, '{prompt}', 'workflow'];
-  writeAutoloopJson(home, 'config.json', { url: 'http://127.0.0.1:3350', owner: 'o', worker: { name: 'yiwen-local', key: 'k' } });
+  writeAutoloopJson(home, 'config.json', { url: 'http://127.0.0.1:8787/scheduler', owner: 'o', worker: { name: 'yiwen-local', key: 'k' } });
   const rules = emptyRules();
   rules.agents['yiwen-workflow-' + id] = { name: '潜在热点', worker: 'yiwen-local', use: 'command', command, access: 'read', maxActive: 1, timeout: 25 };
   rules.rules.push({ name: '潜在热点 · 每两小时', when: { cron: '0 8-20/2 * * *' }, to: 'yiwen-workflow-' + id, prompt: '采集' });
   writeAutoloopJson(home, 'rules.json', rules);
-  const autoloop = createAutoloop({ home, base: 'http://127.0.0.1:3350', request: async () => Response.json({ lines: [], runs: [] }) });
+  const autoloop = createAutoloop({ home, base: 'http://127.0.0.1:8787/scheduler', request: async () => Response.json({ lines: [], runs: [] }) });
   const bound = autoloop.definitions().rules.find(rule => rule.name === '潜在热点 · 每两小时');
   assert.equal(bound.botKind, 'workflow');
   assert.equal(bound.botId, id);

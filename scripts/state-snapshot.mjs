@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 
 const at = new Date().toISOString();
 const probe = url => fetch(url, { signal: AbortSignal.timeout(4000) }).catch(() => null);
-const [response, hubHealth] = await Promise.all([probe('http://127.0.0.1:3351/api/desk'), probe('http://127.0.0.1:3350/healthz')]);
+const [response, hubHealth] = await Promise.all([probe('http://127.0.0.1:8787/agents/api/desk'), probe('http://127.0.0.1:8787/scheduler/healthz')]);
 const desk = response?.ok ? await response.json() : null;
 const hub = hubHealth?.ok ? await hubHealth.json().catch(() => null) : null;
 const snapshot = {

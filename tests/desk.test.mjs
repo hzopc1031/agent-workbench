@@ -1017,11 +1017,11 @@ test('an Agent executes its selected CLI independently of its collection source 
 test('Egg Bot binds schedules to Agent and workflow Bots and deletes their rules with the Bot', async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'agent-workbench-schedule-test-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const base = 'http://127.0.0.1:3350';
+  const base = 'http://127.0.0.1:8787/scheduler';
   writeAutoloopJson(home, 'config.json', { url: base, owner: 'fixture-owner', source: { key: 'fixture-source' } });
   const calls = [], loadedRules = new Map();
   const autoloop = createAutoloop({ home, base, request: async (url, options) => {
-    const route = new URL(url).pathname;
+    const route = new URL(url).pathname.replace(/^\/scheduler(?=\/)/, '');
     calls.push([route, options.headers.Authorization]);
     if (route === '/v1/state') {
       const { rules } = JSON.parse(await readFile(path.join(home, 'rules.json'), 'utf8'));
@@ -1127,7 +1127,7 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
   t.after(() => rm(home, { recursive: true, force: true }));
   const calls = [];
   const independentOutput = '独立输出'.repeat(4200);
-  const base = 'http://127.0.0.1:3350';
+  const base = 'http://127.0.0.1:8787/scheduler';
   writeAutoloopJson(home, 'config.json', { url: base, owner: 'fixture-owner' });
   let nativeRun, offline = false;
   const autoloop = createAutoloop({ home, base, request: async () => {
@@ -1261,7 +1261,7 @@ test('Bot conversations retain both rule-triggered runs, accept a new prompt, an
     { type: 'item.completed', item: { type: 'agent_message', text: '完整热点 https://x.com/example/status/42' } },
     { type: 'turn.completed' }
   ].map(line => JSON.stringify(line)).join('\n'));
-  const base = 'http://127.0.0.1:3350';
+  const base = 'http://127.0.0.1:8787/scheduler';
   writeAutoloopJson(home, 'config.json', { url: base, owner: 'fixture-only' });
   let botId, online = true;
   const autoloop = createAutoloop({ home, base, request: async () => {

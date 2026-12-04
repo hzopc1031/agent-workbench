@@ -45,7 +45,7 @@ async function chooseReplies(groups, config, skillText) {
 }
 
 async function wechatReady() {
-  const origin = process.env.AGENT_WORKBENCH_ORIGIN || 'http://127.0.0.1:3351';
+  const origin = process.env.AGENT_WORKBENCH_ORIGIN || 'http://127.0.0.1:8787/agents';
   const response = await fetch(origin + '/api/plugins/clawbot', { signal:AbortSignal.timeout(5000) });
   if (!response.ok) throw Error('无法核对 ClawBot 连接状态');
   const state = await response.json();

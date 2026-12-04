@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { setImmediate } from 'node:timers/promises';
 import { startTencentTunnel } from '../src/tencent-tunnel.mjs';
 
-// The shared relay handles passwords, sessions and both local HTTP listeners.
+// The shared relay handles passwords, sessions and the unified local application.
 // Its HTTP-only mode lets this process own the single reverse tunnel.
 process.argv.push('--no-tunnel');
 // MAITIAN_REPO can override the bundled relay.

@@ -64,8 +64,15 @@ const collectionScheduler=createCollectionScheduler({
   }}),
 });
 
+function accountStatusForList(id) {
+  try { return l1Status(id).x; }
+  catch (error) {
+    if (error.message !== 'X账户专用浏览器配置不符') throw error;
+    return {state:'unavailable', error:error.message};
+  }
+}
 function collectionStatus(accountId){
-  return {platforms:l1Status(accountId||'default'),xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x})),actions:actions.slice(-8).reverse()};
+  return {platforms:l1Status(accountId||'default'),xAccounts:listXAccounts(db,config).map(a=>({...a,status:accountStatusForList(a.id)})),actions:actions.slice(-8).reverse()};
 }
 
 function launchDueAgeSampling(){
@@ -196,7 +203,7 @@ export function overviewData(xAccountId='default') {
   const visibleIds=new Set(visible.filter(e=>e.tasks.some(t=>t.platform==='x')).map(e=>e.id));
   const at = e => Date.parse(e.publishedAt || e.observedAt || e.createdAt) || 0;
   return {
-    commentBusy:comments.busy(),xAccountId,xLocalAccounts:registeredXRoutes().filter(r=>r.handle).map(({key,label,handle})=>({key,label,handle})),xAccounts:listXAccounts(db,config).map(a=>({...a,status:l1Status(a.id).x,summary:a.handle?accountSummary(db,'x',a.handle):null})),
+    commentBusy:comments.busy(),xAccountId,xLocalAccounts:registeredXRoutes().filter(r=>r.handle).map(({key,label,handle})=>({key,label,handle})),xAccounts:listXAccounts(db,config).map(a=>({...a,status:accountStatusForList(a.id),summary:a.handle?accountSummary(db,'x',a.handle):null})),
     platforms:PLATFORM_CATALOG.map(p=>({...p,selected:selectedPlatforms(db).includes(p.id)})),
     accountSummaries: configuredSummaries(db, scoped, l1Account),
     episodes: visible.sort((a, b) => at(b) - at(a) || a.id.localeCompare(b.id)),

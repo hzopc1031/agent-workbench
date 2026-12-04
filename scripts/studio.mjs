@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 
-const origin = 'http://127.0.0.1:3351';
+const base = process.env.AGENT_WORKBENCH_ORIGIN || 'http://127.0.0.1:8787/agents';
+const { origin } = new URL(base);
 const [action = 'contract', ...args] = process.argv.slice(2);
 async function request(path, payload) {
   const options = payload ? {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
   } : {};
   const timeout = !payload ? 15000 : payload.cli === 'dsh' ? 255000 : 315000;
-  const response = await fetch(new URL(path, origin), { ...options, signal: AbortSignal.timeout(timeout) });
+  const response = await fetch(base + path, { ...options, signal: AbortSignal.timeout(timeout) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? '工作台请求失败');
   return result;

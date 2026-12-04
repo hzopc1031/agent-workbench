@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
+import { unifiedConfigFile } from './src/unified-config.mjs';
 import { embedScheduler } from './src/unified-scheduler.mjs';
 import { localRequestAllowed } from './maitian/src/web-auth.mjs';
 
@@ -25,8 +26,7 @@ function close(server) {
 export async function startUnified(options) {
   const preview = options.mode !== 'live';
   const { database, maitianConfig, maitianHome, autoloopHome, agentWorkspace, rulesFile,
-    copyCheck, port = preview ? 18787 : 8787, schedulerPort = preview ? 13350 : 3350,
-    legacyAgentPort = preview ? null : 3351, pluginRegistry } = options;
+    copyCheck, port = preview ? 18787 : 8787, pluginRegistry } = options;
   for (const value of [database, maitianConfig, maitianHome, autoloopHome, agentWorkspace, rulesFile])
     if (!value || !path.isAbsolute(value)) throw Error('配置中的数据库及运行目录必须使用绝对路径');
   if (!existsSync(database) || !existsSync(maitianConfig) || !existsSync(rulesFile)) throw Error('缺少数据库、麦田配置或定时规则');
@@ -34,8 +34,8 @@ export async function startUnified(options) {
     throw Error('文案检查须配置既有解释器和脚本的绝对路径');
   if (!preview && path.resolve(rulesFile) === path.join(path.resolve(autoloopHome), 'rules.json'))
     throw Error('正式合并须使用已迁移的独立定时规则文件');
-  if (!preview && [port, schedulerPort, legacyAgentPort].some(value => !Number.isSafeInteger(value) || value <= 0))
-    throw Error('正式运行须指定原有服务端口');
+  if (!preview && (!Number.isSafeInteger(port) || port <= 0))
+    throw Error('正式运行须指定工作台端口');
   const check = new DatabaseSync(database, { readOnly: true });
   try {
     const known = check.prepare('SELECT name FROM sqlite_schema WHERE type=\'table\'').all().map(row => row.name);
@@ -49,6 +49,7 @@ export async function startUnified(options) {
     if (!ready) return reply(res, 503, { error: '工作台正在启动' });
     if (preview && !['GET','HEAD'].includes(req.method)) return reply(res, 405, { error:'本地合并预览只读' });
     const route = req.url.split('?')[0];
+    if (route.startsWith('/scheduler/')) return embedded.handle(req, res);
     if (route === xHistory.xHistoryRoute) {
       if (!localRequestAllowed(req) || req.headers[xHistory.xHistoryHeader] !== '1')
         return reply(res,403,{error:'该入口仅供本机工作流读取'});
@@ -69,16 +70,11 @@ export async function startUnified(options) {
     }
   };
   const web = createServer(handle);
-  const legacy = legacyAgentPort == null ? null : createServer((req,res) => {
-    if (!ready) return reply(res,503,{error:'工作台正在启动'});
-    if (preview && !['GET','HEAD'].includes(req.method)) return reply(res,405,{error:'本地合并预览只读'});
-    return agent.handle(req,res);
-  });
   let stopped;
   function stop() {
     stopped ??= (async () => {
       ready = false;
-      await Promise.all([close(web), close(legacy)]);
+      await close(web);
       await embedded?.close();
       databaseHandle?.close();
     })();
@@ -86,7 +82,7 @@ export async function startUnified(options) {
   }
   try {
     const origin = await listen(web, port);
-    const agentOrigin = legacy ? await listen(legacy, legacyAgentPort) : origin;
+    const agentOrigin = origin + '/agents';
     mkdirSync(maitianHome, { recursive:true });
     Object.assign(process.env, { MAITIAN_HOME:maitianHome, MAITIAN_CONFIG:maitianConfig, MAITIAN_DB:database,
       MAITIAN_REPO:path.join(root,'maitian'), AGENT_WORKBENCH_DB:database, MAITIAN_ORIGIN:origin,
@@ -94,7 +90,7 @@ export async function startUnified(options) {
       AGENT_DESK_TOOL_LOGS:path.join(path.dirname(database),'tool-logs'), MAITIAN_X_HISTORY_ORIGIN:origin });
     if (pluginRegistry) process.env.AGENT_DESK_TOOL_PLUGINS = pluginRegistry;
     if (copyCheck) Object.assign(process.env, { WORKBENCH_COPY_CHECK_PROGRAM:copyCheck.program, WORKBENCH_COPY_CHECK_SCRIPT:copyCheck.script });
-    embedded = await embedScheduler({ home:autoloopHome, rulesFile, database, port:schedulerPort, preview });
+    embedded = await embedScheduler({ home:autoloopHome, rulesFile, database, origin:origin + '/scheduler', preview });
     const [mediaModule, { application }, databaseModule] = await Promise.all([
       import('./maitian/src/web.mjs'), import('./server.mjs'), import('./maitian/src/db.mjs')
     ]);
@@ -110,7 +106,7 @@ export async function startUnified(options) {
     ready = true;
     if (!preview) media.startWebTimers(web);
     await embedded.startWorker();
-    return { origin, agentOrigin:legacy?agentOrigin:origin+'/agents', schedulerOrigin:embedded.origin, stop };
+    return { origin, agentOrigin, schedulerOrigin:embedded.origin, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -118,7 +114,7 @@ export async function startUnified(options) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const configFile = path.resolve(process.argv[2] ?? '.local/unified.json');
+  const configFile = unifiedConfigFile(process.argv[2]);
   const options = JSON.parse(readFileSync(configFile,'utf8'));
   const app = await startUnified(options);
   console.log(JSON.stringify({ origin:app.origin, agentOrigin:app.agentOrigin, schedulerOrigin:app.schedulerOrigin, pid:process.pid }));

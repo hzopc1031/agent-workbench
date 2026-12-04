@@ -105,7 +105,7 @@ export function defaultDbFile(base = root, env = process.env) {
 }
 
 export async function application({
-  dbFile = defaultDbFile(), port = 3351,
+  dbFile = defaultDbFile(), port = 0,
   getSource = collect, sendCodex = pushCodex, eggPlan = generateEggPlan, listEggClis = eggClis, skillsDirectory,
   studioText = runStudioText, conversationText = runStudioConversation, verifyReceipt, workspace = root, autoloop = createAutoloop(),
   clawbot, resumeClawbot = false
@@ -792,7 +792,5 @@ export async function application({
   }) };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { listen } = await application({ resumeClawbot: true });
-  try { console.log('Agent 工作台已启动 ' + await listen()); }
-  catch (error) { console.error('启动失败：' + error.message); process.exitCode = 1; }
+  throw Error('请用 npm start 和合并配置启动唯一工作台');
 }

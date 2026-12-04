@@ -141,7 +141,7 @@ test('Antigravity print mode retains the actual node input even with empty stdin
 test('Egg turn and Autoloop run API persist the recorded invocation', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'agent-workbench-cli-inv-'));
   const home = path.join(dir, 'autoloop');
-  writeAutoloopJson(home, 'config.json', { url: 'http://127.0.0.1:3350', owner: 'fixture-owner', source: { key: 'fixture-source' } });
+  writeAutoloopJson(home, 'config.json', { url: 'http://127.0.0.1:8787/scheduler', owner: 'fixture-owner', source: { key: 'fixture-source' } });
   const argv = ['C:\\\\codex\\\\codex.exe', 'exec', '--model', 'gpt-6.2-sol', '-'];
   await mkdir(path.join(home, 'worker', 'runs', '9-1'), { recursive: true });
   await writeFile(path.join(home, 'worker', 'runs', '9-1', 'command-1.json'), JSON.stringify({ argv, cwd: 'D:\\\\scheduled', exit: 0 }));
@@ -154,8 +154,8 @@ test('Egg turn and Autoloop run API persist the recorded invocation', async t =>
     schemaFile: 'schema.json',
     schema: '{"type":"object"}'
   });
-  const autoloop = createAutoloop({ home, base: 'http://127.0.0.1:3350', request: async url => {
-    const pathName = new URL(url).pathname;
+  const autoloop = createAutoloop({ home, base: 'http://127.0.0.1:8787/scheduler', request: async url => {
+    const pathName = new URL(url).pathname.replace(/^\/scheduler(?=\/)/, '');
     if (pathName === '/v1/state') return Response.json({ lines: [], runs: [] });
     if (pathName === '/v1/runs/9/why') return Response.json({ id: 9, rule: '定时', facts: ['fixture'] });
     return Response.json({ error: 'fixture' }, { status: 404 });

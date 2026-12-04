@@ -8,7 +8,7 @@ import { readAutoloopOutput, readAutoloopWorkflowNodes } from './autoloop-output
 import { readAutoloopCliInvocation } from './cli-invocation.mjs';
 import { isSkillName } from './studio-skills.mjs';
 
-export const autoloopBase = 'http://127.0.0.1:3350';
+export const autoloopBase = 'http://127.0.0.1:8787/scheduler';
 export const autoloopHome = fileURLToPath(new URL('../runtime/', import.meta.url));
 export const autoloopCommit = '8e60f0474da01535b037ea5f4634004b3cf64ef4';
 export const autoloopWorker = 'agent-workbench-local';

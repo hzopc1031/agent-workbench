@@ -7,7 +7,6 @@ import path from 'node:path';
 import {promisify} from 'node:util';
 
 const upstream='http://127.0.0.1:8787';
-const agentsUpstream='http://127.0.0.1:3351';
 const agentsPath='/agents';
 const publicOrigin=process.env.MAITIAN_REMOTE_ORIGIN || 'https://110.40.227.27:80';
 const setupOrigin='http://127.0.0.1:18791';
@@ -82,8 +81,8 @@ function forwardApplication(req,res,url){
   const agentPage=url.pathname===agentsPath||url.pathname.startsWith(agentsPath+'/');
   if(url.pathname===agentsPath)return reply(res,308,'',{Location:agentsPath+'/'});
   if(url.pathname.startsWith(agentsPath+'//'))return reply(res,400,'访问地址不符');
-  const target=agentPage?agentsUpstream:upstream;
-  const prefix=agentPage?agentsPath:'';
+  if (url.pathname.startsWith('/scheduler/')) return reply(res,404,'地址不存在');
+  const target=upstream;
   const headers={};
   for(const name of ['accept','content-type','content-length','range']){
     if(req.headers[name])headers[name]=req.headers[name];
@@ -92,7 +91,7 @@ function forwardApplication(req,res,url){
   // request gains the localhost origin used by its desktop application.
   if(req.method==='POST')headers.origin=target;
   url.searchParams.delete('key');
-  const relay=http.request(target+url.pathname.slice(prefix.length)+url.search,{method:req.method,headers},response=>{
+  const relay=http.request(target+url.pathname+url.search,{method:req.method,headers},response=>{
     const safeHeaders={'cache-control':'no-store','referrer-policy':'same-origin','x-content-type-options':'nosniff'};
     for(const name of ['content-type','content-length','content-disposition','content-security-policy','cross-origin-resource-policy','referrer-policy','accept-ranges','content-range']){
       if(response.headers[name])safeHeaders[name]=response.headers[name];
@@ -101,7 +100,7 @@ function forwardApplication(req,res,url){
     if(response.headers.location){
       try{
         const destination=new URL(response.headers.location,target);
-        if(destination.origin===target)safeHeaders.location=prefix+destination.pathname+destination.search+destination.hash;
+        if(destination.origin===target)safeHeaders.location=destination.pathname+destination.search+destination.hash;
         else if(destination.protocol==='https:'&&!destination.username&&!destination.password)safeHeaders.location=destination.href;
       }catch{}
     }

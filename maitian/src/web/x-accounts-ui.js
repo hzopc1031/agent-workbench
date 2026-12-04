@@ -20,6 +20,7 @@ function xAccountCards(O, errorText=()=> '操作未完成'){
  const busy=!!O.actions?.some(a=>!a.done)||!!pendingAction;
  const accounts=(O.xAccounts||[]).filter(a=>a.id!=='default'||a.handle);
  const cards=accounts.map(a=>{
+  if(a.status?.state==='unavailable')return `<section class="panel"><h3>${esc(a.label||a.handle||'X 账号')}</h3><p class="system-notice error" role="alert">${esc(a.status.error)}。此账号暂不可操作。</p></section>`;
   const s=(a.id===(O.xAccountId||'default')?O.health?.platforms?.x:a.status)||a.status||{},last=s.last,native=last?.nativeLogin===true,running=s.state==='running';
   const actionName={login:a.sharedRoute?'检查登录':'登录',connect:'接入账户',doctor:'检查账号',sync:'取链接',collect:'更新数据'}[last?.type]||'操作';
   const action=(type,text,disabled=false)=>`<button class="btn" type="button" ${disabled||busy&&!running?'disabled ':''}data-act='${esc(JSON.stringify({type,platform:'x',accountId:a.id}))}'>${esc(text)}</button>`;

@@ -36,7 +36,7 @@ if (existsSync(path.join(root,replyFile))) {
     description:'从已配置的三个公开帖子分类各筛一条、生成拟回复。正常定时把三条链接合成一条微信；手动仅预览。',
     timeoutMs:420000,sideEffect:'external-write',inputs:[],outputs:[{name:'state',type:'string',required:true},{name:'noticeId',type:'string',required:true}],
     permissions:{read:[path.join(root,replyFile)],write:[reply.database],spawn:['本机 CLI','专用 X 浏览器','已绑定 ClawBot 工具'],
-      network:{hosts:['x.com','127.0.0.1:9336','127.0.0.1:3351','ilinkai.weixin.qq.com']}}});
+      network:{hosts:['x.com','127.0.0.1:9336','127.0.0.1:8787','ilinkai.weixin.qq.com']}}});
 }
 mkdirSync(path.dirname(path.join(root,file)),{recursive:true});
 writeFileSync(path.join(root,file),JSON.stringify(manifest,null,2)+'\n');

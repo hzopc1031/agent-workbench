@@ -8,10 +8,9 @@ Agent 工作台
 
 麦田的「项目调度台」打开同地址下的 `/agents/`。发布状态和 X 评论页可直接打开 Egg Bot，说清任务目标即可。Egg Bot 使用工作台提供的工具和技能目录。麦田、Agent 工作台和 Autoloop 在一个 Node.js 进程内共用一份 SQLite。
 
-需要 Node.js 24。检出固定版本的 Autoloop，再应用本项目补丁。
+需要 Node.js 24。仓库内已包含固定版本的 Autoloop 和项目补丁。
 
 ```powershell
-git submodule update --init
 node scripts/apply-vendor-patches.mjs
 node scripts/prepare-unified.mjs --agent "../Agent 自动化系统" --maitian "../AI自媒体工作台/repo" --out .local/preview
 npm start -- .local/preview/unified.json
@@ -21,11 +20,13 @@ npm start -- .local/preview/unified.json
 
 正式切换时，先等旧实例在途任务结束，再停止旧写入服务。用 `--mode live` 生成新快照和独立定时规则，然后以新配置启动一体化服务，验收后再切换云端中继。保留旧数据库和旧配置用于回退。若新服务已产生写入，回退前先核对新记录和外部投递回执。
 
+正式启动和本机调度管理命令可以共用 `WORKBENCH_CONFIG` 指定的配置，也可将配置路径写在本机的 `.local/active-config`，相对路径以仓库根目录为准。正式调度 CLI 使用其本机配置中的 `url`。切换后应指向同一服务的 `/scheduler`，内部 Worker 和通道自动使用合并服务的地址。重启前检查任务、投递和通知，保留既有数据库和队列。
+
 ## Agent 工作台使用
 
 「CLI 设置」支持 Codex、Antigravity、DSH、CodeBuddy 和 Claude Code。CodeBuddy 和 Claude Code 可从 PATH 发现，也可指定启动文件所在的本机目录。Agent、工作流节点和定时任务使用同一执行入口，会话使用 CLI 返回的会话编号续接。需要事先在本机安装并登录所选 CLI。
 
-单独启动旧版兼容的 Agent 工作台可用 `npm run agent:standalone`，默认端口为 3351。页面的「同步来源」和查询均为只读采集，查询历史和本地记录保存在忽略目录 `.local/`。
+正式工作台只监听 8787。麦田首页在 `/`，Agent 工作台在 `/agents/`，定时中台健康检查在 `/scheduler/healthz`。旧端口 3351 和 3350 已撤除。页面的「同步来源」和查询均为只读采集，查询历史和本地记录保存在忽略目录 `.local/`。
 
 工作室显示独立的全局 Agent 和工作流，可按类型筛选、搜索和置顶。在画布点「添加节点」，可自定义仅供当前画布使用的局部 Agent，也可引用工作室的全局 Agent。Egg Bot 默认把工作流中新建的步骤留在画布里。需要共享时，可要求 Egg Bot 设为全局，或在局部节点设置中勾选「保存为全局 Agent」。本机同步到的路径从「管理工作目录」查看。
 
@@ -52,7 +53,7 @@ npm start -- .local/preview/unified.json
 
 卡片标题旁标出 Agent 或工作流类型。点 Agent 卡片打开会话，点工作流卡片打开画布。点画布顶部的「运行」执行已保存的流程。点任一节点，在「会话」回看每次执行的输入和输出，切到「编辑」修改这一步。「保存到工作流」后回到原节点。「添加节点」可创建局部 Agent 或引用全局 Agent。[工作流画布设计](docs/WORKFLOW-DESIGN.md)
 
-Agent 和工作流统一叫 Bot。Bot 的「定时规则」显示绑定规则和下次执行，删除 Bot 会移除绑定规则。独立运行时用 `npm run autoloop` 启动调度器。合并版随正式服务启动。规则和连接说明见 [Autoloop](docs/AUTOLOOP.md)。
+Agent 和工作流统一叫 Bot。Bot 的「定时规则」显示绑定规则和下次执行，删除 Bot 会移除绑定规则。调度器随合并服务启动。规则和连接说明见 [Autoloop](docs/AUTOLOOP.md)。
 
 置顶时点开卡片，在 Agent 的「编辑」或画布的「编辑工作流」中点「置顶到工作室首行」。选择立即保存，也可在原处取消。置顶 Bot 独占当前列表的首行，数量多时自动换行。其余 Bot 从下一整行开始。
 
@@ -83,7 +84,7 @@ Agent 和工作流统一叫 Bot。Bot 的「定时规则」显示绑定规则和
 
 ## 协作与提交规则
 
-合并版目前使用本地集成分支。远程仓库确定后按[协作与提交规则](docs/COLLABORATION.md)验证、提交、推送并读回远端提交号。
+合并版的提交和推送按[协作与提交规则](docs/COLLABORATION.md)验证、提交、推送并读回远端提交号。
 
 ## 本机配置与测试
 

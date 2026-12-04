@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-const base = 'http://127.0.0.1:3351';
+const base = process.env.AGENT_WORKBENCH_ORIGIN || 'http://127.0.0.1:8787/agents';
 const [action, first, second] = process.argv.slice(2);
 try {
   let input, endpoint;
@@ -14,7 +14,7 @@ try {
     throw new Error('用法：node scripts/report.mjs submit <JSON 文件>，或 answer <agent> <eventId>');
   }
   const response = await fetch(base + endpoint, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-Workbench-Local': '1' },
+    method: 'POST', headers: { Origin: new URL(base).origin, 'Content-Type': 'application/json', 'X-Agent-Workbench-Local': '1' },
     body: JSON.stringify(input), signal: AbortSignal.timeout(5000)
   });
   const result = await response.json();

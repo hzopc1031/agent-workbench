@@ -1,34 +1,31 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { once } from 'node:events';
+import { schedulerHttp } from './scheduler-http.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { autoloopCommit, createAutoloop } from './autoloop.mjs';
 
-export async function embedScheduler({ home, rulesFile, database, port, preview }) {
+export async function embedScheduler({ home, rulesFile, database, origin, preview }) {
   const config = JSON.parse(readFileSync(path.join(home, 'config.json'), 'utf8'));
   const upstream = new URL(config.url);
   if (upstream.protocol !== 'http:' || upstream.hostname !== '127.0.0.1' || !upstream.port || !config.hub)
     throw Error('Autoloop 须配置为本机回环中台');
-  if (!preview && (config.hub.listen !== upstream.host || Number(upstream.port) !== port))
-    throw Error('正式中台端口须与本机既有配置一致');
   if (preview && !existsSync(path.join(home, 'master.key'))) throw Error('预览需要现有 Autoloop 数据目录');
   Object.assign(process.env, { AGENT_AUTOLOOP_HOME: home, AGENT_AUTOLOOP_RULES: rulesFile,
     AGENT_AUTOLOOP_DB: database, AGENT_AUTOLOOP_PREVIEW: preview ? '1' : '0',
-    AGENT_AUTOLOOP_PUBLIC_URL: preview ? '' : config.hub.publicUrl ?? upstream.origin });
+    AGENT_AUTOLOOP_PUBLIC_URL: preview ? '' : (config.hub.publicUrl && config.hub.publicUrl !== upstream.origin ? config.hub.publicUrl : origin) });
 
   if (!preview) {
     const secrets = path.join(home, 'secrets.env');
     if (existsSync(secrets)) process.loadEnvFile(secrets);
   }
-  const [{ serve }, { db }] = await Promise.all([
-    import('../vendor/agent-autoloop/host/http.ts'), import('../vendor/agent-autoloop/host/runtime.ts')
+  const [{ makeHandler }, { db }] = await Promise.all([
+    import('../vendor/agent-autoloop/host/server.ts'), import('../vendor/agent-autoloop/host/runtime.ts')
   ]);
-  const server = serve(port, '127.0.0.1', { commit: autoloopCommit });
-  try { await once(server, 'listening'); } catch (error) { db.close(); throw error; }
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  let runtime;
+  try { runtime = makeHandler(autoloopCommit); } catch (error) { db.close(); throw error; }
   const autoloop = createAutoloop({ home, rulesFile, base: config.url, request(url, options) {
-    const { pathname, search } = new URL(url);
-    return fetch(origin + pathname + search, options);
+    const route = url.slice(config.url.length);
+    return runtime.handle(new Request(upstream.origin + route, options));
   } });
   const stop = new AbortController();
   const jobs = [];
@@ -39,7 +36,7 @@ export async function embedScheduler({ home, rulesFile, database, port, preview 
       if (!stop.signal.aborted) await delay(30000, null, { signal: stop.signal }).catch(() => {});
     }
   }
-  return { autoloop, origin, async startWorker() {
+  return { autoloop, origin, handle: schedulerHttp(origin, runtime, preview), async startWorker() {
     if (preview) return;
     const [{ createWorker }, { hubClient }, { loadChannel }] = await Promise.all([
       import('../vendor/agent-autoloop/worker/worker.ts'), import('../vendor/agent-autoloop/protocol/client.ts'),
@@ -58,7 +55,7 @@ export async function embedScheduler({ home, rulesFile, database, port, preview 
     }
   }, async close() {
     stop.abort();
-    await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+    runtime.close();
     await Promise.allSettled(jobs);
     db.close();
   } };

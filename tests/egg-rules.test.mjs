@@ -46,8 +46,8 @@ test('every malformed rule file is a clear error naming the file and the problem
 async function fixture(t, config = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'agent-workbench-eggrules-'));
   const home = path.join(dir, 'autoloop');
-  writeAutoloopJson(home, 'config.json', { url: 'http://127.0.0.1:3350', owner: 'fixture-owner', source: { key: 'fixture-source' } });
-  const autoloop = createAutoloop({ home, base: 'http://127.0.0.1:3350', request: async url =>
+  writeAutoloopJson(home, 'config.json', { url: 'http://127.0.0.1:8787/scheduler', owner: 'fixture-owner', source: { key: 'fixture-source' } });
+  const autoloop = createAutoloop({ home, base: 'http://127.0.0.1:8787/scheduler', request: async url =>
     new URL(url).pathname === '/v1/state' ? Response.json({ lines: [], runs: [] }) : Response.json({ error: 'fixture' }, { status: 404 }) });
   const app = await application({ port: 0, workspace: dir, dbFile: path.join(dir, 'test.sqlite'), autoloop,
     getSource: async agent => ({ agent, check: { state: 'partial', checkedAt: '2026-12-02T00:00:00.000Z', note: 'fixture' }, projects: [] }), ...config });
