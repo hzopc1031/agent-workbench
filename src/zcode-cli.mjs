@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { findCli } from './sources.mjs';
@@ -55,6 +56,26 @@ function builtinPaths(program) {
   return { active: cached[0] ?? null, bundled: isFile(bundled) ? bundled : null };
 }
 
+// The Windows desktop distribution ships the OS keyring next to app.asar,
+// outside the standalone CLI module's package search path.
+export function zcodeBundleArgs(program) {
+  if (!/\.cjs$/i.test(program)) return [];
+  const native = process.platform === 'win32' && path.basename(program).toLowerCase() === 'zcode.cjs'
+    && path.join(path.dirname(program),'..','app.asar.unpacked','node_modules','@napi-rs',
+      'keyring-win32-' + process.arch + '-msvc','keyring.win32-' + process.arch + '-msvc.node');
+  return native && isFile(native)
+    ? ['--require', fileURLToPath(new URL('./zcode-desktop-keyring.cjs',import.meta.url)),program] : [program];
+}
+
+export function prepareZcodeCatalog(program, scratch, env) {
+  const {active, bundled} = builtinPaths(program);
+  if (!active && !bundled) return;
+  const target = active ?? path.join(scratch,'zcode-builtin.json');
+  if (!active) copyFileSync(bundled,target);
+  env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = target;
+  if (bundled && bundled !== target) env.ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE = bundled;
+}
+
 export function zcodeModels(program) {
   const providerId = configuredSelection()?.providerId ?? defaultProvider;
   const config = catalog(program)?.config ?? {};
@@ -99,7 +120,7 @@ export async function runZcode({ cwd, prompt, directory, model, sessionId, onInv
       providerConfigRules: { providerRules: [] }, modelConfigRules: { providerModelRules: [], manualProviderModelRules: [] },
       ...personal.config, defaultModelSelection: zcodeSelection(model) } }));
     const bundle = /\.cjs$/i.test(program), shim = process.platform === 'win32' && /\.cmd$/i.test(program);
-    const head = bundle ? [program] : [];
+    const head = zcodeBundleArgs(program);
     const flags = (text, extra = []) => ['-p', text, '--mode', 'plan', '--disallowedTools', disallowedTools, '--json',
       ...(sessionId ? ['--resume', sessionId] : []), ...extra];
     const file = bundle ? process.execPath : shim ? (process.env.ComSpec || 'cmd.exe') : program;
@@ -114,13 +135,7 @@ export async function runZcode({ cwd, prompt, directory, model, sessionId, onInv
     const env = Object.fromEntries(Object.entries(process.env)
       .filter(([key]) => !/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$|ZCODE_(?!DATA_BASE_DIR$))/i.test(key)));
     env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = config;
-    const { active, bundled } = builtinPaths(program);
-    if (active || bundled) {
-      const target = active ?? path.join(scratch, 'zcode-builtin.json');
-      if (!active) await writeFile(target, await readFile(bundled));
-      env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = target;
-      if (bundled && bundled !== target) env.ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE = bundled;
-    }
+    prepareZcodeCatalog(program,scratch,env);
     if (shim) env.WORKBENCH_BACKGROUND_CLI = program;
     const timeoutMs = 5 * 60 * 1000;
     return await new Promise((resolve, reject) => {

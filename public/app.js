@@ -1181,7 +1181,8 @@ function openZcodeLogin() {
       if(pending && state.region) region.value=state.region;
       start.hidden=pending; cancel.hidden=!pending; link.hidden=state.phase!=='waiting';
       if(!link.hidden) link.href=state.url; else link.removeAttribute('href');
-      status.textContent=({idle:'可发起网页授权。',starting:'正在获取官方授权地址…',waiting:'等待你在官方网页确认授权。',confirmed:'智谱 CLI 已确认本次登录成功。',expired:'本次授权已过期，请重新开始。',cancelled:'本次授权已取消。',failed:'智谱 CLI 未完成授权，请检查网络或安装目录后重试。'})[state.phase];
+      const failures={catalog:'智谱 CLI 未找到内置模型配置，请核对所选的 ZCode 安装目录。',credentialStore:'智谱 CLI 无法使用系统凭据存储，请检查系统凭据服务和 ZCode 安装是否完整。',callback:'智谱 CLI 无法启动本机授权回调，请重试。',network:'智谱 CLI 连接授权服务失败，请检查网络后重试。',startup:'智谱 CLI 未能启动，请核对安装目录。'};
+      status.textContent=({idle:'可发起网页授权。',starting:'正在获取官方授权地址…',waiting:'请点击「打开智谱官方授权页」，在网页确认后回到这里。',confirmed:'智谱 CLI 已确认本次登录成功。',expired:'本次授权已过期，请重新开始。',cancelled:'本次授权已取消。',failed:failures[state.reason] || '智谱 CLI 已退出，未确认授权成功。可重新发起授权。'})[state.phase];
       if(pending) timer=setTimeout(()=>{if(active())void request()},1000);
     } catch (error) { if(active() && turn===seq) { status.textContent=error.message; start.hidden=false; } }
     finally { if(turn===seq) start.disabled=cancel.disabled=false; }

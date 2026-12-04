@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {zcodeLoginSession} from '../src/zcode-login.mjs';
 import {launchInteractiveLogin} from '../src/cli-login.mjs';
+import {zcodeBundleArgs} from '../src/zcode-cli.mjs';
 
 async function fixture(t,body){
   const dir=await mkdtemp(path.join(tmpdir(),'login-fixture-'));
@@ -41,4 +42,30 @@ test('interactive login dispatches only fixed provider commands',{skip:process.p
     assert.ok(!call[1].at(-1).includes(process.execPath));
   }
   await assert.rejects(launchInteractiveLogin('unknown',process.execPath),/缺少/);
+});
+
+test('desktop login receives the shipped catalog when launched outside the desktop',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'login-catalog-'));
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}));
+  const bundle=path.join(dir,'resources','glm','zcode.cjs');
+  const config=path.join(dir,'resources','config','provider','zcode-builtin.json');
+  await mkdir(path.dirname(bundle),{recursive:true}); await mkdir(path.dirname(config),{recursive:true});
+  await writeFile(config,'{"packaged":true}');
+  await writeFile(bundle,`const fs=require('node:fs');
+    if(!process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE || !fs.existsSync(process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE)
+      || JSON.parse(fs.readFileSync(process.env.ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE)).packaged!==true)process.exit(3);
+    console.log(JSON.stringify({status:'ready'}))`);
+  const s=zcodeLoginSession();t.after(()=>s.cancel());s.start(bundle,'bigmodel');await wait(s,'confirmed');
+  assert.deepEqual(zcodeBundleArgs(bundle),[bundle]);
+  if(process.platform==='win32'){
+    const arch='win32-'+process.arch+'-msvc';
+    const native=path.join(dir,'resources','app.asar.unpacked','node_modules','@napi-rs','keyring-'+arch,'keyring.'+arch+'.node');
+    await mkdir(path.dirname(native),{recursive:true});await writeFile(native,'fixture (never loaded)');
+    const args=zcodeBundleArgs(bundle);assert.equal(args[0],'--require');assert.equal(path.basename(args[1]),'zcode-desktop-keyring.cjs');assert.equal(args[2],bundle);
+  }
+});
+test('credential store failures return a specific reason without exposing raw stderr',async t=>{
+  const p=await fixture(t,"process.stderr.write('Error: System credential storage is unavailable. private diagnostic');process.exitCode=1");
+  const s=zcodeLoginSession();t.after(()=>s.cancel());s.start(p,'bigmodel');
+  assert.deepEqual(await wait(s,'failed'),{phase:'failed',region:'bigmodel',reason:'credentialStore'});
 });
