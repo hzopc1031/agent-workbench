@@ -9,7 +9,7 @@ import { dshEggText } from './egg-dsh.mjs';
 import { agents, executionClis, failure } from './store.mjs';
 import { studioCreation } from './studio-contract.mjs';
 import { backgroundClis } from './cli-types.mjs';
-import { findBackgroundCli, runBackgroundCli } from './headless-cli.mjs';
+import { backgroundModels, findBackgroundCli, runBackgroundCli } from './headless-cli.mjs';
 
 const string = { type: 'string' };
 const provider = { type: 'string', enum: ['', ...agents] };
@@ -97,7 +97,7 @@ const adapters = {
   dsh: { label: 'DSH CLI', extension: '.cmd', models: () => [], generate: (cwd, input, cliDirectory, onInvocation) => requestDshPlan(correction => dshEggText(cwd,
     instructions + '\nJSON Schema：' + JSON.stringify(schema) + '\n输入：' + input + correction, cliDirectory, onInvocation)) },
   ...Object.fromEntries(Object.entries(backgroundClis).map(([cli, label]) => [cli, {
-    label, locate: directory => findBackgroundCli(cli, directory), models: () => ['sonnet', 'opus', 'haiku'],
+    label, locate: directory => findBackgroundCli(cli, directory), models: directory => backgroundModels(cli, directory),
     generate: (cwd, input, directory, onInvocation, model) => requestDshPlan(async correction => {
       const prompt = instructions + '\nJSON Schema：' + JSON.stringify(schema) + '\n输入：' + input + correction;
       const { text } = await runBackgroundCli({ cli, cwd, prompt, directory, model, onInvocation });

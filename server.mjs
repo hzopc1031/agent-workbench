@@ -39,7 +39,8 @@ function value(data, field, max, optional = false) {
 }
 function modelName(data, field) {
   const input = value(data, field, 80, true);
-  if (input && !/^[A-Za-z0-9._:/-]{1,80}$/.test(input)) throw failure(400, '模型名称格式无效');
+  // "$" joins ZCode's reasoning level to its model, as in GLM-5.4$max.
+  if (input && !/^[A-Za-z0-9._:/$-]{1,80}$/.test(input)) throw failure(400, '模型名称格式无效');
   return input;
 }
 function choice(data, field, options, optional = false) {
@@ -85,13 +86,13 @@ async function body(req, maxBytes) {
   catch { throw failure(400, 'JSON 内容有误'); }
 }
 const json = value => JSON.stringify(value);
-function send(res, status, payload, type = 'application/json') {
+function send(res, status, payload, type = 'application/json', panel = false) {
   res.writeHead(status, {
     'Content-Type': type + '; charset=utf-8',
     'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': panel ? 'SAMEORIGIN' : 'DENY', 'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': type === 'image/svg+xml' ? "default-src 'none'; frame-ancestors 'none'; sandbox"
-      : "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+      : "default-src 'self'; frame-ancestors " + (panel ? "'self'" : "'none'") + "; base-uri 'none'; form-action 'self'; object-src 'none'"
   });
   res.end(type === 'application/json' ? json(payload) : payload);
 }
@@ -212,7 +213,7 @@ export async function application({
     queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), ...studioSchedule(), canChatBots: true, canPauseBots:true,
       canEditWorkflowGraph: true, canInspectWorkflowNodes: true, canViewWorkflowNodeHistory: true, canRunWorkflows: true,
       canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools(),
-      defaultCli: store.defaultAgentCli(), canConfigureSkills: true },
+      defaultCli: store.defaultAgentCli(), canSwitchAllClis: true, canConfigureSkills: true },
     egg: eggSettings(), autoloop: true
   });
 
@@ -484,16 +485,18 @@ export async function application({
       if (mount && !url.pathname.startsWith(mount + '/')) throw failure(404, '页面不存在');
       const key = url.pathname.slice(mount.length), method = req.method;
       if (assets[key] && method === 'GET') {
+        const panel = !!mount && key === '/' && url.searchParams.get('panel') === '1';
         let payload = await readFile(path.join(root, 'public', assets[key]));
         if (key === '/') {
           const version = name => createHash('sha256').update(readFileSync(path.join(root, 'public', name))).digest('hex').slice(0, 10);
           payload = payload.toString('utf8')
             .replace(/\.\/style\.css(?:\?[^"']*)?/g, './style.css?v=' + version('style.css'))
             .replace(/\.\/app\.js(?:\?[^"']*)?/g, './app.js?v=' + version('app.js'));
-          if (mount) payload = payload.replace('<div class="workspace-tools">',
+          if (panel) payload = payload.replace('<body>', '<body class="integrated-agent-panel">');
+          else if (mount) payload = payload.replace('<body>', '<body class="integrated-agent-entry">').replace('<div class="workspace-tools">',
             '<div class="workspace-tools"><a class="button secondary" href="/p#/prepare">麦田发布</a>');
         }
-        return send(res, 200, payload, mime[key]);
+        return send(res, 200, payload, mime[key], panel);
       }
       if (!key.startsWith('/api/')) throw failure(404, '页面不存在');
       const site = req.headers['sec-fetch-site'];
@@ -651,6 +654,23 @@ export async function application({
         if (input.model !== undefined) store.setEggModel(modelName(input, 'model'));
         else if (cli !== previousCli) store.setEggModel('');
         return send(res, 200, eggSettings());
+      }
+      if (key === '/api/cli/all') {
+        const cli = choice(input, 'cli', executionClis);
+        const option = eggSettings().choices.find(c => c.id === cli);
+        if (!option?.available) throw failure(409, '本机未找到所选 CLI');
+        const list = () => store.studio().agents.filter(a => !a.builtin);
+        const agentsBefore = list();
+        const entries = agentsBefore.filter(a => a.cli !== cli).map(a => ({
+          bot:{...a, cli, model:''}, executable:option.executable,
+          workflowCommand:dbFile !== ':memory:' && (isBackgroundCli(cli) || a.execution.toolId || a.execution.skills?.length)
+            ? workflowCommandFor(a.id,'agent') : undefined
+        }));
+        const commit = () => {
+          if (JSON.stringify(agentsBefore) !== JSON.stringify(list())) throw failure(409,'Agent 刚刚发生变化，请重试');
+          return store.switchAllAgentClis(cli);
+        };
+        return send(res,200,await autoloop.switchAgentRunners(entries, commit));
       }
       if (key === '/api/cli/default') {
         const cli = choice(input, 'cli', executionClis);

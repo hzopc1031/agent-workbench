@@ -72,7 +72,7 @@ function localDefinition(value, cleanText, defaultCli) {
   const provider = value.provider ?? (value.cli === 'dsh' ? 'dsh' : 'codex');
   if (!['codex','dsh','grok'].includes(provider) || !executionClis.includes(cli)) throw Error('局部 Agent 的来源或执行 CLI 无效');
   const model = typeof value.model === 'string' ? value.model.trim() : value.model;
-  if (model !== undefined && (typeof model !== 'string' || !/^[A-Za-z0-9._:/-]{0,80}$/.test(model)))
+  if (model !== undefined && (typeof model !== 'string' || !/^[A-Za-z0-9._:/$-]{0,80}$/.test(model)))
     throw Error('局部 Agent 的模型名称格式无效');
   const execution = agentDefinition(value.execution);
   execution.task = cleanText(execution.task);

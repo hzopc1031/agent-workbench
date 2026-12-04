@@ -325,6 +325,7 @@ code, pre, time, .nav-count, .history-took, .run-duration { font-variant-numeric
 .avatar-codex { --avatar-base: #1d4ed8; --avatar-mid: #4f46e5; --avatar-light: #93c5fd; --avatar-glow: rgba(79, 70, 229, 0.34); }
 .avatar-dsh { --avatar-base: #0f766e; --avatar-mid: #0d9488; --avatar-light: #5eead4; --avatar-glow: rgba(13, 148, 136, 0.32); }
 .avatar-agy { --avatar-base: #312e81; --avatar-mid: #6366f1; --avatar-light: #22d3ee; --avatar-glow: rgba(99, 102, 241, 0.42); }
+.avatar-zcode { --avatar-base: #5b21b6; --avatar-mid: #8b5cf6; --avatar-light: #e9d5ff; --avatar-glow: rgba(139, 92, 246, 0.4); }
 .avatar-grok { --avatar-base: #1e293b; --avatar-mid: #334155; --avatar-light: #94a3b8; --avatar-glow: rgba(30, 41, 59, 0.28); }
 
 .workspace-tools,
@@ -3366,3 +3367,5 @@ dialog.workflow-dialog {
   .wf-dock { max-width:calc(100% - 12px); overflow-x:auto; bottom:6px; }
   .wf-dock-btn { flex:none; }
 }
+.integrated-agent-panel .top .brand{display:none}
+.integrated-agent-panel .top{justify-content:flex-end;min-height:42px}

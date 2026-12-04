@@ -4,8 +4,10 @@ import path from 'node:path';
 import { findCli } from './sources.mjs';
 import { backgroundClis } from './cli-types.mjs';
 import { watchChild } from './cli-invocation.mjs';
+import { findZcode, runZcode, zcodeModels } from './zcode-cli.mjs';
 
 export function findBackgroundCli(cli, directory) {
+  if (cli === 'zcode') return findZcode(directory);
   const names = cli === 'codebuddy' ? ['codebuddy', 'cbc'] : [cli];
   const locations = directory ? [directory] : ['', path.join(homedir(), '.local', 'bin'),
     ...(process.env.APPDATA ? [path.join(process.env.APPDATA, 'npm')] : [])];
@@ -17,6 +19,9 @@ export function findBackgroundCli(cli, directory) {
   }
   return null;
 }
+
+export const backgroundModels = (cli, directory) => cli === 'zcode'
+  ? zcodeModels(findZcode(directory)) : ['sonnet', 'opus', 'haiku'];
 
 function readResult(cli, stdout) {
   const values = String(stdout ?? '').trim();
@@ -39,6 +44,7 @@ function readResult(cli, stdout) {
 }
 
 export function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId, onInvocation }) {
+  if (cli === 'zcode') return runZcode({ cwd, prompt, directory, model, sessionId, onInvocation });
   const program = findBackgroundCli(cli, directory);
   if (!program) throw Error('未找到 ' + backgroundClis[cli] + '，请检查安装目录。');
   if ([model, sessionId].some(value => value && !/^[a-z0-9][\w./:@\[\]-]{0,159}$/i.test(value))) throw Error('模型或会话编号无效');
