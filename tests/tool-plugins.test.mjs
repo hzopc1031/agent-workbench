@@ -26,7 +26,7 @@ process.stderr.write('log line for ' + req.tool + '\\n');
 const own = path.join(process.cwd(), 'out');
 if (req.tool === 'demo.make') {
   fs.mkdirSync(own, { recursive: true }); fs.writeFileSync(path.join(own, 'a.txt'), 'x');
-  out({ ok: true, text: '已生成', fields: { topicId: 't-1', note: '素材' }, artifacts: [{ path: path.join(own, 'a.txt') }] });
+  out({ ok: true, stop: req.runId==='empty', text: '已生成', fields: { topicId: 't-1', note: '素材' }, artifacts: [{ path: path.join(own, 'a.txt') }] });
 } else if (req.tool === 'demo.save') {
   out({ ok: true, text: '已保存 ' + req.inputs.topic_id, fields: { saved: req.inputs.topic_id + '|' + req.inputs.text + '|' + req.runId } });
 } else if (req.tool === 'demo.missing') {
@@ -110,6 +110,10 @@ test('runs in a child process and returns declared fields', async () => {
   const log = JSON.parse(readFileSync(path.join(logs, day, readdirSync(path.join(logs, day))[0]), 'utf8'));
   assert.equal(log.tool, 'demo.make');
   assert.match(log.stderr, /log line for demo\.make/);
+});
+
+test('a successful plugin can end the current branch without a technical failure', async () => {
+  assert.equal((await runPluginTool({tool:entry('demo.make'),runId:'empty',logDir:logs})).stop,true);
 });
 
 test('declared outputs, write roots, failures and timeouts are enforced', async () => {

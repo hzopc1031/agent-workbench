@@ -125,5 +125,6 @@ export async function runPluginTool({ tool, inputs = {}, inputSources = {}, runI
   if (outside.length) finish(fail('插件写出的文件不在声明的写入范围内：' + outside.join('、'), { fields }));
   const warnings = Array.isArray(result.warnings) && result.warnings.length ? '\n提醒：' + result.warnings.join('；') : '';
   finish(null);
-  return { text: redact(String(result.text || spec.name + ' 已完成')) + warnings, fields };
+  return { text: redact(String(result.text || spec.name + ' 已完成')) + warnings, fields,
+    ...(result.stop === true && { stop:true }) };
 }

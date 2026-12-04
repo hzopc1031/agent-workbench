@@ -555,7 +555,7 @@ function renderWorkflow() {
     node('div', { class: 'workflow-top' },
       node('div', { class: 'workflow-name' },
         node('h2', { id: 'workflow-title' }, workflow?.name ?? '统一询问'),
-        node('span', { class: 'workflow-meta' }, workflow?.graph?.stages?.length ? workflow.graph.stages.length + ' 个阶段' : workflow ? (workflow.graph?.nodes.length ?? workflow.agentNodes.length) + ' 个 Agent 节点' : '3 个节点 · 2 条连线')),
+        node('span', { class: 'workflow-meta' }, workflow ? (workflow.graph?.nodes.length ?? workflow.agentNodes.length) + ' 个节点' : '3 个节点 · 2 条连线')),
       node('div', { class: 'workflow-project' }, node('span', {}, '工作目录'),
         node('button', { id: 'toolbar-project-scope', type: 'button', onclick: () => showStep('input') }, project?.name ?? '全部目录')),
       node('div', { class: 'workflow-actions' },
@@ -1382,7 +1382,6 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const nodeAgent = item => item.scope === 'local' ? item.localAgent : byId.get(item.agentId);
   const graph = structuredClone(workflow?.graph ?? { nodes: [], edges: [] });
   const nodes = graph.nodes, shareNodes = new Set();
-  let stageMode = Boolean(graph.stages?.length && !initialNodeId);
   const savedNodes = new Set(workflow?.graph?.nodes.map(item => item.id));
   let NODE_W = 240;
   const NODE_H = 104, PORT_Y = 48;
@@ -2120,7 +2119,6 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     layoutBtn.textContent = sequenceView ? '自由布局' : '顺序视图';
     layoutBtn.title = sequenceView ? '展开节点和节点库，两种视图都能拖动卡片' : '使用紧凑卡片查看工作流';
     nodeMetaBadge.textContent = (sequenceView ? '顺序视图 · ' : '自由布局 · ') + nodes.length + ' 节点 · ' + (graph.edges.length - extra.size) + ' 主线' + (extra.size ? ' · ' + extra.size + ' 跨步引用' : '');
-    renderStages();
     addNode.disabled = nodes.length >= 20;
     statusElements.clear();
     durationElements.clear();
@@ -2541,7 +2539,6 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         runStatus.textContent = snapshot.label + ' · ' + (unmetReview ? '复核未通过' : workflowRunLabel(snapshot.state)) + (total ? ' · ' + total : '');
         nodeRunStates.clear(); stages.forEach(st => nodeRunStates.set(st.id, st));
         statusElements.forEach((_, id) => showNodeStatus(id));
-        updateStageOutcomes();
         drawEdges();
         renderOutline();
       } else if (!selectedRun) runStatus.textContent = studioData().canRunWorkflows ? '' : '运行功能等待服务更新';
@@ -2718,55 +2715,6 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   };
   workflowDialog.addEventListener?.('close', cleanupGraph);
 
-  const stagePanel = node('section',{class:'wf-stage-summary','aria-label':'工作流阶段'});
-  const stageRows = new Map(), stageGroups = [];
-  const stageSwitch = graph.stages?.length && button('编辑节点与连线',() => {
-    stageMode = !stageMode; renderGraph();
-    if (!stageMode) frameSequence();
-  },'secondary');
-  function updateStageOutcomes() {
-    for (const [id,el] of stageRows) {
-      const s = nodeRunStates.get(id);
-      el.textContent = s ? [nodeOutcome(s),stepDurationLabel(s)].filter(Boolean).join(' · ') : '无运行记录';
-    }
-    for (const {ids,el} of stageGroups) {
-      const states = ids.map(id=>nodeRunStates.get(id));
-      const highlight = ['failed','running','interrupted'].map(k=>states.find(s=>s?.state===k)).find(Boolean)
-        || states.find(s=>s?.stop && s.state==='finished');
-      el.textContent = highlight ? nodeOutcome(highlight) : states.every(s=>s?.state==='skipped') ? '已跳过'
-        : states.every(s=>s && ['finished','skipped'].includes(s.state)) ? '已结束'
-        : states.some(Boolean) ? '等待完成' : '';
-    }
-  }
-  function renderStages() {
-    form.classList.toggle('show-stages',stageMode);
-    stagePanel.hidden=!stageMode;
-    if (!stageSwitch) return;
-    stageSwitch.textContent = stageMode ? '编辑节点与连线' : '阶段总览';
-    if (!stageMode) return;
-    const byNode=new Map(nodes.map(n=>[n.id,n])), used=new Set();
-    const groups=graph.stages.map(g=>({name:g.name,items:g.nodes.map(id=>byNode.get(id)).filter(Boolean)})).filter(g=>g.items.length);
-    for(const g of groups) for(const n of g.items) used.add(n.id);
-    const loose=nodes.filter(n=>!used.has(n.id));
-    if(loose.length) groups.push({name:'未分组节点',items:loose});
-    const opened=new Set([...stagePanel.children].filter(el=>el.open).map(el=>el.getAttribute('data-stage-name')));
-    stageRows.clear(); stageGroups.length=0;
-    stagePanel.replaceChildren(...groups.map(({name,items},i)=>{
-      const state=node('small',{class:'wf-stage-state'});
-      stageGroups.push({ids:items.map(n=>n.id),el:state});
-      const detail=node('details',{class:'wf-stage-card','data-stage-name':name,open:opened.has(name)},
-        node('summary',{},node('small',{},'阶段 '+(i+1)),node('strong',{},name),state,
-          node('span',{class:'muted'},items.length+' 个执行步骤 · 展开')),
-        ...items.map(item=>{
-          const note=node('small',{class:'muted'});stageRows.set(item.id,note);
-          return node('button',{type:'button',class:'wf-stage-step',onclick:()=>openNode(item)},
-            node('strong',{},nodeName(item)),note);
-        }));
-      return detail;
-    }));
-    nodeMetaBadge.textContent=groups.length+' 个阶段 · '+nodes.length+' 个执行步骤';
-    updateStageOutcomes();
-  }
   const form = node('form', { class: 'graph-form wf-studio-form', onsubmit: event => { event.preventDefault(); return saveGraph(); } },
     node('div', { class: 'workflow-top wf-topbar' },
       node('div', { class: 'workflow-name' },
@@ -2776,10 +2724,10 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         canvasAccount,
         dirtyBadge),
       workflow && runStatus,
-      node('div', { class: 'workflow-actions' }, stageSwitch, workflow && runButton, workflow && button('运行记录', () => openWorkflowRunLog(workflow)),
+      node('div', { class: 'workflow-actions' }, workflow && runButton, workflow && button('运行记录', () => openWorkflowRunLog(workflow)),
         workflow && model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
         save, closeGraphBtn)),
-    error, stagePanel, node('div', { class: 'graph-editor wf-studio-body' },
+    error, node('div', { class: 'graph-editor wf-studio-body' },
       node('section', { class: 'graph-workspace wf-workspace', 'aria-label': '工作流编排画布' },
         paletteDock,
         node('div', { class: 'wf-canvas-wrap' }, stage, dock)),
@@ -3604,7 +3552,7 @@ function studioCards() {
   const workflowCards = workflows.map(flow => ({
     id: flow.id, title: flow.name, botKind: 'workflow', pinnedAt: flow.pinned_at, paused: !!flow.paused, pausePending: flow.pausePending,
     rules: bound('workflow', flow.id),
-    type: flow.graph?.stages?.length ? flow.graph.stages.length + ' 个阶段' : flow.agentNodes.length ? (flow.graph?.nodes.length ?? flow.agentNodes.length) + ' 个 Agent 节点' : '未配置 Agent',
+    type: flow.agentNodes.length ? (flow.graph?.nodes.length ?? flow.agentNodes.length) + ' 个节点' : '未配置 Agent',
     body: flow.description || flow.agentNodes.map(agent => agent.name).join('、'),
     note: convNote('workflow', flow.id),
     at: flow.updated_at,
