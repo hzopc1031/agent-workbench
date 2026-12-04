@@ -262,7 +262,7 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
 // Editors that only know { from, to } edges and plain node fields (the visual workflow studio) must not
 // drop what the saved graph already carries: a node's local Agent definition and an edge's field bindings.
 // Values the editor sends win; anything it leaves out is taken from the saved graph.
-export function preserveGraphDetails(incoming, saved) {
+export function preserveGraphDetails(incoming, saved, { replaceEdges = false } = {}) {
   if (!incoming || !Array.isArray(incoming.nodes) || !Array.isArray(incoming.edges) || !saved) return incoming;
   const savedNodes = new Map((saved.nodes ?? []).map(node => [node.id, node]));
   const byAgentId = new Map((saved.nodes ?? []).filter(node => node.scope === 'local').map(node => ['local:' + node.id, node]));
@@ -295,6 +295,9 @@ export function preserveGraphDetails(incoming, saved) {
     }
     return node;
   });
+  // The full canvas supplies its own edge metadata. A new wire may reuse the
+  // endpoints of a deleted wire without inheriting its old delivery condition.
+  if (replaceEdges) return { ...incoming, nodes };
   const savedEdges = new Map((saved.edges ?? []).map(edge => [edge.from + '/' + edge.to, edge]));
   const edges = incoming.edges.map(edge => {
     if (!edge || typeof edge !== 'object') return edge;

@@ -12,6 +12,14 @@ test('boundProduct keeps the longer field copy when output is only a short summa
 });
 
 const clean = value => value;
+test('reconnecting endpoints in the full canvas does not restore a removed wire condition', () => {
+  const nodes = [{id:'a'},{id:'b'},{id:'c'}];
+  const old = {from:'a',to:'b',bindings:[{output:'output',input:'data'}],require:[{field:'ready'}]};
+  const incoming = {nodes,edges:[{...old,to:'c'},{from:'a',to:'b'}]};
+  const saved = {nodes,edges:[old]};
+  assert.deepEqual(preserveGraphDetails(incoming,saved,{replaceEdges:true}).edges,incoming.edges);
+  assert.deepEqual(preserveGraphDetails(incoming,saved).edges[1],old);
+});
 const local = (id, name, execution) => ({
   id, scope: 'local', agentId: 'local:' + id, name,
   localAgent: { name, description: name, provider: 'codex', cli: 'codex', execution }

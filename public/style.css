@@ -2637,7 +2637,7 @@ dialog.workflow-dialog {
 .wf-edge-hit:hover,
 .wf-edge-hit:focus-visible {
   stroke: var(--accent);
-  stroke-width: 2.8;
+  stroke-opacity: .22;
 }
 .wf-edge-path.is-done {
   stroke: #10b981;
@@ -3354,12 +3354,16 @@ dialog.workflow-dialog {
 .wf-dependencies summary { cursor: pointer; }
 .wf-dependencies p { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
 .is-sequence .wf-workspace { grid-template-columns: minmax(0,1fr); }
-.is-sequence .wf-palette, .is-sequence .wf-node-dup, .is-sequence .wf-node-del,
+.is-sequence .wf-palette, .is-sequence .wf-node-dup,
 .is-sequence .wf-node .graph-handle, .is-sequence .wf-quick-add,
 .is-sequence .wf-node-preview, .is-sequence .wf-node .graph-node-cli { display:none; }
 .is-sequence .graph-node.wf-node { width:184px; cursor:pointer; }
 .is-sequence .wf-node .graph-node-name { height:100%; padding:0; cursor:pointer; align-content:space-between; }
 .is-sequence .wf-node .graph-node-label { white-space:normal; }
+.is-sequence .wf-node-head { padding-right:16px; }
+.is-sequence .wf-node .wf-node-del { opacity:.75; }
+.wf-link-banner { max-width:calc(100% - 20px); width:max-content; flex-wrap:wrap; justify-content:center; }
+.wf-link-banner[hidden],.wf-link-banner button[hidden] { display:none; }
 .wf-outline-item[data-run-state="stopped"] .wf-outline-dot { background:var(--warn-ink); }
 @media (max-width:760px) {
   .is-sequence .wf-studio-body { grid-template-rows:minmax(280px,1fr) minmax(0,.8fr); }

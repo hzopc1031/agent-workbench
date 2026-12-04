@@ -704,7 +704,7 @@ export async function application({
           let incoming = input.graph, saved;
           if (id) {
             try { saved = store.studioWorkflow(id).graph; } catch { saved = null; }
-            incoming = preserveGraphDetails(incoming, saved);
+            incoming = preserveGraphDetails(incoming, saved, {replaceEdges:input.edgeMode === 'replace'});
           }
           try { options.graph = validateWorkflowGraph(incoming, safeText, store.defaultAgentCli()); }
           catch (error) { throw failure(400, error.message); }

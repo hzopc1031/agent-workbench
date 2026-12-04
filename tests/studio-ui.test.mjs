@@ -902,6 +902,23 @@ test('studio separates created workflows from global Agents and opens each refer
   cross.emit('keydown', { key: 'Enter' });
   assert.equal(canvas.findAll('.wf-edge-mid').length, 1);
   assert.equal(by('.wf-edge-pill').getAttribute('title'), 'raw→material');
+  const wire = (from,to) => canvas.findAll('.wf-edge-hit').find(e => e.getAttribute('data-edge-from') === from && e.getAttribute('data-edge-to') === to);
+  const pickEnd = label => by('.wf-link-banner').findAll('button').find(b=>b.textContent===label).emit('click');
+  pickEnd('改上游');
+  by('[data-graph-from="b"]').emit('click'); // duplicate b -> c
+  assert.ok(wire('a','c'));
+  by('[data-graph-id="d"]').emit('click');
+  assert.ok(!wire('a','c')); assert.ok(wire('d','c'));
+  wire('d','c').emit('click');
+  assert.equal(by('.wf-edge-pill').getAttribute('title'),'raw→material');
+  pickEnd('改下游');
+  by('[data-graph-to="a"]').emit('click'); // a -> d already exists
+  assert.ok(wire('d','c'));
+  by('.wf-dock').findAll('button').find(b=>b.textContent==='撤销').emit('click');
+  assert.ok(wire('a','c')); assert.ok(!wire('d','c'));
+  wire('a','d').emit('click'); pickEnd('改下游');
+  by('[data-graph-id="a"]').emit('click'); // self loop
+  assert.ok(wire('a','d'));
   toggle.emit('click');
   assert.equal(canvas.findAll('.wf-edge-path').length, 3);
   assert.equal(canvas.findAll('.wf-edge-mid').length, 0);
