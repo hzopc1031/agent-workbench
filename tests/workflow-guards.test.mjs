@@ -12,6 +12,19 @@ test('boundProduct keeps the longer field copy when output is only a short summa
 });
 
 const clean = value => value;
+test('a cut downstream is not launched as a new root, and manual coordinates survive validation', async () => {
+  const graph = validateWorkflowGraph({layout:'manual', nodes:[
+    {id:'a',agentId:'a',x:-350,y:4200}, {id:'b',agentId:'b',awaitingConnection:true}, {id:'c',agentId:'c'}
+  ], edges:[{from:'b',to:'c'}]}, clean);
+  assert.equal(graph.layout,'manual'); assert.equal(graph.nodes[0].x,-350); assert.equal(graph.nodes[0].y,4200);
+  const agentNodes = graph.nodes.map(({id}) => ({id,name:id,cli:'codex'}));
+  const calls=[], stages=new Map();
+  await runStudioWorkflow({workflow:{agentNodes,graph},directoryFor:()=>'',execute:async({agent})=>{calls.push(agent.id);return 'OK'},
+    onNode:stage=>stages.set(stage.id,stage)});
+  assert.deepEqual(calls,['a']); assert.match(stages.get('b').output,/上游已断开/); assert.equal(stages.get('c').state,'skipped');
+  graph.edges.push({from:'a',to:'b'});
+  assert.equal(validateWorkflowGraph(graph,clean).nodes[1].awaitingConnection,undefined);
+});
 test('reconnecting endpoints in the full canvas does not restore a removed wire condition', () => {
   const nodes = [{id:'a'},{id:'b'},{id:'c'}];
   const old = {from:'a',to:'b',bindings:[{output:'output',input:'data'}],require:[{field:'ready'}]};

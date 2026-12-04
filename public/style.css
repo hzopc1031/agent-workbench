@@ -3337,8 +3337,9 @@ dialog.workflow-dialog {
 .is-sequence .wf-palette, .is-sequence .wf-node-dup,
 .is-sequence .wf-node .graph-handle, .is-sequence .wf-quick-add,
 .is-sequence .wf-node-preview, .is-sequence .wf-node .graph-node-cli { display:none; }
-.is-sequence .graph-node.wf-node { width:184px; cursor:pointer; }
-.is-sequence .wf-node .graph-node-name { height:100%; padding:0; cursor:pointer; align-content:space-between; }
+.is-sequence .graph-node.wf-node { width:184px; cursor:grab; }
+.is-sequence .wf-node .graph-node-name { height:100%; padding:0; cursor:grab; align-content:space-between; }
+.is-sequence .wf-node.is-dragging, .is-sequence .wf-node.is-dragging .graph-node-name { cursor:grabbing; }
 .is-sequence .wf-node .graph-node-label { white-space:normal; }
 .is-sequence .wf-node-head { padding-right:16px; }
 .is-sequence .wf-node .wf-node-del { opacity:.75; }

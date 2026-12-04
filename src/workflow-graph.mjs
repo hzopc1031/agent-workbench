@@ -215,11 +215,11 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
     const position = workflowPosition(index);
     for (const axis of ['x', 'y']) {
       if (node[axis] === undefined) continue;
-      if (!Number.isInteger(node[axis]) || node[axis] < 0 || node[axis] > 4000) throw Error('节点坐标超出画布');
+      if (!Number.isInteger(node[axis]) || Math.abs(node[axis]) > 32000) throw Error('节点坐标超出画布');
       position[axis] = node[axis];
     }
     ids.add(node.id);
-    return { id: node.id, ...agent, ...(node.optional && { optional: true }), name: cleanText(node.name?.trim() ?? ''),
+    return { id: node.id, ...agent, ...(node.optional && { optional: true }), ...(node.awaitingConnection === true && { awaitingConnection:true }), name: cleanText(node.name?.trim() ?? ''),
       instructions: cleanText(node.instructions?.trim() ?? ''), ...position };
   });
   const links = new Set(), destinations = new Set();
@@ -254,7 +254,8 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
     }
     return result;
   });
-  const result = { nodes, edges };
+  for (const node of nodes) if (node.awaitingConnection && edges.some(edge => edge.to === node.id)) delete node.awaitingConnection;
+  const result = { nodes, edges, ...(graph.layout === 'manual' && {layout:'manual'}) };
   orderedWorkflow(result);
   return result;
 }
@@ -271,6 +272,7 @@ export function preserveGraphDetails(incoming, saved, { replaceEdges = false } =
     const previous = savedNodes.get(node.id);
     if (previous) {
       const merged = { ...node };
+      if (!replaceEdges && node.awaitingConnection === undefined && previous.awaitingConnection) merged.awaitingConnection = true;
       for (const key of ['scope', 'localAgent', 'agentId', 'optional']) {
         if (merged[key] === undefined && previous[key] !== undefined) merged[key] = structuredClone(previous[key]);
       }
@@ -309,7 +311,7 @@ export function preserveGraphDetails(incoming, saved, { replaceEdges = false } =
       merged = { ...merged, require: structuredClone(previous.require) };
     return merged;
   });
-  return { ...incoming, nodes, edges };
+  return { ...(saved.layout === 'manual' && {layout:'manual'}), ...incoming, nodes, edges };
 }
 
 // New edges from such editors carry no bindings. Give tool edges the bindings their declared fields require:

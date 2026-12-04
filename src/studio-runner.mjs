@@ -142,6 +142,10 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
   }
   ordered.forEach(node => record(node, 'waiting'));
   for (const node of ordered) {
+    if (node.awaitingConnection && !node.parents.length) {
+      record(node, node.optional ? 'skipped' : 'failed', { output: '上游已断开，此节点未执行。请重新连线，或在节点设置中将其设为独立起点。' });
+      continue;
+    }
     const stopped = node.parents.map(id => results.get(id)).filter(parent => parent.stop);
     const blocked = node.parents.map(id => results.get(id)).filter(parent => parent.state !== 'finished' || parent.stop);
     if (stopped.length) {

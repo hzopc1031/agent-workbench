@@ -1318,6 +1318,33 @@ function nodeOutcome(stage) {
   return workflowNodeState(stage?.state);
 }
 
+// A shortcut is shown as a field/condition reference while an independent path connects its endpoints.
+function graphPaths(edges) {
+  const outgoing = new Map();
+  for (const edge of edges) {
+    if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
+    outgoing.get(edge.from).push(edge);
+  }
+  return (from, to, omit) => {
+    const visited = new Set([from]), queue = [from];
+    for (const id of queue) for (const edge of outgoing.get(id) ?? []) {
+      if (edge === omit || visited.has(edge.to)) continue;
+      if (edge.to === to) return true;
+      visited.add(edge.to); queue.push(edge.to);
+    }
+    return false;
+  };
+}
+function referenceEdges(edges) {
+  const reaches = graphPaths(edges);
+  return edges.filter(edge => reaches(edge.from, edge.to, edge));
+}
+function cutGraphEdges(edges, remove) {
+  const refs = new Set(referenceEdges(edges));
+  const reaches = graphPaths(edges.filter(edge => !remove(edge) && !refs.has(edge)));
+  return edges.filter(edge => !remove(edge) && (!refs.has(edge) || reaches(edge.from, edge.to)));
+}
+
 function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   if (dialog.open) dialog.close();
   const agents = studioData().agents.filter(agent => !agent.builtin);
@@ -1337,6 +1364,15 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const undoStack = [], redoStack = [];
   let sequenceView = !!workflow && nodes.length > 1, positions = new Map();
   const pos = item => positions.get(item.id) ?? item;
+  function keepPositions() {
+    for (const item of nodes) {
+      const {x, y} = pos(item);
+      Object.assign(item, {x, y});
+    }
+    positions.clear();
+    graph.layout = 'manual';
+    arrangeBtn.hidden = false;
+  }
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const svgEl = (tag, attrs = {}) => {
     if (typeof document.createElementNS !== 'function') return null;
@@ -1401,7 +1437,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     undoBtn.disabled = undoStack.length === 0;
     redoBtn.disabled = redoStack.length === 0;
   }
-  const snapshotGraph = () => JSON.stringify({ nodes, edges:graph.edges, share:[...shareNodes] });
+  const snapshotGraph = () => JSON.stringify({ nodes, edges:graph.edges, layout:graph.layout, share:[...shareNodes] });
   function pushSnapshot() {
     undoStack.push(snapshotGraph());
     if (undoStack.length > 40) undoStack.shift();
@@ -1413,6 +1449,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     graph.nodes.length = 0;
     graph.nodes.push(...snap.nodes);
     graph.edges = snap.edges;
+    graph.layout = snap.layout;
     shareNodes.clear(); for (const id of snap.share ?? []) shareNodes.add(id);
     selectedEdge = null;
     if (selected && !nodes.some(n => n.id === selected)) selected = nodes[0]?.id;
@@ -1498,20 +1535,15 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
 
   function supplementalEdges() {
-    const outgoing = new Map(nodes.map(item => [item.id, []]));
-    for (const edge of graph.edges) outgoing.get(edge.from)?.push(edge);
-    return graph.edges.filter(edge => {
-      const queue = (outgoing.get(edge.from) ?? []).filter(other => other !== edge).map(other => other.to);
-      const visited = new Set(queue);
-      for (const id of queue) {
-        if (id === edge.to) return true;
-        for (const other of outgoing.get(id) ?? []) if (!visited.has(other.to)) {
-          visited.add(other.to);
-          queue.push(other.to);
-        }
-      }
-      return false;
-    });
+    return referenceEdges(graph.edges);
+  }
+  function cutConnections(remove) {
+    const old = graph.edges;
+    graph.edges = cutGraphEdges(old, remove);
+    for (const item of nodes) {
+      if (old.some(e => e.to === item.id) && !graph.edges.some(e => e.to === item.id)) item.awaitingConnection = true;
+    }
+    return old.filter(e => !remove(e) && !graph.edges.includes(e)).length;
   }
 
   function edgeRoute(src, dst, lane) {
@@ -1608,7 +1640,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
             onclick: event => {
               event?.stopPropagation?.();
               pushSnapshot();
-              graph.edges = graph.edges.filter(item => item !== edge);
+              keepPositions(); cutConnections(item => item === edge);
               selectedEdge = null;
               markDirty(); renderGraph();
             }
@@ -1768,7 +1800,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
   function frameSequence() {
     fitView();
-    if (sequenceView && vp.zoom < 0.8) {
+    if (sequenceView && graph.layout !== 'manual' && vp.zoom < 0.8) {
       vp.zoom = 0.8; vp.x = 8;
       const rect = stage.getBoundingClientRect();
       const height = Math.max(...nodes.map(n => pos(n).y + NODE_H));
@@ -1823,8 +1855,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
 
   function move(item, tile, x, y) {
-    item.x = Math.max(0, Math.min(4000, Math.round(x)));
-    item.y = Math.max(0, Math.min(4000, Math.round(y)));
+    item.x = Math.max(-32000, Math.min(32000, Math.round(x)));
+    item.y = Math.max(-32000, Math.min(32000, Math.round(y)));
     markDirty(); tilePosition(tile, item); drawEdges(); drawMinimap();
   }
   function markDirty() { dirty = true; dirtyBadge.hidden = false; updateRunButton(); }
@@ -1871,6 +1903,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       graph.edges.push(link);
       toolBinding(link);
     }
+    delete nodes.find(n => n.id === to).awaitingConnection;
     selectedEdge = changingEnd = null;
     markDirty();
     renderGraph();
@@ -2038,9 +2071,10 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     form.classList.toggle('is-sequence', sequenceView);
     NODE_W = sequenceView ? 184 : 240;
     const extra = new Set(supplementalEdges());
-    positions = sequenceView ? sequencePositions(nodes, graph.edges.filter(e => !extra.has(e))) : new Map();
+    positions = sequenceView && graph.layout !== 'manual' ? sequencePositions(nodes, graph.edges.filter(e => !extra.has(e))) : new Map();
+    arrangeBtn.hidden = graph.layout !== 'manual';
     layoutBtn.textContent = sequenceView ? '自由布局' : '顺序视图';
-    layoutBtn.title = sequenceView ? '切到自由布局，显示节点库并编辑位置' : '按步骤顺序查看工作流';
+    layoutBtn.title = sequenceView ? '展开节点和节点库，两种视图都能拖动卡片' : '使用紧凑卡片查看工作流';
     nodeMetaBadge.textContent = (sequenceView ? '顺序视图 · ' : '自由布局 · ') + nodes.length + ' 节点 · ' + (graph.edges.length - extra.size) + ' 主线' + (extra.size ? ' · ' + extra.size + ' 跨步引用' : '');
     addNode.disabled = nodes.length >= 20;
     statusElements.clear();
@@ -2058,7 +2092,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         'data-node-kind': kind,
         'data-run-state': runState,
         onpointerdown: event => {
-          if (sequenceView || event.button !== 0) return;
+          if (event.button !== 0 || changingEnd || connectFrom) return;
           if (event.target?.closest?.('.wf-port, .wf-quick-add, .wf-node-del, .wf-node-dup')) return;
           event?.stopPropagation?.();
           closeQuickMenu();
@@ -2068,8 +2102,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
             tile,
             startX: event.clientX,
             startY: event.clientY,
-            origX: item.x,
-            origY: item.y,
+            origX: pos(item).x,
+            origY: pos(item).y,
             active: false,
             snap: snapshotGraph()
           };
@@ -2083,7 +2117,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       const handle = node('button', { type: 'button', class: 'graph-handle', hidden:sequenceView, 'aria-label': '移动 ' + nodeName(item),
         title: '拖动卡片任意位置移动，或用方向键微调', onkeydown: event => {
           const delta = { ArrowUp: [0, -20], ArrowDown: [0, 20], ArrowLeft: [-20, 0], ArrowRight: [20, 0] }[event.key];
-          if (!sequenceView && delta) { event.preventDefault(); move(item, tile, item.x + delta[0], item.y + delta[1]); }
+          if (delta) { event.preventDefault(); pushSnapshot(); keepPositions(); move(item, tile, item.x + delta[0], item.y + delta[1]); }
         } }, '⋮⋮');
       const status = node('small', { class: 'graph-node-status', hidden: true });
       const duration = node('small', { class: 'graph-node-duration', hidden: true });
@@ -2140,8 +2174,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
           node('div', { class: 'wf-node-titles' },
             node('span', { class: 'graph-node-label' }, nodeName(item)),
             localEnabled && node('small', { class: 'graph-node-scope' },
-              refAgent?.execution?.toolId === 'workbench.copy-review' && !graph.edges.some(e => e.from === item.id)
-                ? '旁路检查 · 无下游节点' : scopeLabel(item)))),
+              item.awaitingConnection ? '上游已断开 · 待连线' : refAgent?.execution?.toolId === 'workbench.copy-review' && !graph.edges.some(e => e.from === item.id)
+                ? '检查结果未连接下游' : scopeLabel(item)))),
         subMeta && node('small', { class: 'graph-node-cli' }, subMeta),
         previewText && node('p', { class: 'wf-node-preview' }, previewText),
         node('div', { class: 'wf-node-foot' }, status, duration)),
@@ -2179,8 +2213,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     if (dragNode && dragNode.id === event.pointerId) {
       const dx = (event.clientX - dragNode.startX) / vp.zoom;
       const dy = (event.clientY - dragNode.startY) / vp.zoom;
-      if (!dragNode.active && Math.hypot(dx, dy) > 4) {
+      if (!dragNode.active && Math.hypot(event.clientX - dragNode.startX, event.clientY - dragNode.startY) > 4) {
         dragNode.active = true;
+        keepPositions();
         stage.setPointerCapture?.(event.pointerId);
         undoStack.push(dragNode.snap);
         if (undoStack.length > 40) undoStack.shift();
@@ -2190,7 +2225,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         stage.classList?.toggle?.('is-node-dragging', true);
       }
       if (dragNode.active) {
-        const snapPos = v => event.shiftKey ? v : Math.round(v / 8) * 8;
+        const snapPos = v => event.shiftKey ? Math.round(v / 8) * 8 : v;
         move(dragNode.item, dragNode.tile, snapPos(dragNode.origX + dx), snapPos(dragNode.origY + dy));
       }
       return;
@@ -2296,12 +2331,13 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     if (index < 0) return;
     pushSnapshot();
     const label = nodeName(item);
+    keepPositions();
+    const lostRefs = cutConnections(edge => edge.from === item.id || edge.to === item.id);
     nodes.splice(index, 1); shareNodes.delete(item.id);
-    graph.edges = graph.edges.filter(edge => edge.from !== item.id && edge.to !== item.id);
     if (connectFrom === item.id) connectFrom = null;
     if (dialog.open) dialog.close();
     selected = nodes[0]?.id; error.hidden = true; markDirty(); renderGraph();
-    notify('已从画布删除「' + label + '」及其连线，点「保存工作流」后生效');
+    notify('已删除「' + label + '」及其连线' + (lostRefs ? '，同时断开 ' + lostRefs + ' 条跨过该步骤的引用' : '') + '。点「保存工作流」后生效，可撤销。');
   }
   function buildNodeEditor(item) {
     const inspector = node('section', { class: 'graph-inspector stack', 'aria-label': '节点设置' });
@@ -2352,11 +2388,14 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     optional.checked = item.optional === true;
     optional.addEventListener('change', () => { item.optional = optional.checked; markDirty(); });
     return [...definitionFields, share && node('label', { class: 'graph-share' }, share, '保存为全局 Agent，供其他工作流引用'),
+      item.awaitingConnection && linkButton('上游已断开。将此节点设为独立起点', () => {
+        pushSnapshot(); delete item.awaitingConnection; markDirty(); renderGraph(); updateFields();
+      }),
       (!local || item.name) && field('节点名称', nickname), foldField('节点任务', instructions),
       node('label', { class: 'graph-share' }, optional, '可选步骤。失败时继续其他分支'),
       incoming.length > 0 && node('h4', {}, '上游输入'), ...incoming.map((edge, index) => {
         const parent = nodes.find(other => other.id === edge.from);
-        const remove = linkButton('移除连线', () => { pushSnapshot(); graph.edges = graph.edges.filter(link => link !== edge); markDirty(); renderGraph(); updateFields(); });
+        const remove = linkButton('移除连线', () => { pushSnapshot(); keepPositions(); cutConnections(link => link === edge); markDirty(); renderGraph(); updateFields(); });
         const header = flex(node('strong', {}, nodeName(parent)), remove);
         if (!studioData().agentNodeExecution) return header;
         const required = nodeAgent(item)?.execution?.inputs ?? [];
@@ -2592,13 +2631,16 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
 
   const layoutBtn = node('button', { type:'button', class:'wf-dock-btn', onclick:toggleLayout,
     title:'切换按顺序阅读和原有自由布局' }, '顺序视图');
+  const arrangeBtn = node('button', {type:'button', class:'wf-dock-btn', onclick:() => {
+    pushSnapshot(); delete graph.layout; sequenceView = true; markDirty(); renderGraph(); frameSequence();
+  }}, '自动排列');
   const dock = node('div', { class: 'wf-dock', 'aria-label': '画布控制栏' },
     node('button', { type: 'button', class: 'wf-dock-btn', title: '缩小画布', onclick: () => setZoom(vp.zoom - 0.15) }, '−'),
     node('button', { type: 'button', class: 'wf-dock-btn', title: '重置 100%', onclick: () => setZoom(1) }, zoomLabel),
     node('button', { type: 'button', class: 'wf-dock-btn', title: '放大画布', onclick: () => setZoom(vp.zoom + 0.15) }, '+'),
     node('span', { class: 'wf-dock-sep', 'aria-hidden': 'true' }),
     node('button', { type: 'button', class: 'wf-dock-btn', title: '缩放以查看整个工作流', onclick: fitView }, '全览'),
-    layoutBtn,
+    layoutBtn, arrangeBtn,
     node('span', { class: 'wf-dock-sep', 'aria-hidden': 'true' }),
     undoBtn, redoBtn, dataEdgesBtn, minimapBtn);
 
