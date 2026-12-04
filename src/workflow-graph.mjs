@@ -1,6 +1,6 @@
 import { conditionHolds } from './egg-rules.mjs';
 import { studioTool } from './studio-tool-catalog.mjs';
-import { validateSkillNames } from './studio-skills.mjs';
+import { validateSkillReferences } from './studio-skills.mjs';
 
 export const maxWorkflowNodes = 20;
 export const workflowEventPrefix = 'WORKFLOW_NODE ';
@@ -15,7 +15,7 @@ export function agentDefinition(value = {}, { allowUnavailableTool = false } = {
   if (!value || Array.isArray(value) || typeof value !== 'object') throw Error('Agent 执行配置无效');
   const task = value.task ?? '';
   if (typeof task !== 'string' || task.length > 8000) throw Error('预设任务最多 8000 字');
-  const base = { task: task.trim(), ...(value.skills !== undefined && { skills: validateSkillNames(value.skills) }) };
+  const base = { task: task.trim(), ...(value.skills !== undefined && { skills: validateSkillReferences(value.skills) }) };
   function fields(list = []) {
     if (!Array.isArray(list) || list.length > 16 || new Set(list).size !== list.length) throw Error('最多允许 16 个不重复字段');
     return list.map(fieldName);

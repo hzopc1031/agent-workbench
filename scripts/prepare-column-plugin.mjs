@@ -30,6 +30,7 @@ if (existsSync(path.join(root,replyFile))) {
     'HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY'];
   manifest.package.files.push(replyFile);
   manifest.tools.push({id:'editorial.x-reply-round',name:'筛选 X 原帖并生成微信回复链接',
+    acceptsSkills:true,
     description:'从已配置的三个公开帖子分类各筛一条、生成拟回复。正常定时把三条链接合成一条微信；手动仅预览。',
     timeoutMs:420000,sideEffect:'external-write',inputs:[],outputs:[{name:'state',type:'string',required:true},{name:'noticeId',type:'string',required:true}],
     permissions:{read:[path.join(root,replyFile)],write:[reply.database],spawn:['本机 CLI','专用 X 浏览器','已绑定 ClawBot 工具'],

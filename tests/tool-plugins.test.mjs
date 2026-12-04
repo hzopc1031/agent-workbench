@@ -47,7 +47,7 @@ const manifest = {
   command: { program: process.execPath, args: ['${pluginDir}/tool.cjs'], cwd: '${packageRoot}' },
   env: [],
   tools: [
-    tool('demo.make', { outputs: [io('topicId'), io('note')], sideEffect: 'local-write', permissions: { read: [], write: ['${packageRoot}/out'] } }),
+    tool('demo.make', { acceptsSkills: true, outputs: [io('topicId'), io('note')], sideEffect: 'local-write', permissions: { read: [], write: ['${packageRoot}/out'] } }),
     tool('demo.save', { inputs: [io('topic_id', { source: 'tool', maxChars: 50 }), io('text', { maxChars: 20 })] }),
     tool('demo.missing'), tool('demo.escape', { sideEffect: 'local-write', permissions: { write: ['${packageRoot}/out'] } }),
     tool('demo.refuse'), tool('demo.slow', { timeoutMs: 1000 })
@@ -100,7 +100,10 @@ test('a package changed after loading is refused before it runs', async () => {
 });
 
 test('runs in a child process and returns declared fields', async () => {
-  const result = await runPluginTool({ tool: entry('demo.make'), runId: 'r1:n1', logDir: logs });
+  let input;
+  const result = await runPluginTool({ tool: entry('demo.make'), runId: 'r1:n1', logDir: logs,
+    skillText: '已配置技能正文', onInput: call => { input = JSON.parse(call.stdin); } });
+  assert.equal(input.skillText, '已配置技能正文');
   assert.deepEqual(result.fields, { topicId: 't-1', note: '素材' });
   assert.equal(result.text, '已生成');
   const day = readdirSync(logs)[0];

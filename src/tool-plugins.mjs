@@ -75,6 +75,7 @@ export function validateManifest(m) {
     if (ids.has(t.id)) throw Error('工具 id 重复：' + t.id);
     ids.add(t.id);
     if (typeof t.name !== 'string' || typeof t.description !== 'string') throw Error(t.id + ' 缺少名称或说明');
+    if (t.acceptsSkills !== undefined && typeof t.acceptsSkills !== 'boolean') throw Error(t.id + ' acceptsSkills 须为布尔值');
     fieldList(t.inputs ?? [], t.id + ' 输入');
     fieldList(t.outputs ?? [], t.id + ' 输出', { outputs: true });
     if (!(t.outputs ?? []).length) throw Error(t.id + ' 须声明输出（output schema）');

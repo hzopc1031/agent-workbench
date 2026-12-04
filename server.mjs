@@ -12,7 +12,7 @@ import { eggClis, generateEggPlan } from './src/egg-bot.mjs';
 import { checkPlanRules, loadEggRules } from './src/egg-rules.mjs';
 import { ruleSummaries, studioCreation, studioLimits } from './src/studio-contract.mjs';
 import { studioPluginGuides, studioTools, toolPluginStatus } from './src/studio-tool-catalog.mjs';
-import { maxGuidesPerTurn, readSkillGuides, skillCatalog, validateSkillNames } from './src/studio-skills.mjs';
+import { maxGuidesPerTurn, readSkillGuides, skillCatalog, validateSkillReferences } from './src/studio-skills.mjs';
 import { runStudioConversation, runStudioText } from './src/studio-runner.mjs';
 import { agentProfile, manualAgentInputs } from './src/studio-agent.mjs';
 import { createAutoloop } from './src/autoloop.mjs';
@@ -58,13 +58,18 @@ function plannedExecution(step, fallback) {
 }
 function selectedSkills(names, previous = []) {
   if (names === undefined) return [];
-  try { return validateSkillNames(names).filter(name => !previous.includes(name)); }
+  try { return validateSkillReferences(names).filter(name => !previous.includes(name)); }
   catch (error) { throw failure(400, error.message); }
 }
 function requireCatalogSkills(names, catalog) {
   const known = new Set(catalog.map(item => item.name));
   const missing = names.filter(name => !known.has(name));
   if (missing.length) throw failure(400, '本机技能目录未找到：' + [...new Set(missing)].join('、'));
+}
+async function requireReadableSkills(refs, directory) {
+  const guides = await readSkillGuides(refs, null, directory, { full: true });
+  const missing = guides.filter(guide => !guide.available).map(guide => guide.name);
+  if (missing.length) throw failure(400, '无法读取技能的 SKILL.md：' + missing.join('、'));
 }
 async function body(req, maxBytes) {
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? ''))
@@ -576,7 +581,7 @@ export async function application({
         if (id) assertAvailable('agent', id);
         const previous = id ? store.studioAgent(id) : null;
         const added = selectedSkills(input.execution?.skills, previous?.execution.skills);
-        if (added.length) requireCatalogSkills(added, await skillCatalog(skillsDirectory));
+        if (added.length) await requireReadableSkills(added, skillsDirectory);
         if (id) assertAvailable('agent', id);
         const saved = store.saveStudioAgent({
           id, name: value(input, 'name', studioLimits.name), provider: choice(input, 'provider', agents),
@@ -661,7 +666,7 @@ export async function application({
           catch (error) { throw failure(400, error.message); }
           const previous = new Map(saved?.nodes.map(node => [node.id, node.localAgent?.execution?.skills]));
           const added = options.graph.nodes.flatMap(node => selectedSkills(node.localAgent?.execution?.skills, previous.get(node.id)));
-          if (added.length) requireCatalogSkills(added, await skillCatalog(skillsDirectory));
+          if (added.length) await requireReadableSkills(added, skillsDirectory);
           if (id) assertAvailable('workflow', id);
           options.shareNodes = input.shareNodes;
           for (const node of options.graph.nodes) {

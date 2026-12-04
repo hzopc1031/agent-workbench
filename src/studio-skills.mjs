@@ -1,16 +1,38 @@
-import { readFile, readdir, realpath } from 'node:fs/promises';
+import { open, readFile, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
 const sharedDirectory = path.join(homedir(), '.dsh', 'skills');
 export const skillIndex = path.join(sharedDirectory, 'README.md');
 export const maxGuidesPerTurn = 3;
-const validName = name => typeof name === 'string' && /^[\w-]{1,100}$/.test(name) && !name.startsWith('_');
+export const isSkillName = name => typeof name === 'string' && /^[\w-]{1,100}$/.test(name) && !name.startsWith('_');
 
-export function validateSkillNames(names) {
-  if (!Array.isArray(names) || !names.every(validName) || new Set(names).size !== names.length)
-    throw Error('技能须使用不重复的目录名');
-  return [...names];
+function skillFile(reference) {
+  if (typeof reference !== 'string' || reference.length > 1000 || /[\u0000-\u001f]/.test(reference) ||
+    !path.isAbsolute(reference) || /^[\\/]{2}/.test(reference) || reference.split(/[\\/]/).includes('..') ||
+    (process.platform === 'win32' && (!/^[a-z]:[\\/]/i.test(reference) || reference.slice(2).includes(':')))) return null;
+  const target = path.resolve(reference);
+  return path.basename(target).toLowerCase() === 'skill.md' ? target : path.join(target, 'SKILL.md');
+}
+
+export function validateSkillReferences(references) {
+  if (!Array.isArray(references)) throw Error('请填写技能名称或本机绝对路径');
+  const normalized = references.map(reference => isSkillName(reference) ? reference : skillFile(reference));
+  if (normalized.includes(null)) throw Error('请填写技能名称或本机绝对路径');
+  const keys = normalized.map(reference => isSkillName(reference) || process.platform !== 'win32' ? reference : reference.toLowerCase());
+  if (keys.length !== new Set(keys).size) throw Error('技能不能重复配置');
+  return normalized;
+}
+
+async function readAddress(file) {
+  const target = await realpath(file);
+  if (path.relative(file, target) !== '') throw Error('技能路径已重定向');
+  const handle = await open(target, 'r');
+  try {
+    const entry = await handle.stat();
+    if (!entry.isFile() || entry.size > 256 * 1024) throw Error('技能文件无效或超过 256 KB');
+    return await handle.readFile('utf8');
+  } finally { await handle.close(); }
 }
 
 async function readGuide(root, name) {
@@ -25,7 +47,7 @@ export async function skillCatalog(directory = sharedDirectory) {
     const root = await realpath(directory);
     await readFile(path.join(root, 'README.md'), 'utf8');
     const entries = await readdir(root, { withFileTypes: true });
-    const items = await Promise.all(entries.filter(entry => entry.isDirectory() && validName(entry.name)).map(async ({ name }) => {
+    const items = await Promise.all(entries.filter(entry => entry.isDirectory() && isSkillName(entry.name)).map(async ({ name }) => {
       try {
         const file = await readGuide(root, name);
         const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(file)?.[1];
@@ -46,8 +68,14 @@ export async function readSkillGuides(names, catalog, directory = sharedDirector
   const root = await realpath(directory).catch(() => null);
   const index = root && await readFile(path.join(root, 'README.md'), 'utf8').catch(() => null);
   return Promise.all((full ? selected : selected.slice(0, maxGuidesPerTurn)).map(async name => {
-    if (!root || index == null || (known && !known.has(name)) || !validName(name)) return { name, available: false };
     try {
+      if (full && !isSkillName(name)) {
+        const file = skillFile(name);
+        if (!file) return { name, available: false };
+        const text = await readAddress(file);
+        return { name, available: true, text };
+      }
+      if (!root || index == null || (known && !known.has(name)) || !isSkillName(name)) return { name, available: false };
       const guide = await readGuide(root, name);
       const indexNotes = index.split(/\r?\n/).filter(line => line.includes('(' + name + '/') || line.includes('`' + name + '`'));
       const clipped = !full && guide.length > 12000;

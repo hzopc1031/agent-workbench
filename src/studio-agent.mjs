@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { findCli } from './sources.mjs';
 import { failure, safeText } from './store.mjs';
 import { cliInvocation, watchChild } from './cli-invocation.mjs';
-import { readSkillGuides, skillGuideText, skillIndex } from './studio-skills.mjs';
+import { isSkillName, readSkillGuides, skillGuideText, skillIndex } from './studio-skills.mjs';
 import { runAgyConversation } from './agy-exec.mjs';
 
 const legacyPolicy = fileURLToPath(new URL('./dsh-agent-readonly.yml', import.meta.url));
@@ -55,7 +55,7 @@ function fieldSpecs(outputs = []) {
 
 export async function agentSkillText(profile, directory) {
   // Legacy rules used a free-text skill field. Only directory names from that field can be read here.
-  const names = profile.skills ?? (profile.skill ? [profile.skill] : []);
+  const names = profile.skills ?? (isSkillName(profile.skill) ? [profile.skill] : []);
   const guides = await readSkillGuides(names, null, directory, { full: true });
   const missing = guides.filter(guide => !guide.available).map(guide => guide.name);
   if (profile.skills && missing.length) throw Error('无法读取已配置技能的 SKILL.md：' + missing.join('、'));

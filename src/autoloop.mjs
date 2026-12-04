@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { failure, safeText } from './store.mjs';
 import { readAutoloopOutput, readAutoloopWorkflowNodes } from './autoloop-output.mjs';
 import { readAutoloopCliInvocation } from './cli-invocation.mjs';
+import { isSkillName } from './studio-skills.mjs';
 
 export const autoloopBase = 'http://127.0.0.1:3350';
 export const autoloopHome = fileURLToPath(new URL('../runtime/', import.meta.url));
@@ -27,7 +28,8 @@ const targetIn = (file, kind, id) => Object.hasOwn(file.agents ?? {}, legacyStud
 function withAgentSkills(rule, kind, bot) {
   if (kind !== 'agent' || bot.execution?.skills === undefined) return rule;
   const entry = { ...rule };
-  if (bot.execution.skills.length) entry.skill = bot.execution.skills.join(', ');
+  const names = bot.execution.skills.filter(isSkillName);
+  if (names.length) entry.skill = names.join(', ');
   else delete entry.skill;
   return entry;
 }

@@ -1080,8 +1080,10 @@ dialog:has(:is(#bot-conversation-thread, #workflow-node-thread, #workflow-run-lo
 .bot-advanced > label, .bot-manual > form { margin-top: 8px; }
 .bot-advanced > input[type="search"] { margin: 8px 0; }
 .agent-skill-list { display: grid; gap: 4px; max-height: 210px; overflow: auto; }
-.agent-skill-option { display: flex; align-items: center; gap: 8px; padding: 4px; overflow-wrap: anywhere; }
-.agent-skill-option input { width: auto; margin: 0; }
+.agent-skill-option, .agent-skill-address { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-skill-option > span, .agent-skill-address > input { min-width: 0; overflow-wrap: anywhere; }
+.agent-skill-address > input { flex: 1; }
+.agent-skill-option > button, .agent-skill-address > button { flex: none; }
 .bot-schedule, .bot-manual { padding-top: 12px; border-top: 1px solid var(--line); }
 .bot-schedule { gap: 6px; }
 .agent-run-result:not(:empty) {

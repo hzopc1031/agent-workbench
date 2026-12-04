@@ -36,10 +36,13 @@ test('定时同一小时只进一次微信队列，手动预览和缺类都不�
   const config={enabled:true,agentId:placement.workflowId,rule:tick.rule,queries:{news:'news',leaders:'leaders',practice:'practice'},
     database:path.join(root,'rounds.sqlite')};
   const calls=[];
-  const options={ config,placement,now:()=>Date.parse(tick.at),ready:async()=>true, collect:async ({excluded})=>{
+  const options={ config,placement,skillText:'按具体细节接话',now:()=>Date.parse(tick.at),ready:async()=>true, collect:async ({excluded})=>{
     if (excluded.size) assert.deepEqual([...excluded],ids);
     return groups;
-  },choose:async()=>selection,notify:async ({message},binding)=>{
+  },choose:async (_groups,_config,skillText)=>{
+    assert.equal(skillText,'按具体细节接话');
+    return selection;
+  },notify:async ({message},binding)=>{
     assert.equal(binding.schedule.rule,tick.rule);
     calls.push(message);
     return {state:'queued',noticeId:'awb-1'};

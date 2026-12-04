@@ -38,7 +38,7 @@ async function executeAgent(options) {
   const tool = studioTool(toolId);
   // Plugin tools run in their own child process; see src/tool-plugin-host.mjs.
   if (tool.spec) return runPluginTool({ tool, inputs: options.inputs, inputSources: options.inputSources, runId: options.runId,
-    placement: options.placement, onInput: options.onInput });
+    placement: options.placement, skillText: options.skillText, onInput: options.onInput });
   options.onInput?.(JSON.stringify({ tool: tool.id, inputs: options.inputs }, null, 2));
   return tools[tool.id]({ receiptFile: defaultReceipts, ...options });
 }

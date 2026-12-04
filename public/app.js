@@ -611,37 +611,33 @@ function agentSkillPicker(agent, onEdit) {
   const legacy = agent?.presetContext?.skill;
   const selected = new Set(agent?.execution?.skills ?? (legacy && /^[\w-]+$/.test(legacy) ? [legacy] : []));
   const title = node('summary');
-  const count = () => { title.textContent = '技能' + (selected.size ? '（' + selected.size + '）' : ''); };
-  const search = input(undefined, { type: 'search', placeholder: '搜索技能名称', 'aria-label': '搜索技能名称' });
-  const list = node('div', { class: 'agent-skill-list' }, text('正在读取本机技能目录…'));
-  let changed = false, catalog = null, readError = '';
+  const address = input(undefined, { maxlength: 1000, placeholder: '共享技能名称或本机 SKILL.md 路径', 'aria-label': '技能名称或路径' });
+  const list = node('div', { class: 'agent-skill-list' });
+  let changed = false;
   function show() {
-    const known = new Set((catalog ?? []).map(item => item.name));
-    const items = [...(catalog ?? []), ...[...selected].filter(name => !known.has(name)).map(name => ({
-      name, description: catalog ? '当前目录不可用' : ''
-    }))].filter(item => item.name.toLowerCase().includes(search.value.trim().toLowerCase()));
-    list.replaceChildren(...[
-      readError && text(readError),
-      catalog && !items.length && text(search.value.trim() ? '没有匹配的技能。' : '本机目录没有可选技能。'),
-      ...items.map(({ name, description }) => {
-        const checkbox = node('input', { type: 'checkbox', value: name });
-        checkbox.checked = selected.has(name);
-        checkbox.addEventListener('change', () => {
-          if (checkbox.checked) selected.add(name);
-          else selected.delete(name);
-          changed = true;
-          count();
-          onEdit();
-        });
-        return node('label', { class: 'agent-skill-option', title: description }, checkbox, node('span', {}, name));
-      })
-    ].filter(Boolean));
+    title.textContent = '技能' + (selected.size ? '（' + selected.size + '）' : '');
+    list.replaceChildren(...(selected.size ? [...selected].map(ref =>
+      node('div', { class: 'agent-skill-option' }, node('span', {}, ref),
+        button('移除', () => { selected.delete(ref); edited(); }))) : [text('尚未配置技能。')]));
   }
-  count();
-  search.addEventListener('input', show);
-  void api('/api/studio/skills').then(result => { catalog = result.skills; show(); })
-    .catch(error => { readError = '技能目录读取失败：' + error.message; show(); });
-  return { field: node('details', { class: 'bot-advanced' }, title, search, list),
+  function edited() {
+    changed = true;
+    show();
+    onEdit();
+  }
+  function add() {
+    const ref = address.value.trim().replace(/^"([^"]+)"$/, '$1');
+    if (!ref) { address.focus(); return; }
+    if (!selected.has(ref)) { selected.add(ref); edited(); }
+    address.value = '';
+    address.focus();
+  }
+  address.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); add(); }
+  });
+  show();
+  return { field: node('details', { class: 'bot-advanced', open: selected.size > 0 }, title, list,
+    node('div', { class: 'agent-skill-address' }, address, button('添加', add))),
     read: () => changed ? [...selected] : agent?.execution?.skills };
 }
 

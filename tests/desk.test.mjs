@@ -240,6 +240,11 @@ test('configured skills reach CLI stdin for presets, chat, workflow nodes and sc
   await mkdir(skillsDirectory, { recursive: true });
   const names = ['fixture-first', 'fixture-second', 'fixture-third', 'fixture-fourth'];
   const marker = '需要保留的 SKILL.md 正文关键句';
+  const external = path.join(sandbox, '自选 技能');
+  const externalFile = path.join(external, 'SKILL.md');
+  const externalMarker = '明确通过地址加载的技能';
+  await mkdir(external);
+  await writeFile(externalFile, '# 自选技能\n' + externalMarker);
   const guide = path.join(skillsDirectory, names[0], 'SKILL.md');
   await writeFile(path.join(skillsDirectory, 'README.md'), '[说明](fixture-first/SKILL.md) 索引条目');
   for (const name of names) {
@@ -270,14 +275,16 @@ test('configured skills reach CLI stdin for presets, chat, workflow nodes and sc
   assert.ok((await request('/api/studio/contract')).data.creation.agent.fields.includes('skills'));
   assert.deepEqual((await request('/api/studio/egg', { prompt: '创建带技能的 Agent' })).data.project.execution.skills, [names[0]]);
   assert.equal((await request('/api/cli/directory', { cli: 'dsh', directory: sandbox })).status, 200);
-  const definition = { name: '定时技能 Agent', provider: 'dsh', cli: 'dsh', execution: { task: '执行预设任务', skills: names } };
+  const configured = [...names, externalFile];
+  const definition = { name: '定时技能 Agent', provider: 'dsh', cli: 'dsh', execution: { task: '执行预设任务', skills: [...names, external] } };
   const make = await request('/api/studio/agents', definition);
   assert.equal(make.status, 201);
   const { id } = make.data;
-  assert.deepEqual(make.data.execution.skills, names);
+  assert.deepEqual(make.data.execution.skills, configured);
   const partialEdit = await request('/api/studio/agents', { ...definition, id, execution: { task: definition.execution.task } });
-  assert.deepEqual(partialEdit.data.execution.skills, names);
-  for (const invalid of ['fixture-first', ['../fixture'], ['missing'], [names[0], names[0]]])
+  assert.deepEqual(partialEdit.data.execution.skills, configured);
+  for (const invalid of ['fixture-first', ['../fixture'], ['missing'], [names[0], names[0]], [external, externalFile],
+    [path.join(sandbox, 'missing', 'SKILL.md')], ['https://example.org/SKILL.md'], ['//server/share/SKILL.md']])
     assert.equal((await request('/api/studio/agents', { ...definition, id, execution: { skills: invalid } })).status, 400);
   const runPreset = () => request('/api/studio/conversation', { kind: 'agent', botId: id, id: randomUUID(), preset: true });
   assert.equal((await runPreset()).data.state, 'finished');
@@ -287,7 +294,7 @@ test('configured skills reach CLI stdin for presets, chat, workflow nodes and sc
     { id: 'reference', agentId: id, instructions: '全局节点预设' },
     { id: 'own', scope: 'local', localAgent: { ...definition, name: '局部节点' } }
   ], edges: [] } })).data;
-  assert.deepEqual(workflow.agentNodes.map(node => node.execution.skills), [names, names]);
+  assert.deepEqual(workflow.agentNodes.map(node => node.execution.skills), [configured, configured]);
   const runId = randomUUID();
   assert.equal((await request('/api/studio/workflow-run', { botId: workflow.id, id: runId, revision: workflow.updated_at })).status, 202);
   let nodes;
@@ -319,6 +326,7 @@ test('configured skills reach CLI stdin for presets, chat, workflow nodes and sc
   for (const prompt of prompts) {
     for (const name of names) assert.ok(prompt.includes('已配置技能 ' + name + ' 的 SKILL.md'));
     assert.ok(prompt.includes(marker));
+    assert.ok(prompt.includes(externalMarker));
     assert.ok(prompt.includes('索引条目'));
   }
   assert.match(prompts[2], /用户本轮提问/);
