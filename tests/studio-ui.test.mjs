@@ -844,8 +844,11 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.ok(by('.wf-minimap'));
   assert.ok(by('.wf-outline'));
   assert.ok(by('.wf-dock'));
-  assert.ok(by('.wf-dock').findAll('button').some(b => b.textContent === '自动排版'));
+  assert.ok(by('.wf-dock').findAll('button').some(b => ['顺序视图','自由布局'].includes(b.textContent)));
   assert.ok(by('.wf-dock').findAll('button').some(b => b.textContent === '撤销'));
+  const modeButton = by('.wf-dock').findAll('button').find(b => b.textContent === '自由布局');
+  modeButton.emit('click');
+  assert.equal(modeButton.textContent, '顺序视图');
   // Whole-card pointer dragging anywhere on .wf-node moves the node without needing the handle
   const firstNode = by('.graph-nodes').findAll('.graph-node')[0];
   const beforeLeft = firstNode.style.left;
@@ -880,7 +883,16 @@ test('studio separates created workflows from global Agents and opens each refer
   const canvas = by('#workflow-content');
   const toggle = by('.wf-dock').findAll('button').find(btn => btn.textContent === '补充连线');
   assert.equal(toggle.getAttribute('aria-pressed'), 'false');
-  assert.equal(canvas.findAll('.wf-edge-path').length, 4);
+  const tileFor = id => canvas.findAll('.graph-node').find(tile => tile.querySelector('[data-graph-id="' + id + '"]'));
+  assert.equal(tileFor('a').style.top, tileFor('b').style.top);
+  assert.equal(tileFor('b').style.top, tileFor('c').style.top);
+  assert.equal(tileFor('c').style.left, tileFor('d').style.left);
+  assert.notEqual(tileFor('c').style.top, tileFor('d').style.top);
+  assert.deepEqual(layout.graph.nodes.map(n => n.y), [160,160,160,160]);
+  by('[data-graph-id="d"]').emit('click');
+  assert.match(by('.wf-dependencies').textContent, /要求 state = ready/);
+  by('#dialog').close();
+  assert.equal(canvas.findAll('.wf-edge-path').length, 3);
   assert.equal(canvas.findAll('.wf-edge-mid').length, 0);
   toggle.emit('click');
   assert.equal(toggle.getAttribute('aria-pressed'), 'true');
@@ -891,7 +903,22 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.equal(canvas.findAll('.wf-edge-mid').length, 1);
   assert.equal(by('.wf-edge-pill').getAttribute('title'), 'raw→material');
   toggle.emit('click');
-  assert.equal(canvas.findAll('.wf-edge-path').length, 4);
+  assert.equal(canvas.findAll('.wf-edge-path').length, 3);
   assert.equal(canvas.findAll('.wf-edge-mid').length, 0);
+  by('#workflow-dialog').close();
+  // Unequal length branches retain their own rows regardless of the stored node order.
+  const split = {...layout, id:'two-lanes', graph:{
+    nodes:['left2','right1','join','start','left1','right2','left3'].map(id=>({id,name:id,agentId:globalNode.id,x:88,y:88})),
+    edges:[['start','left1'],['start','right1'],['right1','right2'],['left1','left2'],['left2','left3'],['left3','join'],['right2','join'],['start','join']]
+      .map(([from,to])=>({from,to}))
+  }};
+  desk.studio.workflows.push(split);
+  listeners.get('hashchange')(); by('[data-studio-id="two-lanes"]').emit('click');
+  const left=['left1','left2','left3'].map(id=>tileFor(id).style);
+  const right=['right1','right2'].map(id=>tileFor(id).style);
+  assert.equal(new Set(left.map(n=>n.top)).size,1); assert.equal(right[0].top,right[1].top);
+  assert.notEqual(left[0].top,right[0].top);
+  assert.ok(parseInt(tileFor('join').style.left)>parseInt(left[2].left));
+  assert.equal(canvas.findAll('.wf-edge-path').length,7);
   by('#workflow-dialog').close();
 });

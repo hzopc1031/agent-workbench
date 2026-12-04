@@ -325,6 +325,7 @@ code, pre, time, .nav-count, .history-took, .run-duration { font-variant-numeric
 .avatar-codex { --avatar-base: #1d4ed8; --avatar-mid: #4f46e5; --avatar-light: #93c5fd; --avatar-glow: rgba(79, 70, 229, 0.34); }
 .avatar-dsh { --avatar-base: #0f766e; --avatar-mid: #0d9488; --avatar-light: #5eead4; --avatar-glow: rgba(13, 148, 136, 0.32); }
 .avatar-agy { --avatar-base: #312e81; --avatar-mid: #6366f1; --avatar-light: #22d3ee; --avatar-glow: rgba(99, 102, 241, 0.42); }
+.avatar-zcode { --avatar-base: #5b21b6; --avatar-mid: #8b5cf6; --avatar-light: #e9d5ff; --avatar-glow: rgba(139, 92, 246, 0.4); }
 .avatar-grok { --avatar-base: #1e293b; --avatar-mid: #334155; --avatar-light: #94a3b8; --avatar-glow: rgba(30, 41, 59, 0.28); }
 
 .workspace-tools,
@@ -3346,4 +3347,23 @@ dialog.workflow-dialog {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+.wf-node .graph-node-status[data-state="stopped"] { color: var(--warn-ink); }
+.graph-node.wf-node[data-run-state="stopped"] { border-color: var(--warn-ink); }
+.wf-dependencies { padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.wf-dependencies summary { cursor: pointer; }
+.wf-dependencies p { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.is-sequence .wf-workspace { grid-template-columns: minmax(0,1fr); }
+.is-sequence .wf-palette, .is-sequence .wf-node-dup, .is-sequence .wf-node-del,
+.is-sequence .wf-node .graph-handle, .is-sequence .wf-quick-add,
+.is-sequence .wf-node-preview, .is-sequence .wf-node .graph-node-cli { display:none; }
+.is-sequence .graph-node.wf-node { width:184px; cursor:pointer; }
+.is-sequence .wf-node .graph-node-name { height:100%; padding:0; cursor:pointer; align-content:space-between; }
+.is-sequence .wf-node .graph-node-label { white-space:normal; }
+.wf-outline-item[data-run-state="stopped"] .wf-outline-dot { background:var(--warn-ink); }
+@media (max-width:760px) {
+  .is-sequence .wf-studio-body { grid-template-rows:minmax(280px,1fr) minmax(0,.8fr); }
+  .is-sequence .wf-drawer { overflow:auto; }
+  .wf-dock { max-width:calc(100% - 12px); overflow-x:auto; bottom:6px; }
+  .wf-dock-btn { flex:none; }
 }

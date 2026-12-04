@@ -223,7 +223,7 @@ function confirmByName(fieldName, value, label) {
 const linkButton = (label, onclick) => node('button', { type: 'button', class: 'link-button', onclick }, label);
 const directoryHref = id => '#directories/' + id;
 const directoryOptions = () => model.desk.projects.map(directory => [directory.id, directory.name]);
-const cliNames = { agy: 'Antigravity (AGY)', codebuddy: 'CodeBuddy CLI', claude: 'Claude Code CLI' };
+const cliNames = { agy: 'Antigravity (AGY)', codebuddy: 'CodeBuddy CLI', claude: 'Claude Code CLI', zcode: 'ZCode CLI（智谱）' };
 const formatAgent = agent => agentName[agent] ?? cliNames[agent] ?? (agent === 'autoloop' ? 'Autoloop' : '未指定');
 const studioData = () => model.desk.studio ?? { agents: [], workflows: [] };
 const defaultAgentCli = () => studioData().defaultCli ?? 'codex';
@@ -1145,7 +1145,7 @@ function cliSettingsPage() {
   const cards = choices.map(cli => {
     const location = cli.executable ?? (cli.directory || 'PATH 中未找到启动文件');
     const models = cli.models ?? [];
-    const tone = cli.id === 'agy' ? 'agy' : cli.id === 'dsh' ? 'dsh' : 'codex';
+    const tone = { agy: 'agy', dsh: 'dsh', zcode: 'zcode' }[cli.id] ?? 'codex';
     const previewModels = models.slice(0, 6);
     return node('article', { class: 'cli-card' + (cli.available ? ' is-ready' : ' is-missing'), 'data-cli': tone },
       node('header', { class: 'cli-card-head' },
@@ -1174,7 +1174,7 @@ function cliSettingsPage() {
     node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, 'Egg Bot 当前引擎'), node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(eggData().cli))),
     studioData().defaultCli && node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '默认执行 CLI'),
       node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(defaultAgentCli()))));
-  return [heading('CLI 设置', '管理工作台执行引擎（Codex / Antigravity / DSH）的安装目录与自动发现模型。',
+  return [heading('CLI 设置', '管理工作台执行引擎（Codex / Antigravity / DSH / CodeBuddy / Claude Code / ZCode）的安装目录与自动发现模型。',
     studioData().defaultCli && button('设置默认 CLI', () => editDefaultAgentCli(choices))),
     kpi,
     !studioData().canRunAgents && text('普通 Agent 的执行入口将在工作台服务更新后显示。'),
@@ -1207,6 +1207,42 @@ function editStudioWorkflow(workflow) {
   }));
 }
 
+// Positions are a projection for reading. Saved coordinates and execution edges stay untouched.
+function sequencePositions(nodes, edges) {
+  const incoming = new Map(nodes.map(n => [n.id, []])), outgoing = new Map(nodes.map(n => [n.id, []]));
+  for (const { from, to } of edges) {
+    if (!incoming.has(to) || !outgoing.has(from)) continue;
+    incoming.get(to).push(from); outgoing.get(from).push(to);
+  }
+  const remaining = new Map(nodes.map(n => [n.id, incoming.get(n.id).length]));
+  const queue = nodes.filter(n => !remaining.get(n.id)).map(n => n.id);
+  const places = new Map(), occupied = new Map();
+  let nextLane = 0;
+  for (const id of queue) {
+    const parents = incoming.get(id), prev = parents.map(p => places.get(p));
+    const column = prev.length ? Math.max(...prev.map(p => p.column)) + 1 : 0;
+    let lane;
+    if (!parents.length) lane = nextLane++;
+    else if (parents.length > 1) lane = (Math.min(...prev.map(p => p.lane)) + Math.max(...prev.map(p => p.lane))) / 2;
+    else lane = outgoing.get(parents[0])[0] === id ? prev[0].lane : nextLane++;
+    const used = occupied.get(column) ?? [];
+    if (used.some(y => Math.abs(y - lane) < 0.9)) lane = nextLane++;
+    used.push(lane); occupied.set(column, used);
+    places.set(id, {column, lane, x: 32 + column * 216, y: 48 + Math.round(lane * 204)});
+    for (const child of outgoing.get(id)) {
+      remaining.set(child, remaining.get(child) - 1);
+      if (!remaining.get(child)) queue.push(child);
+    }
+  }
+  return places;
+}
+
+function nodeOutcome(stage) {
+  if (stage?.state === 'finished' && stage.stop)
+    return /^质量未达标/.test(stage.output || '') ? '复核未通过' : '本轮不继续';
+  return workflowNodeState(stage?.state);
+}
+
 function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   if (dialog.open) dialog.close();
   const agents = studioData().agents.filter(agent => !agent.builtin);
@@ -1216,13 +1252,16 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const graph = structuredClone(workflow?.graph ?? { nodes: [], edges: [] });
   const nodes = graph.nodes, shareNodes = new Set();
   const savedNodes = new Set(workflow?.graph?.nodes.map(item => item.id));
-  const NODE_W = 240, NODE_H = 104, PORT_Y = 48;
+  let NODE_W = 240;
+  const NODE_H = 104, PORT_Y = 48;
   const vp = { x: 0, y: 0, zoom: 1 };
   let selected = nodes[0]?.id, connectFrom, dirty = false, selectedEdge = null;
   let dragPan = null, dragNode = null, pendingConn = null, connecting = null;
   let suppressPortClick = false, suppressCardClick = false;
   let showMinimap = true, quickMenuOpen = false, showDataEdges = false;
   const undoStack = [], redoStack = [];
+  let sequenceView = !!workflow && nodes.length > 1, positions = new Map();
+  const pos = item => positions.get(item.id) ?? item;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const svgEl = (tag, attrs = {}) => {
     if (typeof document.createElementNS !== 'function') return null;
@@ -1263,7 +1302,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     if (showMinimap) drawMinimap();
   } }, '小地图');
   const dataEdgesBtn = node('button', { type: 'button', class: 'wf-dock-btn', 'aria-pressed': 'false',
-    title: '显示或隐藏跨步骤的补充数据连线', onclick: () => {
+    title: '显示或隐藏跨步骤传递的材料与条件', onclick: () => {
       showDataEdges = !showDataEdges;
       selectedEdge = null;
       drawEdges();
@@ -1276,7 +1315,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     const toolId = nodeAgent(item)?.execution?.toolId;
     return toolId ? '工具 · ' + (toolOf(toolId)?.name ?? toolId) : item.scope === 'local' ? '画布局部' : '全局引用';
   };
-  const tilePosition = (tile, item) => { tile.style.left = item.x + 'px'; tile.style.top = item.y + 'px'; };
+  const tilePosition = (tile, item) => { tile.style.left = pos(item).x + 'px'; tile.style.top = pos(item).y + 'px'; };
   const nodeTilesMap = new Map();
 
   function updateUndoButtons() {
@@ -1350,14 +1389,14 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     }
     const rect = stage.getBoundingClientRect();
     if (!rect.width || !rect.height) { vp.x = 0; vp.y = 0; vp.zoom = 1; applyViewport(); return; }
-    const minX = Math.min(...nodes.map(n => n.x));
-    const minY = Math.min(...nodes.map(n => n.y));
-    const maxX = Math.max(...nodes.map(n => n.x + NODE_W));
-    const maxY = Math.max(...nodes.map(n => n.y + NODE_H));
+    const minX = Math.min(...nodes.map(n => pos(n).x));
+    const minY = Math.min(...nodes.map(n => pos(n).y));
+    const maxX = Math.max(...nodes.map(n => pos(n).x + NODE_W));
+    const maxY = Math.max(...nodes.map(n => pos(n).y + NODE_H));
     const pad = 64;
     const spanX = Math.max(240, maxX - minX + pad * 2);
     const spanY = Math.max(180, maxY - minY + pad * 2);
-    vp.zoom = Math.max(0.25, Math.min(1.12, Math.floor(Math.min(rect.width / spanX, (rect.height - 56) / spanY) * 100) / 100));
+    vp.zoom = Math.max(0.05, Math.min(1.12, Math.floor(Math.min(rect.width / spanX, (rect.height - 56) / spanY) * 100) / 100));
     vp.x = Math.round((rect.width - (maxX - minX) * vp.zoom) / 2 - minX * vp.zoom);
     vp.y = Math.round(((rect.height - 48) - (maxY - minY) * vp.zoom) / 2 - minY * vp.zoom);
     applyViewport();
@@ -1381,7 +1420,6 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     const outgoing = new Map(nodes.map(item => [item.id, []]));
     for (const edge of graph.edges) outgoing.get(edge.from)?.push(edge);
     return graph.edges.filter(edge => {
-      if (edge.require?.length) return false;
       const queue = (outgoing.get(edge.from) ?? []).filter(other => other !== edge).map(other => other.to);
       const visited = new Set(queue);
       for (const id of queue) {
@@ -1396,7 +1434,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
 
   function edgeRoute(src, dst, lane) {
-    const x1 = src.x + NODE_W, y1 = src.y + PORT_Y, x2 = dst.x, y2 = dst.y + PORT_Y;
+    const x1 = pos(src).x + NODE_W, y1 = pos(src).y + PORT_Y, x2 = pos(dst).x, y2 = pos(dst).y + PORT_Y;
     const midX = Math.round((x1 + x2) / 2);
     if (lane === undefined || x2 - x1 < 48) {
       return { d: bezierPath(x1, y1, x2, y2), x: midX, y: Math.round((y1 + y2) / 2) };
@@ -1405,14 +1443,14 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
 
   function drawEdges() {
-    const maxW = Math.max(1200, ...nodes.map(n => n.x + NODE_W + 240));
-    const maxH = Math.max(760, ...nodes.map(n => n.y + NODE_H + 240));
+    const maxW = Math.max(1200, ...nodes.map(n => pos(n).x + NODE_W + 240));
+    const maxH = Math.max(760, ...nodes.map(n => pos(n).y + NODE_H + 240));
     const byNode = new Map(nodes.map(n => [n.id, n]));
     const controls = [];
     const supplemental = supplementalEdges();
     const lanes = new Map(supplemental.map((edge, index) => [edge, index]));
-    const topLane = Math.min(...nodes.map(n => n.y)) - 32;
-    const bottomLane = Math.max(...nodes.map(n => n.y + NODE_H)) + 64;
+    const topLane = Math.min(...nodes.map(n => pos(n).y)) - 32;
+    const bottomLane = Math.max(...nodes.map(n => pos(n).y + NODE_H)) + 64;
     dataEdgesBtn.hidden = supplemental.length === 0;
     dataEdgesBtn.setAttribute('aria-pressed', String(showDataEdges && supplemental.length > 0));
     dataEdgesBtn.classList.toggle('is-active', showDataEdges && supplemental.length > 0);
@@ -1495,7 +1533,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         const src = byNode.get(connecting.fromId);
         if (src) {
           parts.push(svgEl('path', {
-            d: bezierPath(src.x + NODE_W, src.y + PORT_Y, connecting.x, connecting.y),
+            d: bezierPath(pos(src).x + NODE_W, pos(src).y + PORT_Y, connecting.x, connecting.y),
             class: 'wf-edge-preview' + (connecting.targetId ? ' is-snapped' : '')
           }));
         }
@@ -1509,15 +1547,15 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     minimap.hidden = !showMinimap || !nodes.length;
     if (minimap.hidden) { minimapCanvas.replaceChildren(); return; }
     const mapW = 160, mapH = 98;
-    const minX = Math.min(0, ...nodes.map(n => n.x)) - 48;
-    const minY = Math.min(0, ...nodes.map(n => n.y)) - 48;
-    const maxX = Math.max(900, ...nodes.map(n => n.x + NODE_W)) + 48;
-    const maxY = Math.max(540, ...nodes.map(n => n.y + NODE_H)) + 48;
+    const minX = Math.min(0, ...nodes.map(n => pos(n).x)) - 48;
+    const minY = Math.min(0, ...nodes.map(n => pos(n).y)) - 48;
+    const maxX = Math.max(900, ...nodes.map(n => pos(n).x + NODE_W)) + 48;
+    const maxY = Math.max(540, ...nodes.map(n => pos(n).y + NODE_H)) + 48;
     const scale = Math.min(mapW / Math.max(1, maxX - minX), mapH / Math.max(1, maxY - minY));
     const items = nodes.map(item => {
       const box = node('span', { class: 'wf-mm-node kind-' + nodeKindOf(item) + (item.id === selected ? ' is-selected' : '') });
-      box.style.left = Math.round((item.x - minX) * scale) + 'px';
-      box.style.top = Math.round((item.y - minY) * scale) + 'px';
+      box.style.left = Math.round((pos(item).x - minX) * scale) + 'px';
+      box.style.top = Math.round((pos(item).y - minY) * scale) + 'px';
       box.style.width = Math.max(11, Math.round(NODE_W * scale)) + 'px';
       box.style.height = Math.max(6, Math.round(NODE_H * scale)) + 'px';
       return box;
@@ -1540,10 +1578,10 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     event?.stopPropagation?.();
     const mRect = minimapCanvas.getBoundingClientRect();
     const sRect = stage.getBoundingClientRect();
-    const minX = Math.min(0, ...nodes.map(n => n.x)) - 48;
-    const minY = Math.min(0, ...nodes.map(n => n.y)) - 48;
-    const maxX = Math.max(900, ...nodes.map(n => n.x + NODE_W)) + 48;
-    const maxY = Math.max(540, ...nodes.map(n => n.y + NODE_H)) + 48;
+    const minX = Math.min(0, ...nodes.map(n => pos(n).x)) - 48;
+    const minY = Math.min(0, ...nodes.map(n => pos(n).y)) - 48;
+    const maxX = Math.max(900, ...nodes.map(n => pos(n).x + NODE_W)) + 48;
+    const maxY = Math.max(540, ...nodes.map(n => pos(n).y + NODE_H)) + 48;
     const scale = Math.min(160 / Math.max(1, maxX - minX), 98 / Math.max(1, maxY - minY));
     const wx = minX + (event.clientX - mRect.left) / scale;
     const wy = minY + (event.clientY - mRect.top) / scale;
@@ -1557,7 +1595,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     let best = null, bestDist = 34;
     for (const candidate of nodes) {
       if (candidate.id === connecting.fromId) continue;
-      const dist = Math.hypot(worldX - candidate.x, worldY - (candidate.y + PORT_Y));
+      const dist = Math.hypot(worldX - pos(candidate).x, worldY - (pos(candidate).y + PORT_Y));
       if (dist < bestDist) { bestDist = dist; best = candidate; }
     }
     for (const tile of nodeTilesMap.values()) {
@@ -1572,8 +1610,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       portEl?.classList?.toggle?.(invalid ? 'is-invalid-target' : 'is-valid-target', true);
       if (!invalid) {
         connecting.targetId = best.id;
-        connecting.x = best.x;
-        connecting.y = best.y + PORT_Y;
+        connecting.x = pos(best).x;
+        connecting.y = pos(best).y + PORT_Y;
         return;
       }
     }
@@ -1634,50 +1672,18 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     search.focus?.();
   }
 
-  function autoLayout() {
-    if (!nodes.length) return;
-    pushSnapshot();
-    const inDeg = new Map(nodes.map(n => [n.id, 0]));
-    const out = new Map(nodes.map(n => [n.id, []]));
-    for (const e of graph.edges) {
-      if (inDeg.has(e.to) && out.has(e.from)) {
-        inDeg.set(e.to, inDeg.get(e.to) + 1);
-        out.get(e.from).push(e.to);
-      }
-    }
-    const layer = new Map();
-    const queue = nodes.filter(n => inDeg.get(n.id) === 0).map(n => n.id);
-    queue.forEach(id => layer.set(id, 0));
-    while (queue.length) {
-      const id = queue.shift();
-      const lvl = layer.get(id) ?? 0;
-      for (const next of out.get(id) ?? []) {
-        layer.set(next, Math.max(layer.get(next) ?? 0, lvl + 1));
-        inDeg.set(next, inDeg.get(next) - 1);
-        if (inDeg.get(next) === 0) queue.push(next);
-      }
-    }
-    const columns = new Map();
-    for (const n of nodes) {
-      const col = layer.get(n.id) ?? 0;
-      const list = columns.get(col) ?? [];
-      list.push(n);
-      columns.set(col, list);
-    }
-    const maxRows = Math.max(1, ...[...columns.values()].map(list => list.length));
-    const totalH = maxRows * 144;
-    for (const [col, list] of columns.entries()) {
-      const colH = list.length * 144;
-      const offsetY = Math.max(36, Math.round((totalH - colH) / 2) + 36);
-      list.forEach((item, idx) => {
-        item.x = 48 + col * 316;
-        item.y = offsetY + idx * 144;
-      });
-    }
-    markDirty();
-    renderGraph();
+  function toggleLayout() {
+    sequenceView = !sequenceView; selectedEdge = null;
+    renderGraph(); frameSequence();
+  }
+  function frameSequence() {
     fitView();
-    notify('已按上下游依赖自动排版');
+    if (sequenceView && vp.zoom < 0.8) {
+      vp.zoom = 0.8; vp.x = 8;
+      const rect = stage.getBoundingClientRect();
+      const height = Math.max(...nodes.map(n => pos(n).y + NODE_H));
+      vp.y = Math.max(8, Math.round((rect.height - 50 - height * vp.zoom) / 2)); applyViewport();
+    }
   }
 
   function applyTemplate(kind) {
@@ -1774,7 +1780,17 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     renderGraph();
     cards.querySelector('[data-graph-id="' + item.id + '"]')?.focus();
     openWorkflowNodeThread(savedNodes.has(item.id) ? workflow : null, item, () => nodeAgent(item),
-      () => buildNodeEditor(item), editing);
+      () => buildNodeEditor(item), editing, () => {
+        const edges = graph.edges.filter(e => e.to === item.id);
+        if (!edges.length) return null;
+        return node('details', {class:'wf-dependencies', open:true}, node('summary', {}, '输入来源与运行条件'),
+          ...edges.map(edge => {
+            const parent = nodes.find(n => n.id === edge.from);
+            const parts = (edge.bindings ?? [{output:'output'}]).map(b => (b.output === 'output' ? '完整结果' : b.output) + (b.input ? ' → ' + b.input : ''));
+            for (const rule of edge.require ?? []) parts.push(rule.equals === undefined ? '要求 ' + rule.field + ' 有值' : '要求 ' + rule.field + ' = ' + rule.equals);
+            return node('p',{}, node('strong',{},nodeName(parent)), ' · ' + (parts.join('，') || '等待此步完成'));
+          }));
+      });
   }
 
   // Left Visual Asset Palette (ZERO <select> elements inside .graph-workspace!)
@@ -1848,9 +1864,10 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       outlineList.replaceChildren(text('画布上还没有节点。从左侧拖入或点击模板开始。', 'muted'));
       return;
     }
-    outlineList.replaceChildren(...nodes.map((item, idx) => {
+    const ordered = sequenceView ? [...nodes].sort((a,b) => pos(a).x-pos(b).x || pos(a).y-pos(b).y) : nodes;
+    outlineList.replaceChildren(...ordered.map((item, idx) => {
       const stageInfo = nodeRunStates.get(item.id);
-      const st = stageInfo?.state ?? '';
+      const st = stageInfo?.stop && stageInfo.state === 'finished' ? 'stopped' : stageInfo?.state ?? '';
       const inCount = graph.edges.filter(e => e.to === item.id).length;
       const outCount = graph.edges.filter(e => e.from === item.id).length;
       return node('button', {
@@ -1862,8 +1879,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
           selected = item.id;
           if (typeof stage.getBoundingClientRect === 'function') {
             const rect = stage.getBoundingClientRect();
-            vp.x = Math.round(rect.width / 2 - (item.x + NODE_W / 2) * vp.zoom);
-            vp.y = Math.round(rect.height / 2 - (item.y + NODE_H / 2) * vp.zoom);
+            vp.x = Math.round(rect.width / 2 - (pos(item).x + NODE_W / 2) * vp.zoom);
+            vp.y = Math.round(rect.height / 2 - (pos(item).y + NODE_H / 2) * vp.zoom);
             applyViewport();
           }
           renderGraph();
@@ -1872,7 +1889,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       },
       node('span', { class: 'wf-outline-dot kind-' + nodeKindOf(item), 'aria-hidden': 'true' }),
       node('span', { class: 'wf-outline-name' }, (idx + 1) + '. ' + nodeName(item)),
-      node('span', { class: 'wf-outline-io' }, inCount + '→' + outCount));
+      node('span', { class: 'wf-outline-io' }, sequenceView ? (stageInfo?.state ? nodeOutcome(stageInfo) : '') : inCount + '→' + outCount));
     }));
   }
 
@@ -1910,10 +1927,16 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
 
   function renderGraph() {
+    form.classList.toggle('is-sequence', sequenceView);
+    NODE_W = sequenceView ? 184 : 240;
+    const extra = new Set(supplementalEdges());
+    positions = sequenceView ? sequencePositions(nodes, graph.edges.filter(e => !extra.has(e))) : new Map();
+    layoutBtn.textContent = sequenceView ? '自由布局' : '顺序视图';
+    layoutBtn.title = sequenceView ? '切到自由布局，显示节点库并编辑位置' : '按步骤顺序查看工作流';
     const source = nodes.find(item => item.id === connectFrom);
     linkBanner.hidden = !source;
     if (source) linkHint.textContent = '从「' + nodeName(source) + '」连线，点击目标节点完成连接';
-    nodeMetaBadge.textContent = nodes.length + ' 节点 · ' + graph.edges.length + ' 连线';
+    nodeMetaBadge.textContent = (sequenceView ? '顺序视图 · ' : '自由布局 · ') + nodes.length + ' 节点 · ' + (graph.edges.length - extra.size) + ' 主线' + (extra.size ? ' · ' + extra.size + ' 跨步引用' : '');
     addNode.disabled = nodes.length >= 20;
     statusElements.clear();
     durationElements.clear();
@@ -1921,7 +1944,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     cards.replaceChildren(...nodes.map(item => {
       const refAgent = nodeAgent(item);
       const kind = nodeKindOf(item);
-      const cliLabel = { agy: 'AGY', dsh: 'DSH', codex: 'Codex', codebuddy: 'CodeBuddy', claude: 'Claude' }[refAgent?.cli] ?? '';
+      const cliLabel = { agy: 'AGY', dsh: 'DSH', codex: 'Codex', codebuddy: 'CodeBuddy', claude: 'Claude', zcode: 'ZCode' }[refAgent?.cli] ?? '';
       const subMeta = [cliLabel, refAgent?.model].filter(Boolean).join(' · ');
       const previewText = item.instructions || refAgent?.execution?.task || refAgent?.description || '';
       const runState = nodeRunStates.get(item.id)?.state ?? '';
@@ -1930,7 +1953,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         'data-node-kind': kind,
         'data-run-state': runState,
         onpointerdown: event => {
-          if (event.button !== 0) return;
+          if (sequenceView || event.button !== 0) return;
           if (event.target?.closest?.('.wf-port, .wf-quick-add, .wf-node-del, .wf-node-dup')) return;
           event?.stopPropagation?.();
           closeQuickMenu();
@@ -1952,10 +1975,10 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         }
       });
       nodeTilesMap.set(item.id, tile);
-      const handle = node('button', { type: 'button', class: 'graph-handle', 'aria-label': '移动 ' + nodeName(item),
+      const handle = node('button', { type: 'button', class: 'graph-handle', hidden:sequenceView, 'aria-label': '移动 ' + nodeName(item),
         title: '拖动卡片任意位置移动，或用方向键微调', onkeydown: event => {
           const delta = { ArrowUp: [0, -20], ArrowDown: [0, 20], ArrowLeft: [-20, 0], ArrowRight: [20, 0] }[event.key];
-          if (delta) { event.preventDefault(); move(item, tile, item.x + delta[0], item.y + delta[1]); }
+          if (!sequenceView && delta) { event.preventDefault(); move(item, tile, item.x + delta[0], item.y + delta[1]); }
         } }, '⋮⋮');
       const status = node('small', { class: 'graph-node-status', hidden: true });
       const duration = node('small', { class: 'graph-node-duration', hidden: true });
@@ -1988,7 +2011,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         'aria-label': '在 ' + nodeName(item) + ' 后追加节点',
         onclick: event => {
           event?.stopPropagation?.();
-          openQuickMenu(item.x + NODE_W + 76, item.y, item.id);
+          openQuickMenu(pos(item).x + NODE_W + 76, pos(item).y, item.id);
         }
       }, '+');
       const dupBtn = node('button', {
@@ -2113,7 +2136,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
           connectNodes(conn.fromId, conn.targetId);
         } else {
           const src = nodes.find(n => n.id === conn.fromId);
-          const dist = src ? Math.hypot(conn.x - (src.x + NODE_W), conn.y - (src.y + PORT_Y)) : 0;
+          const dist = src ? Math.hypot(conn.x - (pos(src).x + NODE_W), conn.y - (pos(src).y + PORT_Y)) : 0;
           drawEdges();
           if (dist > 36) openQuickMenu(Math.max(16, conn.x), Math.max(16, conn.y - PORT_Y), conn.fromId);
         }
@@ -2213,7 +2236,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       node('label', { class: 'graph-share' }, optional, '可选步骤。失败时继续其他分支'),
       incoming.length > 0 && node('h4', {}, '上游输入'), ...incoming.map((edge, index) => {
         const parent = nodes.find(other => other.id === edge.from);
-        const remove = linkButton('移除连线', () => { pushSnapshot(); graph.edges = graph.edges.filter(link => link !== edge); markDirty(); drawEdges(); renderOutline(); updateFields(); });
+        const remove = linkButton('移除连线', () => { pushSnapshot(); graph.edges = graph.edges.filter(link => link !== edge); markDirty(); renderGraph(); updateFields(); });
         const header = flex(node('strong', {}, nodeName(parent)), remove);
         if (!studioData().agentNodeExecution) return header;
         const required = nodeAgent(item)?.execution?.inputs ?? [];
@@ -2279,8 +2302,10 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     if (tile) tile.setAttribute('data-run-state', state ?? '');
     if (element) {
       element.hidden = !state;
-      element.textContent = state ? workflowNodeState(state) : '';
-      element.setAttribute('data-state', state ?? '');
+      element.textContent = state ? nodeOutcome(typeof stageInfo === 'string' ? {state} : stageInfo) : '';
+      if (tile && stageInfo?.stop && state === 'finished') tile.setAttribute('data-run-state', 'stopped');
+      element.title = stageInfo?.stop || state === 'skipped' ? String(stageInfo?.output || '').split('\n')[0] : '';
+      element.setAttribute('data-state', stageInfo?.stop && state === 'finished' ? 'stopped' : state ?? '');
     }
     if (duration) {
       const label = stepDurationLabel(typeof stageInfo === 'string' ? { state: stageInfo } : stageInfo);
@@ -2306,7 +2331,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         if (!current()) return;
         const snapshot = detail ?? latest;
         const total = runDurationLabel(snapshot, stages);
-        runStatus.textContent = snapshot.label + ' · ' + workflowRunLabel(snapshot.state) + (total ? ' · ' + total : '');
+        const unmetReview = stages.find(st => st.state === 'finished' && st.stop && /^质量未达标/.test(st.output || ''));
+        runStatus.title = unmetReview ? String(unmetReview.output).split('\n')[0] : '';
+        runStatus.textContent = snapshot.label + ' · ' + (unmetReview ? '复核未通过' : workflowRunLabel(snapshot.state)) + (total ? ' · ' + total : '');
         nodeRunStates.clear(); stages.forEach(st => nodeRunStates.set(st.id, st));
         statusElements.forEach((_, id) => showNodeStatus(id));
         drawEdges();
@@ -2443,13 +2470,15 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     }
   }, '关闭');
 
+  const layoutBtn = node('button', { type:'button', class:'wf-dock-btn', onclick:toggleLayout,
+    title:'切换按顺序阅读和原有自由布局' }, '顺序视图');
   const dock = node('div', { class: 'wf-dock', 'aria-label': '画布控制栏' },
     node('button', { type: 'button', class: 'wf-dock-btn', title: '缩小画布', onclick: () => setZoom(vp.zoom - 0.15) }, '−'),
     node('button', { type: 'button', class: 'wf-dock-btn', title: '重置 100%', onclick: () => setZoom(1) }, zoomLabel),
     node('button', { type: 'button', class: 'wf-dock-btn', title: '放大画布', onclick: () => setZoom(vp.zoom + 0.15) }, '+'),
     node('span', { class: 'wf-dock-sep', 'aria-hidden': 'true' }),
-    node('button', { type: 'button', class: 'wf-dock-btn', title: '自适应居中', onclick: fitView }, '居中'),
-    node('button', { type: 'button', class: 'wf-dock-btn is-accent', title: '按上下游依赖自动整齐排版', onclick: autoLayout }, '自动排版'),
+    node('button', { type: 'button', class: 'wf-dock-btn', title: '缩放以查看整个工作流', onclick: fitView }, '全览'),
+    layoutBtn,
     node('span', { class: 'wf-dock-sep', 'aria-hidden': 'true' }),
     undoBtn, redoBtn, dataEdgesBtn, minimapBtn);
 
@@ -2509,7 +2538,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   if (!workflowDialog.open) workflowDialog.showModal();
   renderGraph(); updateRunButton();
   if (typeof globalThis.requestAnimationFrame === 'function') {
-    globalThis.requestAnimationFrame(() => { if (nodes.length) fitView(); else applyViewport(); });
+    globalThis.requestAnimationFrame(() => { if (nodes.length) frameSequence(); else applyViewport(); });
   } else {
     applyViewport();
   }
@@ -2946,7 +2975,7 @@ async function workflowNodePage(id, nodeId, cursor, existing) {
   return { entries: entries.filter(Boolean), next: from + page.length < runs.length ? page.at(-1).id : null };
 }
 
-function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing = false) {
+function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing = false, inputsSummary) {
   const entries = new Map();
   const thread = node('div', { id: 'workflow-node-thread', class: 'bot-chat-thread workflow-node-exchange', role: 'log',
     'aria-label': '节点运行历史' }, text(workflow ? '正在读取历史…' : '保存并运行工作流后，这里会显示本节点的输入和输出。'));
@@ -2963,7 +2992,7 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
     const top = thread.scrollTop;
     lastView = next;
     thread.replaceChildren(...(ordered.length ? ordered.map(entry => node('article', { class: 'workflow-node-entry' },
-      node('header', {}, node('strong', {}, entry.label), stateBadge(workflowNodeState(entry.node.state), entry.node.state),
+      node('header', {}, node('strong', {}, entry.label), stateBadge(nodeOutcome(entry.node), entry.node.stop && entry.node.state === 'finished' ? 'nothing' : entry.node.state),
         node('time', { datetime: entry.at }, date(entry.at)),
         node('span', { class: 'muted run-duration' }, stepDurationLabel(entry.node) || '—')),
       workflowNodeExchange(entry.node, async () => {
@@ -2998,9 +3027,9 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
   const globalChat = workflow && item.scope !== 'local' && button('打开 Agent 会话', () => {
     const agent = getAgent();
     if (!agent) { showDialogError('请先选择引用的全局 Agent。'); return; }
-    openAgentConversation(agent, undefined, () => openWorkflowNodeThread(workflow, item, getAgent, buildEditor));
+    openAgentConversation(agent, undefined, () => openWorkflowNodeThread(workflow, item, getAgent, buildEditor, false, inputsSummary));
   });
-  openBotWorkspace(title, node('section', { class: 'bot-chat' }, globalChat && node('div', { class: 'actions' }, globalChat), thread, notice, olderRow),
+  openBotWorkspace(title, node('section', { class: 'bot-chat' }, inputsSummary?.(), globalChat && node('div', { class: 'actions' }, globalChat), thread, notice, olderRow),
     buildEditor, { scope: '节点', editing });
   if (workflow) void load();
 }
@@ -4376,7 +4405,7 @@ function guidePage() {
 
     panel('四步快速上手',
       node('div', { class: 'guide-steps' },
-        stepCard('01', '确认执行 CLI', '前往「CLI 设置」检查本机的 Codex、Antigravity、DSH、CodeBuddy 和 Claude Code。填写启动文件所在的目录可手动指定路径。', '#cli', '打开 CLI 设置'),
+        stepCard('01', '确认执行 CLI', '前往「CLI 设置」检查本机的 Codex、Antigravity、DSH、CodeBuddy、Claude Code 和 ZCode。填写启动文件所在的目录可手动指定路径。', '#cli', '打开 CLI 设置'),
         stepCard('02', '用 Egg Bot 或手动建 Bot', '在「工作室」打开 Egg Bot，直接描述想要的结果（如定时汇总、多步内容流程），它会查已有 Bot、工具和本机技能后自动生成；也可右上角「新建 Bot」手动创建。', '#overview', '前往工作室'),
         stepCard('03', '画布编排与字段连线', '点工作流卡片进入画布，点「添加节点」创建局部 Agent、引用全局 Agent 或添加工具节点；拖出连线绑定完整产物或工具输入/输出字段，点顶部「运行」直接执行。', '#overview', '管理工作流'),
         stepCard('04', '插件扩展与定时自动化', '在「插件」页通过本机 plugin.json 预览权限后登记工具插件；在「自动化」或 Bot 定时规则中配置北京时间 Cron / 事件触发与人工答复卡片。', '#plugins', '查看插件管理'))),
@@ -4396,6 +4425,7 @@ function guidePage() {
         engineRow('Antigravity (AGY)', '使用 Google Antigravity 订阅账号，自动发现订阅内可用模型（Gemini / Claude 等），支持原生多轮续会话（--conversation）与只读模式，无需额外配置 API Key。', 'Google 订阅'),
         engineRow('DSH CLI', '支持 DeepSeek Harness 命令行执行与日志采集；通过 DSH_HOME 指定数据目录（默认 ~/.dsh）。若 Egg Bot 返回格式异常，服务端会自动纠偏重试一次。', 'DeepSeek'),
         engineRow('CodeBuddy 和 Claude Code', '可以选择本机已登录的 CLI 运行 Agent、画布节点和定时任务，支持继续原 CLI 会话。', '本机 CLI'),
+        engineRow('ZCode（智谱）', '使用本机已登录的 ZCode CLI 运行 Agent、画布节点和定时任务，可继续原 CLI 会话。桌面版安装目录或 PATH 均可发现启动文件；模型按「模型$推理档位」选择，留空为 GLM-5.4 的最高档 max。CLI 需在本机终端单独运行 zcode login 授权，桌面版的登录不通用。', '智谱 GLM'),
         engineRow('会话自动容错', '旧会话无法续接时，工作台可用最近 5 轮已完成的问答开启新会话。', '连续对话'))),
 
     panel('常用配置与常见问题（FAQ）',
@@ -4468,7 +4498,7 @@ function openCommandPalette() {
     { group: '页面导航', title: '下发记录', sub: '查看规划与通知回执状态', badge: '#dispatch', run: () => { location.hash = '#dispatch'; } },
     { group: '页面导航', title: '插件管理', sub: '预览权限、登记本机 plugin.json 与查看调用日志', badge: '#plugins', run: () => { location.hash = '#plugins'; } },
     { group: '页面导航', title: '工作目录', sub: '管理已登记的本机项目目录', badge: '#directories', run: () => { location.hash = '#directories'; } },
-    { group: '页面导航', title: 'CLI 设置', sub: '检查 Codex / Antigravity / DSH 引擎状态', badge: '#cli', run: () => { location.hash = '#cli'; } },
+    { group: '页面导航', title: 'CLI 设置', sub: '检查 Codex / Antigravity / DSH / ZCode 引擎状态', badge: '#cli', run: () => { location.hash = '#cli'; } },
     { group: '页面导航', title: '使用指南', sub: '快速上手、字段契约、质量门与快捷键', badge: '#guide', run: () => { location.hash = '#guide'; } },
     ...model.desk.projects.slice(0, 12).map(project => ({
       group: '工作目录',
