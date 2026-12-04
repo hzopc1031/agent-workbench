@@ -1136,8 +1136,9 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
   await mkdir(nativeLog, { recursive: true });
   const longOutput = '定时节点输出'.repeat(4000);
   await writeFile(path.join(nativeLog, 'stderr-1.log'), [
-    ...[{ id: 'start', name: '起点', state: 'running', input: '定时真实输入', output: '' },
-      { id: 'start', name: '起点', state: 'finished', output: longOutput }].map(item => workflowEventPrefix + JSON.stringify(item)),
+    ...[{ id: 'start', name: '起点', state: 'running', input: '定时真实输入', output: '', startedAt: at },
+      { id: 'start', name: '起点', state: 'finished', output: longOutput, startedAt: at,
+        finishedAt: '2026-11-30T12:02:10.000Z' }].map(item => workflowEventPrefix + JSON.stringify(item)),
     ...Array(70).fill('其余诊断行'.repeat(8200)),
   ].join('\n'));
   await writeFile(path.join(nativeLog, 'stdout-1.log'), '定时轮次汇总');
@@ -1150,6 +1151,8 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
   const captured = (await after(endpoint + 'autoloop/54')).data.nodes[0];
   assert.equal(captured.output, longOutput);
   assert.equal(captured.input, '定时真实输入');
+  assert.equal(captured.startedAt, at);
+  assert.equal(captured.finishedAt, '2026-11-30T12:02:10.000Z');
   assert.equal((await after(historyEndpoint)).data.runs.length, 3);
   const nodeEndpoint = '/api/studio/workflow-node-history?' + new URLSearchParams({ id: legacy.id, node: 'start' });
   const history = (await after(nodeEndpoint)).data;

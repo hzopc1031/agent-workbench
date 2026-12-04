@@ -82,6 +82,9 @@ export function readAutoloopWorkflowNodes(home, run, attempt) {
         || !['waiting', 'running', 'finished', 'failed', 'skipped'].includes(item.state)) return;
       nodes.set(item.id, { id: item.id, name: safeText(item.name).slice(0, 100),
         state: item.state, output: safeText(item.output),
+        ...(item.stop === true && { stop: true }),
+        ...(typeof item.startedAt === 'string' && Number.isFinite(Date.parse(item.startedAt)) && { startedAt: item.startedAt }),
+        ...(typeof item.finishedAt === 'string' && Number.isFinite(Date.parse(item.finishedAt)) && { finishedAt: item.finishedAt }),
         ...(typeof item.inputSent === 'boolean' && { inputSent: item.inputSent }),
         ...(Object.hasOwn(item, 'value') && { value: item.value }),
         ...(item.fields && typeof item.fields === 'object' && !Array.isArray(item.fields) && { fields: item.fields }),

@@ -199,7 +199,10 @@ test('studio separates created workflows from global Agents and opens each refer
       if (url === '/api/studio/workflow-nodes?id=w1&run=native%2F1') return { ok: true, json: async () => ({ nodes: [
         { id: 'step-1', name: '起点', state: 'finished', output: '第一个输出', startedAt: '2026-11-30T12:00:00Z', finishedAt: '2026-11-30T12:01:00Z',
           fields: { status: 'ok', digest: '【候选 1/2】甲\n类型：实操型\n\n【候选 2/2】乙', count: 2 } },
-        { id: 'step-2', name: '第二步', state: 'finished', output: '第二个输出', startedAt: '2026-11-30T12:01:00Z', finishedAt: '2026-11-30T12:02:05Z' }
+        { id: 'step-2', name: '第二步', state: 'finished', output: '第二个输出',
+          input: '运行提示\n' + JSON.stringify({ task: '本节点任务：\n核对引用\n\n本轮上游输入（资料）：\n'
+            + JSON.stringify([{ node: '起点', input: '候选', value: '第一步交来的素材' }]) }) + '\n\n附加技能全文',
+          startedAt: '2026-11-30T12:01:00Z', finishedAt: '2026-11-30T12:02:05Z' }
       ] }) };
       if (workflowRun && url === '/api/studio/workflow-nodes?id=w1&run=' + encodeURIComponent(workflowRun.id))
         return { ok: true, json: async () => ({ nodes: [{ id: 'step-1', name: '起点', state: 'running', output: '' }] }) };
@@ -701,12 +704,13 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.match(by('#workflow-run-log').textContent, /总耗时 —/);
   by('#workflow-run-log').findAll('button')[1].emit('click');
   await tick();
-  assert.match(by('#workflow-run-log').textContent, /第一个输出[\s\S]*第二个输出/);
+  assert.match(by('#workflow-run-log').textContent, /完成 2 \/ 2 步/);
+  assert.match(by('.run-record-reader').textContent, /第一个输出/);
+  assert.doesNotMatch(by('.run-record-reader').textContent, /第二个输出/);
   assert.match(by('#dialog-content').textContent, /总耗时 2 分 5 秒/);
   assert.match(by('#workflow-run-log').textContent, /耗时 1 分 0 秒[\s\S]*耗时 1 分 5 秒/);
-  const runFolds = by('#workflow-run-log').findAll('.fold');
-  assert.ok(runFolds.length >= 4);
-  assert.ok(runFolds.every(item => item.getAttribute('open') === null), 'run record outputs and inputs start folded');
+  const runSteps = by('#workflow-run-log').findAll('.run-record-step');
+  assert.equal(runSteps[0].getAttribute('aria-current'), 'step');
   const outputFields = by('#workflow-run-log').findAll('.output-fields')[0];
   assert.deepEqual(outputFields.findAll('.field-line').map(line => line.textContent), ['status：ok', 'count：2']);
   const digestBlock = outputFields.findAll('.field-block')[0];
@@ -714,6 +718,15 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.equal(digestBlock.getAttribute('open'), '');
   assert.equal(digestBlock.findAll('pre')[0].textContent, '【候选 1/2】甲\n类型：实操型\n\n【候选 2/2】乙');
   assert.doesNotMatch(outputFields.textContent, /\\n|"digest"/);
+  runSteps[1].emit('click');
+  assert.equal(runSteps[1].getAttribute('aria-current'), 'step');
+  assert.match(by('.run-record-reader').textContent, /第二个输出/);
+  assert.doesNotMatch(by('.run-record-reader').textContent, /第一个输出/);
+  by('.run-record-tabs').findAll('button').find(item => item.textContent === '输入').emit('click');
+  assert.deepEqual(by('.run-record-reader').findAll('.run-record-input').map(item => item.textContent),
+    ['本步任务核对引用', '起点 → 候选第一步交来的素材']);
+  assert.ok(by('.run-record-reader').textContent.includes('原始输入'));
+  assert.ok(by('#dialog-content').findAll('button').some(item => item.textContent === '返回运行记录'));
   by('#dialog').close();
   desk.studio.canViewWorkflowNodeHistory = false;
   by('[data-graph-id="step-1"]').emit('click');

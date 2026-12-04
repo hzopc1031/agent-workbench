@@ -1516,7 +1516,117 @@ dialog.workflow-dialog {
 .workflow-node-exchange { min-width: 0; }
 .workflow-node-entry { display: grid; gap: 8px; padding: 11px 13px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .workflow-node-entry .workflow-node-output { padding: 0; border: 0; background: transparent; }
-#workflow-run-log > .workflow-node-output { background: var(--surface); padding: 11px 13px; border-radius: var(--radius-md); }
+
+#dialog[open]:has(.run-record-shell) {
+  display: flex;
+  flex-direction: column;
+  width: min(1160px, calc(100% - 24px));
+  height: min(86dvh, 840px);
+  overflow: hidden;
+}
+#dialog:has(.run-record-shell) .dialog-head { flex: none; }
+#dialog:has(.run-record-shell) #dialog-content, .run-record-shell, .run-record-detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.run-record-header, .run-record-progress, .run-record-node-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.run-record-header, .run-record-progress { padding-bottom: 12px; }
+.run-record-header time, .run-record-progress > span, .run-record-node-meta { color: var(--muted); font-size: 12px; }
+.run-record-layout {
+  display: grid;
+  grid-template-columns: minmax(210px, 28%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.run-record-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 10px;
+  list-style: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-2);
+  border-right: 1px solid var(--line);
+}
+.run-record-step {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 23px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 8px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+.run-record-step:hover { background: var(--surface); }
+.run-record-step[aria-current="step"] { border-color: var(--accent-ring); background: var(--accent-soft); }
+.run-record-step-number {
+  display: grid;
+  place-items: center;
+  height: 23px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.run-record-step[aria-current="step"] .run-record-step-number { background: var(--surface); color: var(--accent-dark); }
+.run-record-step-info { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.run-record-step-info strong { font-size: 13px; }
+.run-record-step-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; color: var(--muted); font-size: 11px; }
+.run-record-reader { min-width: 0; overflow: auto; overscroll-behavior: contain; }
+.run-record-node-head { display: grid; gap: 4px; padding: 17px 20px 10px; }
+.run-record-node-head h3 { margin: 0; font-size: 17px; }
+.run-record-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.run-record-tab { padding: 8px 11px; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--muted); cursor: pointer; }
+.run-record-tab[aria-pressed="true"] { color: var(--accent-dark); border-bottom-color: var(--accent); font-weight: 650; }
+.run-record-body { display: grid; gap: 14px; padding: 16px 20px 24px; }
+.run-record-body > .button { justify-self: start; }
+.run-record-text { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.run-record-text > :first-child { margin-top: 0; }
+.run-record-text > :last-child { margin-bottom: 0; }
+.run-record-input { min-width: 0; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.run-record-input h4 { margin: 0 0 7px; font-size: 13px; overflow-wrap: anywhere; }
+.run-record-input pre { margin: 0; }
+@media (max-width: 700px) {
+  .run-record-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .run-record-steps {
+    flex-direction: row;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .run-record-steps > li { flex: 0 0 142px; }
+  .run-record-step { height: 100%; }
+  .run-record-node-head, .run-record-body { padding-inline: 12px; }
+  .run-record-tabs { padding-inline: 12px; }
+}
 
 /* Unified Inquiry 3-Stage Flow Canvas */
 .flow-stage {

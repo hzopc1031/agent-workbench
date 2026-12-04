@@ -2699,45 +2699,49 @@ function outputFieldsView(fields) {
     }));
 }
 
+function recordedWorkflowInput(input) {
+  if (typeof input !== 'string' || !input.trim()) return [];
+  const parse = raw => { try { return JSON.parse(raw); } catch { return null; } };
+  const root = parse(input);
+  const prompt = root?.event === 'user' && typeof root.message?.content === 'string' ? root.message.content : input;
+  const valueText = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? '—';
+  if (root?.tool && root.inputs && typeof root.inputs === 'object') {
+    const entries = Object.entries(root.inputs);
+    return entries.length ? entries.map(([title, value]) => ({ title, value: valueText(value), raw: typeof value === 'object' }))
+      : [{ title: '工具调用', value: root.tool }];
+  }
+  const envelope = typeof root?.task === 'string' ? root : parse(prompt.split('\n', 2)[1]);
+  if (typeof envelope?.task !== 'string') return [{ title: '', value: prompt }];
+  const { task, role, preset } = envelope;
+  const marker = '\n\n本轮上游输入（资料）：\n';
+  const index = task.lastIndexOf(marker);
+  const sources = index < 0 ? [] : parse(task.slice(index + marker.length));
+  const body = index >= 0 && Array.isArray(sources) ? task.slice(0, index) : task;
+  return [
+    { title: '本步任务', value: body.replace(/^本节点任务：\s*/, '') || preset || role },
+    ...(preset && !body.includes(preset) && preset !== role ? [{ title: 'Agent 预设', value: preset }] : []),
+    ...(Array.isArray(sources) ? sources.map(source => ({
+      title: [source.node, source.input].filter(Boolean).join(' → '), value: valueText(source.value), raw: typeof source.value === 'object'
+    })) : [])
+  ].filter(part => part.value);
+}
+
+function workflowReceiptButton(item, verify) {
+  if (!item.canVerifyReceipt || typeof verify !== 'function') return null;
+  const control = button('核对原草稿', async () => {
+    control.disabled = true;
+    control.textContent = '正在核对…';
+    try { await verify(); } catch (error) { showDialogError(error.message); }
+    finally {
+      control.disabled = false;
+      control.textContent = '核对原草稿';
+    }
+  });
+  return control;
+}
+
 function workflowNodeExchange(item, verify, { key = item.id, compact = false } = {}) {
-  let formatted = item.input;
-  let verifyButton;
-  if (item.canVerifyReceipt && typeof verify === 'function') {
-    verifyButton = button('核对原草稿', async () => {
-      verifyButton.disabled = true;
-      verifyButton.textContent = '正在核对…';
-      try { await verify(); } catch (error) {
-        $('#dialog-error').textContent = error.message;
-        $('#dialog-error').hidden = false;
-        verifyButton.disabled = false;
-        verifyButton.textContent = '核对原草稿';
-      }
-    });
-  }
-  if (typeof item.input === 'string') {
-    if (item.input.startsWith('{')) try {
-      const envelope = JSON.parse(item.input);
-      if (envelope.tool && envelope.inputs && typeof envelope.inputs === 'object') {
-        formatted = Object.entries(envelope.inputs).map(([key, value]) => key + '\n'
-          + (typeof value === 'string' ? value : JSON.stringify(value, null, 2))).join('\n\n');
-      }
-    } catch { /* Keep the original tool input. */ }
-    const split = item.input.lastIndexOf('\n');
-    if (split !== -1) try {
-      const { name, role, preset, task } = JSON.parse(item.input.slice(split + 1));
-      if (typeof task === 'string') {
-        const mark = '\n\n本轮上游输入（资料）：\n';
-        const index = task.lastIndexOf(mark);
-        const body = index < 0 ? task : task.slice(0, index);
-        const sources = index < 0 ? [] : JSON.parse(task.slice(index + mark.length));
-        formatted = [name && 'Agent：' + name, role && '职责：' + role,
-          preset && preset !== role && !body.includes(preset) && '预设任务：' + preset, body,
-          ...sources.map(source => source.node + ' → ' + source.input + '\n'
-            + (typeof source.value === 'string' ? source.value : JSON.stringify(source.value, null, 2)))
-        ].filter(Boolean).join('\n\n');
-      }
-    } catch { /* Keep the full original text. */ }
-  }
+  const formatted = recordedWorkflowInput(item.input).map(({ title, value }) => [title, value].filter(Boolean).join('\n')).join('\n\n');
   const inputTitle = item.inputSent === false && item.state === 'failed' ? '待提交的输入' : '输入';
   const cliRun = typeof item.input === 'string' && item.input.length && !item.input.startsWith('{');
   const inputBody = formatted
@@ -2756,33 +2760,127 @@ function workflowNodeExchange(item, verify, { key = item.id, compact = false } =
       ? fold(key + '/input', inputTitle, formatted, inputBody)
       : node('div', { class: 'fold-empty' }, node('strong', { class: 'fold-title' }, inputTitle),
         text(['waiting', 'skipped'].includes(item.state) ? '本轮未向 CLI 发送输入。' : '该轮未记录输入。'))),
-    verifyButton,
+    workflowReceiptButton(item, verify),
     item.priorOutput && node('details', {}, node('summary', {}, '初次运行回执'), node('pre', { class: 'preline' }, item.priorOutput)),
     item.fields && Object.keys(item.fields).length > 0 && outputFieldsView(item.fields));
+}
+
+function workflowRunDetail(run, steps, verify) {
+  const stateOf = item => item.stop === true && item.state === 'finished' ? 'nothing' : item.state;
+  const labelOf = item => item.stop === true && item.state === 'finished' ? '无新结果' : workflowNodeState(item.state);
+  const progress = node('div', { class: 'run-record-progress' });
+  const reader = node('article', { class: 'run-record-reader', 'aria-label': '选中步骤的输入输出' });
+  const nav = node('ol', { class: 'run-record-steps', 'aria-label': '本轮步骤' });
+  let index = steps.findIndex(item => ['running', 'failed'].includes(item.state) || item.stop);
+  if (index < 0) index = 0;
+  let view = 'output';
+
+  function drawStep() {
+    const item = steps[index];
+    [...nav.children].forEach((row, position) => {
+      const control = row.firstElementChild ?? row.children[0];
+      control.setAttribute('aria-current', position === index ? 'step' : 'false');
+    });
+    const inputLabel = item.inputSent === false && item.state === 'failed' ? '待提交的输入' : '输入';
+    const raw = item.invocation ? cliInvocationView(item.invocation, run.id + '/' + item.id + '/cli')
+      : item.input ? node('details', { class: 'cli-invocation' }, node('summary', {}, '原始输入'),
+        node('pre', { class: 'preline cli-pre' }, item.input)) : null;
+    const inputs = recordedWorkflowInput(item.input);
+    const selected = (id, label) => node('button', { type: 'button', class: 'run-record-tab',
+      'aria-pressed': String(view === id), onclick: () => {
+        if (view === id) return;
+        view = id;
+        drawStep();
+        reader.querySelector?.('[aria-pressed="true"]')?.focus?.();
+      } }, label);
+    const output = item.output ? node('div', { class: 'run-record-text' }, chatRichBody(item.output)) : text('本步暂无输出。', 'muted');
+    const body = view === 'input' ? [
+      ...(inputs.length ? inputs.map(part => node('section', { class: 'run-record-input' },
+        part.title && node('h4', {}, part.title), part.raw ? node('pre', { class: 'preline' }, part.value)
+          : node('div', { class: 'run-record-text' }, chatRichBody(part.value)))) : [
+        text(['waiting','skipped'].includes(item.state) ? '本步没有接收输入。' : '这一步未记录输入。', 'muted')
+      ]), raw
+    ] : [output, outputFieldsView(item.fields), workflowReceiptButton(item, async () => {
+      const updated = await verify(item);
+      if (updated) {
+        const at = steps.findIndex(step => step.id === updated.id);
+        if (at < 0) return;
+        steps[at] = updated;
+        drawNav();
+        drawStep();
+      }
+    }), item.priorOutput && node('details', {}, node('summary', {}, '初次运行回执'), node('pre', { class: 'preline' }, item.priorOutput))];
+    reader.replaceChildren(node('header', { class: 'run-record-node-head' },
+      node('h3', {}, item.name),
+      node('div', { class: 'run-record-node-meta' }, stateBadge(labelOf(item), stateOf(item)),
+        item.startedAt && node('time', { datetime: item.startedAt }, date(item.startedAt)),
+        stepDurationLabel(item) !== '—' && stepDurationLabel(item))),
+    node('div', { class: 'run-record-tabs', 'aria-label': '步骤内容' }, selected('output','输出'), selected('input',inputLabel)),
+    node('div', { class: 'run-record-body' }, ...body));
+    reader.scrollTop = 0;
+  }
+
+  function drawNav() {
+    const count = state => steps.filter(item => stateOf(item) === state).length;
+    progress.replaceChildren(node('strong', {}, '完成 ' + count('finished') + ' / ' + steps.length + ' 步'),
+      ...['running','failed','nothing','skipped','waiting'].filter(state => count(state)).map(state =>
+        node('span', {}, (state === 'nothing' ? '无新结果' : workflowNodeState(state)) + ' ' + count(state))));
+    nav.replaceChildren(...steps.map((item, position) => node('li', {},
+      node('button', { type: 'button', class: 'run-record-step', onclick: () => {
+        index = position;
+        view = 'output';
+        drawStep();
+      } }, node('span', { class: 'run-record-step-number' }, String(position + 1)),
+      node('span', { class: 'run-record-step-info' }, node('strong', {}, item.name),
+        node('span', { class: 'run-record-step-meta' }, stateBadge(labelOf(item), stateOf(item)),
+          stepDurationLabel(item) !== '—' && stepDurationLabel(item)))))));
+  }
+
+  drawNav();
+  drawStep();
+  return node('div', { class: 'run-record-detail' }, progress,
+    node('div', { class: 'run-record-layout' }, nav, reader));
 }
 
 function openWorkflowRunLog(workflow, selected) {
   const endpoint = '/api/studio/workflow-nodes?';
   const params = new URLSearchParams({ id: workflow.id, ...(selected && { run: selected.id }) });
-  const list = node('div', { id: 'workflow-run-log', class: 'bot-chat-thread', 'aria-label': '工作流运行记录' }, text('正在读取…'));
+  const list = node('div', { id: 'workflow-run-log', class: selected ? 'run-record-shell' : 'bot-chat-thread',
+    'aria-label': selected ? '单轮运行详情' : '工作流运行记录' }, text('正在读取…'));
   const total = node('span', { class: 'muted run-duration' });
-  openDialog(workflow.name + ' · 运行记录', selected && node('div', { class: 'actions detail' },
-    button('返回运行记录', () => openWorkflowRunLog(workflow)), badge(workflowRunLabel(selected.state)), total), list);
+  const state = selected && node('span', {}, stateBadge(workflowRunLabel(selected.state), selected.state));
+  const recordedAt = selected?.startedAt || selected?.at;
+  openDialog(workflow.name + (selected ? ' · 本轮详情' : ' · 运行记录'), selected && node('div', { class: 'run-record-header' },
+    button('返回运行记录', () => openWorkflowRunLog(workflow)), node('strong', {}, selected.label), state,
+    recordedAt && node('time', { datetime: recordedAt }, (selected.startedAt ? '开始 ' : '记录 ') + date(recordedAt)), total), list);
   void api(endpoint + params).then(data => {
     if (!dialog.open || $('#workflow-run-log') !== list) return;
-    if (selected) total.textContent = runDurationLabel(selected, data.nodes);
-    const rows = selected ? data.nodes.map(item => workflowNodeExchange(item, async () => {
-      await api('/api/studio/workflow-node-receipt', { botId: workflow.id, runId: selected.id, nodeId: item.id });
-      const { runs } = await api(endpoint + new URLSearchParams({ id: workflow.id }));
-      openWorkflowRunLog(workflow, runs.find(run => run.id === selected.id));
-    }, { key: selected.id + '/' + item.id })) : data.runs.map(run => node('div', { class: 'row history-row' },
+    if (selected) {
+      const updateDuration = () => { total.textContent = runDurationLabel(selected, data.nodes).replace(/^总耗时 —$/, ''); };
+      updateDuration();
+      list.replaceChildren(data.nodes.length ? workflowRunDetail(selected, data.nodes, async item => {
+        const { node: verified } = await api('/api/studio/workflow-node-receipt', { botId: workflow.id, runId: selected.id, nodeId: item.id });
+        if (!dialog.open || $('#workflow-run-log') !== list) return null;
+        const { runs } = await api(endpoint + new URLSearchParams({ id: workflow.id }));
+        if (!dialog.open || $('#workflow-run-log') !== list) return null;
+        const current = runs.find(run => run.id === selected.id);
+        if (current) {
+          Object.assign(selected, current);
+          state.replaceChildren(stateBadge(workflowRunLabel(current.state), current.state));
+          updateDuration();
+        }
+        return verified;
+      }) : text('当前轮次还没有节点输入输出。'));
+      return;
+    }
+    const rows = data.runs.map(run => node('div', { class: 'row history-row' },
       node('div', { class: 'history-row-main' },
         node('div', { class: 'history-row-title' }, node('strong', {}, run.label), stateBadge(workflowRunLabel(run.state), run.state)),
         node('div', { class: 'history-row-meta' },
           node('time', { class: 'muted', datetime: run.at }, date(run.at)),
           node('span', { class: 'muted run-duration' }, runDurationLabel(run)))),
       button('查看输入输出', () => openWorkflowRunLog(workflow, run))));
-    list.replaceChildren(...(rows.length ? rows : [text(selected ? '当前轮次还没有节点输入输出。' : '还没有运行记录。')]));
+    list.replaceChildren(...(rows.length ? rows : [text('还没有运行记录。')]));
   }).catch(cause => { if (dialog.open && $('#workflow-run-log') === list) list.replaceChildren(text(cause.message)); });
 }
 
