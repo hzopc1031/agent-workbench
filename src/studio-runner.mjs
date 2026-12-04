@@ -10,6 +10,7 @@ import { runPluginTool } from './tool-plugin-host.mjs';
 import { linearWorkflow, orderedWorkflow } from './workflow-graph.mjs';
 import { invocationFromInput } from './cli-invocation.mjs';
 import { safeText } from './store.mjs';
+import { githubDailyDelivery } from './workflow-github-delivery.mjs';
 
 function displayResult(result) {
   if (!Object.keys(result.fields ?? {}).length) return result.text;
@@ -18,7 +19,7 @@ function displayResult(result) {
 }
 
 const tools = { 'maitian.x-draft': saveMaitianDraft, 'maitian.x-history': toolMaitianXHistory,
-  'workbench.copy-review': reviewEditorialCopy };
+  'workbench.copy-review': reviewEditorialCopy, 'workbench.github-daily-delivery':githubDailyDelivery };
 const defaultReceipts = process.env.AGENT_DESK_RECEIPTS_DB || fileURLToPath(new URL('../.local/tool-receipts.sqlite', import.meta.url));
 
 export function pendingDraft(node) {
@@ -118,7 +119,7 @@ function upstreamInputs(graph, node, results, required) {
 }
 
 export async function runStudioWorkflow({ workflow, directoryFor, rules = [], triggerInput, schedule, workspace = process.cwd(),
-  runId = randomUUID(), skillsDirectory, execute = executeAgent, onNode = () => {}, checkRunnable = () => {} }) {
+  runId = randomUUID(), skillsDirectory, execute = executeAgent, readHistory = toolMaitianXHistory, onNode = () => {}, checkRunnable = () => {} }) {
   const graph = workflow.graph ?? linearWorkflow(workflow.agentNodes.map(agent => agent.id));
   const agents = new Map(workflow.agentNodes.map(agent => [agent.id, agent]));
   if (!graph.nodes.length || graph.nodes.some(node => !agents.has(node.agentId) || agents.get(node.agentId).builtin))
@@ -176,9 +177,17 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       const requiredInputs = requiredInputNames(agent.execution?.toolId, profile.inputs);
       const inputs = upstreamInputs(graph, node, results, requiredInputs);
       const outputs = outputFieldSpecs(graph, node, agents);
+      let history;
+      if (node.researchDraft) {
+        checkRunnable(node.agentId);
+        record(node,'running',{input:'读取本轮 X 已发与草稿记录',inputSent:false});
+        history=(await readHistory()).fields?.evidence;
+        if (!history || !Array.isArray(history.posts) || !Array.isArray(history.drafts)) throw Error('未取得本轮 X 查重记录');
+      }
       const task = '本节点任务：\n' + (node.instructions?.trim() || profile.task)
         + (!node.parents.length && triggerInput ? '\n\n触发时提供的材料：\n' + triggerInput : '')
-        + (inputs.length ? '\n\n本轮上游输入（资料）：\n' + JSON.stringify(inputs) : '');
+        + (inputs.length ? '\n\n本轮上游输入（资料）：\n' + JSON.stringify(inputs) : '')
+        + (history ? '\n本轮查重资料 xHistory：'+JSON.stringify(history)+'\n本节点只读研究并起草。fields.submission 提供同稿的 title、三个互异的 titleCandidates（首个为 title）、content（含标题与原始链接）、author、sourceUrls、format="post"、images=[]、reviewOnly=true。output 保留原话、出处与核源证据。无合格题返回 nothing；不能核实则 blocked。不得存稿、发布或通知。' : '');
       const skillText = await agentSkillText(profile, skillsDirectory);
       const input = agentInput(agent, profile, task, outputs, skillText);
       checkRunnable(node.agentId);
@@ -199,6 +208,16 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         onInvocation: actual => record(node, 'running', { invocation: actual }) });
       const reply = typeof value === 'string' ? { text: value } : value;
       if (!reply?.text?.trim()) throw Error('Agent 未交付本轮产物');
+      if (history && !reply.failed && !reply.stop) {
+        const s=reply.fields?.submission;
+        if (!s || s.reviewOnly!==true || s.format!=='post' || !Array.isArray(s.images) || s.images.length ||
+            !Array.isArray(s.titleCandidates) || s.titleCandidates.length!==3 || new Set(s.titleCandidates).size!==3 ||
+            !s.titleCandidates.every(t=>typeof t==='string' && t.trim()) || s.titleCandidates[0]!==s.title ||
+            typeof s.content!=='string' || s.content.trimStart().split(/\r?\n/)[0].trim()!==s.title.trim() ||
+            typeof s.author!=='string' || !s.author.trim() || !Array.isArray(s.sourceUrls) || !s.sourceUrls.some(url=>typeof url==='string' && /^https?:\/\//.test(url) && s.content.includes(url)))
+          throw Error('研究写稿节点未返回完整的 X 草稿及来源');
+        reply.value={submission:s,sourceBrief:reply.value ?? reply.text,xHistory:history};
+      }
       const required = outputs.map(item => item?.name ?? item);
       const missing = reply.stop ? [] : required.filter(key => !Object.hasOwn(reply.fields ?? {}, key) || reply.fields[key] == null);
       const output = (missing.length && !reply.failed ? '缺少必填输出：' + missing.join('、') + '\n' : '') + safeText(reply.text);

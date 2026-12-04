@@ -3355,3 +3355,6 @@ dialog.workflow-dialog {
 .integrated-agent-panel .top .brand{display:none}
 .integrated-agent-panel .top{justify-content:flex-end;min-height:42px}
 
+.cli-model-pills button { cursor:pointer; font-family:inherit; }
+.cli-model-pills button:hover, .cli-model-pills button:focus-visible { border-color:var(--accent); }
+.cli-model-pills [aria-pressed="true"] { color:var(--accent); font-weight:700; border-color:currentColor; }

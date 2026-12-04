@@ -211,6 +211,9 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
     if (node.instructions !== undefined && (typeof node.instructions !== 'string' || node.instructions.trim().length > 500))
       throw Error('节点任务最多 500 字');
     if (node.optional !== undefined && typeof node.optional !== 'boolean') throw Error('节点的可选状态无效');
+    if (node.researchDraft !== undefined && typeof node.researchDraft !== 'boolean') throw Error('查重研究写稿设置无效');
+    if (node.researchDraft && (!agent.localAgent || agent.localAgent.execution?.toolId || agent.localAgent.execution?.textOnly))
+      throw Error('查重研究写稿需要可读取来源的局部 Agent');
     if (node.optional) optionalNodes.add(node.id);
     const position = workflowPosition(index);
     for (const axis of ['x', 'y']) {
@@ -220,7 +223,7 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
     }
     ids.add(node.id);
     return { id: node.id, ...agent, ...(node.optional && { optional: true }), ...(node.awaitingConnection === true && { awaitingConnection:true }), name: cleanText(node.name?.trim() ?? ''),
-      instructions: cleanText(node.instructions?.trim() ?? ''), ...position };
+      instructions: cleanText(node.instructions?.trim() ?? ''), ...(node.researchDraft && {researchDraft:true}), ...position };
   });
   const links = new Set(), destinations = new Set();
   const edges = graph.edges.map(edge => {
@@ -289,7 +292,7 @@ export function preserveGraphDetails(incoming, saved, { replaceEdges = false } =
     if (previous) {
       const merged = { ...node };
       if (!replaceEdges && node.awaitingConnection === undefined && previous.awaitingConnection) merged.awaitingConnection = true;
-      for (const key of ['scope', 'localAgent', 'agentId', 'optional']) {
+      for (const key of ['scope', 'localAgent', 'agentId', 'optional','researchDraft']) {
         if (merged[key] === undefined && previous[key] !== undefined) merged[key] = structuredClone(previous[key]);
       }
       if (merged.localAgent && previous.localAgent) {

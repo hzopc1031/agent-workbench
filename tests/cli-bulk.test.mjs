@@ -37,3 +37,22 @@ test('batch switches the complete studio and scheduled runner without changing t
   assert.equal(pending.agents[pending.rules[0].to].use,'command');
   assert.deepEqual(pending.rules,before.rules);
 });
+test('choosing a model changes only matching CLI agents, Egg, local nodes and scheduled settings',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'model-scope-')), loop=createAutoloop({home:dir,rulesFile:path.join(dir,'rules.json')});
+  const app=await application({dbFile:path.join(dir,'desk.sqlite'),workspace:dir,autoloop:loop,listEggClis:()=>['codex','zcode'].map(id=>({id,available:true,models:id==='codex'?['model-one','model-two']:['glm'],executable:process.execPath}))});
+  const base=await app.listen();t.after(async()=>{await new Promise(r=>app.server.close(r));await rm(dir,{recursive:true,force:true})});
+  const request=async(p,data)=>{const r=await fetch(base+p,data&&{method:'POST',headers:{Origin:base,'content-type':'application/json'},body:JSON.stringify(data)});return [r.status,await r.json()]};
+  const ok=async(p,data)=>{const [s,v]=await request(p,data);assert.ok(s<300,JSON.stringify(v));return v};
+  const a=await ok('/api/studio/agents',{name:'A',provider:'codex',cli:'codex',model:'model-one'});await ok('/api/studio/agents',{name:'B',provider:'codex',cli:'zcode',model:'glm'});
+  const nodes=['codex','zcode'].map((cli,i)=>({scope:'local',id:'n'+i,localAgent:{name:'n'+i,cli,model:i?'glm':'model-one'}})),edges=[{from:'n0',to:'n1'}];
+  await ok('/api/studio/workflows',{name:'W',graph:{nodes,edges}});
+  await ok('/api/autoloop/rules',{botId:a.id,rule:{name:'S',prompt:'test',when:{cron:'0 9 * * *'}}});
+  assert.equal((await request('/api/cli/model',{cli:'codex',model:'glm'}))[0],400);
+  const r=await ok('/api/cli/model',{cli:'codex',model:'model-two'});assert.equal(r.globals,1);assert.equal(r.locals,1);assert.ok(r.egg);
+  const {egg,studio}=await ok('/api/desk');assert.equal(egg.model,'model-two');assert.equal(egg.choices.find(c=>c.id==='codex').appliedModel,'model-two');
+  assert.deepEqual(studio.workflows[0].graph.nodes.map(n=>n.localAgent.model),['model-two','glm']);
+  assert.equal(studio.agents.find(a=>a.name==='B').model,'glm');assert.deepEqual(studio.workflows[0].graph.edges,edges);
+  const rules=JSON.parse(await readFile(path.join(dir,'rules.json'),'utf8'));assert.ok(JSON.stringify(rules.agents[rules.rules[0].to]).includes('model-two'));
+  assert.equal((await ok('/api/studio/agents',{name:'new',provider:'codex',cli:'codex'})).model,'model-two');
+  assert.equal((await ok('/api/cli/model',{cli:'codex',model:'model-two'})).locals,0);
+});

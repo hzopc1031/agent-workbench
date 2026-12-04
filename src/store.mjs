@@ -353,6 +353,7 @@ export function openStore(file, { readOnly = false } = {}) {
 
   const selectedCli = "COALESCE(c.cli, CASE WHEN a.provider='dsh' THEN 'dsh' ELSE 'codex' END) AS cli, COALESCE(m.model, '') AS model";
   const defaultAgentCli = () => studioSetting('default_agent_cli') ?? 'codex';
+  const cliModel = cli => studioSetting('cli_model/'+cli) || '';
   const botPause = (kind,id) => JSON.parse(studioSetting('bot_pause/'+kind+'/'+id) ?? 'null');
   function setBotPause(kind,id,state) {
     if (kind==='workflow') studioWorkflow(id); else if (kind==='agent') studioAgent(id); else throw failure(400,'未知 Bot 类型');
@@ -404,6 +405,7 @@ export function openStore(file, { readOnly = false } = {}) {
 
   function writeStudioAgent({ id, name, provider, description, cli, model, execution }) {
     const previous = id ? studioAgent(id) : null;
+    if (!previous && !model) model=cliModel(cli || defaultAgentCli());
     const duplicate = q('SELECT id FROM studio_agents WHERE name=?').get(name);
     if (duplicate && duplicate.id !== id) throw failure(409, '已存在同名 Agent：' + name);
     const key = id || randomUUID();
@@ -604,6 +606,10 @@ export function openStore(file, { readOnly = false } = {}) {
       throw failure(409, '请在画布保存含有局部 Agent 的工作流');
     if (!Array.isArray(shareNodes) || shareNodes.length > 20 || new Set(shareNodes).size !== shareNodes.length)
       throw failure(400, '要设为全局的节点列表无效');
+    for (const n of graph?.nodes ?? []) if (n.scope==='local' && !n.localAgent.model &&
+        !current?.graph.nodes.some(old=>old.id===n.id && old.scope==='local' && old.localAgent.cli===n.localAgent.cli)) {
+      const model=cliModel(n.localAgent.cli); if(model)n.localAgent.model=model;
+    }
     for (const nodeId of shareNodes) {
       const node = graph?.nodes.find(item => item.id === nodeId);
       if (node?.scope !== 'local') throw failure(400, '请选择本画布的局部 Agent');
@@ -898,21 +904,44 @@ export function openStore(file, { readOnly = false } = {}) {
     eggModel: () => studioSetting('egg_model') ?? '',
     setEggModel: model => setStudioSetting('egg_model', model ?? ''),
     defaultAgentCli,
+    cliModel,
+    applyCliModel:(cli,model)=>tx(()=>{
+      if (!executionClis.includes(cli) || !model) throw failure(400,'请选择 CLI 和模型');
+      setStudioSetting('cli_model/'+cli,model);
+      const egg=(studioSetting('egg_cli') ?? 'codex')===cli;
+      if(egg)setStudioSetting('egg_model',model);
+      let globals=0,locals=0;
+      for(const a of studioAgents()) if(a.cli===cli && a.model!==model && (!a.builtin || egg)){
+        writeStudioAgent({id:a.id,name:a.name,provider:a.provider,description:a.description,cli,model});
+        if(!a.builtin)globals++;
+      }
+      for(const row of q('SELECT g.*,w.updated_at FROM workflow_graphs g JOIN studio_workflows w ON w.id=g.workflow_id').all()){
+        const graph=JSON.parse(row.definition);let changed=false;
+        for(const n of graph.nodes) if(n.scope==='local' && n.localAgent.cli===cli && n.localAgent.model!==model){
+          n.localAgent.model=model; locals++;changed=true;
+        }
+        if(changed){
+          q('UPDATE workflow_graphs SET definition=? WHERE workflow_id=?').run(JSON.stringify(graph),row.workflow_id);
+          q('UPDATE studio_workflows SET updated_at=? WHERE id=?').run(new Date(Math.max(Date.now(),Date.parse(row.updated_at)+1)).toISOString(),row.workflow_id);
+        }
+      }
+      return {cli,model,globals,locals,egg};
+    }),
     switchAllAgentClis: cli => tx(() => {
       if (!executionClis.includes(cli)) throw failure(400, '未知的 CLI');
       let globals = 0, locals = 0;
       for (const a of studioAgents()) if (a.cli !== cli) {
-        writeStudioAgent({ id:a.id, name:a.name, description:a.description, provider:a.provider, cli, model:'' });
+        writeStudioAgent({ id:a.id, name:a.name, description:a.description, provider:a.provider, cli, model:cliModel(cli) });
         if (!a.builtin) globals++;
       }
-      if ((studioSetting('egg_cli') ?? 'codex') !== cli) setStudioSetting('egg_model', '');
+      if ((studioSetting('egg_cli') ?? 'codex') !== cli) setStudioSetting('egg_model', cliModel(cli));
       setStudioSetting('egg_cli', cli);
       setStudioSetting('default_agent_cli', cli);
       for (const row of q('SELECT g.*,w.updated_at FROM workflow_graphs g JOIN studio_workflows w ON w.id=g.workflow_id').all()) {
         const graph = JSON.parse(row.definition);
         let changed = false;
         for (const n of graph.nodes) if (n.scope === 'local' && n.localAgent.cli !== cli) {
-          n.localAgent.cli = cli; delete n.localAgent.model; locals++; changed = true;
+          n.localAgent.cli = cli; if(cliModel(cli)) n.localAgent.model=cliModel(cli); else delete n.localAgent.model; locals++; changed = true;
         }
         if (!changed) continue;
         q('UPDATE workflow_graphs SET definition=? WHERE workflow_id=?').run(JSON.stringify(graph), row.workflow_id);

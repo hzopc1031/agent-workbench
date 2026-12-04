@@ -43,9 +43,10 @@ export async function recoverTerminalReceipt({ workflow, previous, schedule, onN
   if (!toolId) return null;
   let call; try { call=JSON.parse(last.input); } catch { return null; }
   const old=call.placement;
-  if (call.protocol!==1 || call.tool!==toolId || !old?.terminal || old.workflowId!==workflow.id || old.nodeId!==sink.id ||
+  const deliveryTool=toolId==='workbench.github-daily-delivery'?'editorial.deliver':toolId;
+  if (call.protocol!==1 || call.tool!==deliveryTool || !old?.terminal || old.workflowId!==workflow.id || old.nodeId!==sink.id ||
     old.schedule?.rule!==schedule.rule || old.schedule?.at!==schedule.at || !call.runId) return null;
-  const tool=lookup(toolId);
+  const tool=lookup(deliveryTool);
   if (!tool.spec?.supportsReceiptReadback || tool.sideEffect!=='external-write') return null;
   let checked,failed,invocation;
   try {

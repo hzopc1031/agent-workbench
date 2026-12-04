@@ -22,13 +22,19 @@ export const builtinTools = [{
   inputs: ['submission'], outputs: ['proof'],
   inputSpecs: [{ name: 'submission', type: 'json', required: true, source: 'any', description: '拟交付稿件，至少包含 title 和 content' }],
   outputSpecs: [{ name: 'proof', type: 'json', required: true, description: '实际文案检查和标题盲测通过回执' }]
+}, {
+  id:'workbench.github-daily-delivery',name:'读取并交付 GitHub 日榜',
+  description:'按官方日榜生成稿件，在同一节点按已有栏目权限交付并核验。手动运行仅预览。',
+  inputs:[],inputSpecs:[],outputs:['state','postId','reviewText','reviewKey'],
+  outputSpecs:['state','postId','reviewText','reviewKey'].map(name=>({name,type:'string',required:true,description:''}))
 }];
 
 // Full entries, including the plugin manifest, for the executor.
 export function studioToolEntries() {
   const { tools } = loadToolPlugins();
   const seen = new Set(builtinTools.map(tool => tool.id));
-  return [...builtinTools, ...tools.filter(tool => !seen.has(tool.id) && seen.add(tool.id))];
+  const builtins=builtinTools.filter(tool=>tool.id!=='workbench.github-daily-delivery' || ['editorial.github-daily','editorial.deliver'].every(id=>tools.some(t=>t.id===id)));
+  return [...builtins, ...tools.filter(tool => !seen.has(tool.id) && seen.add(tool.id))];
 }
 
 // Public contracts for the editor, Egg Bot and the API.

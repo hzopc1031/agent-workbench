@@ -1239,6 +1239,27 @@ function cliAccountButton(cli) {
   });
 }
 
+const expandedCliModels = new Set();
+function confirmCliModel(cli, selected) {
+  const studio=studioData(), globals=studio.agents.filter(a=>!a.builtin && a.cli===cli.id).length;
+  if (!studio.canApplyCliModel) {
+    openDialog('模型设置尚未生效',node('div',{class:'stack'},text('工作台服务仍在运行旧版本，重启后即可批量设置模型。本次未更改任何 Agent。'),button('知道了',()=>dialog.close())));
+    return;
+  }
+  const locals=studio.workflows.flatMap(w=>w.graph?.nodes ?? []).filter(n=>n.scope==='local' && n.localAgent?.cli===cli.id).length;
+  const egg=eggData().cli===cli.id;
+  const form=dialogForm('确认应用',[
+    text('将 '+cli.label+' 的模型设为 '+selected+'。'),
+    text('应用范围：'+globals+' 个全局 Agent、'+locals+' 个工作流局部节点'+(egg?'和 Egg Bot':'')+'。新建同类 Agent 也会使用这个模型。其他 CLI 保持原设置。'),
+    !cli.available && text('尚未找到这个 CLI，配置可先保存，安装后才能运行。')
+  ],async()=>{
+    const result=await api('/api/cli/model',{cli:cli.id,model:selected});
+    dialog.close(); await load(); render();
+    notify('已应用 '+result.model+'，更新 '+result.globals+' 个全局 Agent 和 '+result.locals+' 个局部节点。');
+  });
+  form.querySelector('.actions').append(button('取消',()=>dialog.close()));
+  openDialog('确认更换 '+cli.label+' 的模型',form);
+}
 function cliSettingsPage() {
   const choices = eggData().choices ?? [];
   const readyCount = choices.filter(c => c.available).length;
@@ -1247,7 +1268,10 @@ function cliSettingsPage() {
     const location = cli.executable ?? (cli.directory || 'PATH 中未找到启动文件');
     const models = cli.models ?? [];
     const tone = { agy: 'agy', dsh: 'dsh', zcode: 'zcode' }[cli.id] ?? 'codex';
-    const previewModels = models.slice(0, 6);
+    const expanded=expandedCliModels.has(cli.id);
+    const rankedModels=models.includes(cli.appliedModel)
+      ? [cli.appliedModel,...models.filter(m=>m!==cli.appliedModel)] : models;
+    const previewModels = expanded?models:rankedModels.slice(0, 6);
     return node('article', { class: 'cli-card' + (cli.available ? ' is-ready' : ' is-missing'), 'data-cli': tone },
       node('header', { class: 'cli-card-head' },
         node('div', { class: 'cli-card-identity' },
@@ -1265,10 +1289,13 @@ function cliSettingsPage() {
         node('code', { class: 'cli-path-code wrap' }, location)),
       node('div', { class: 'cli-card-models' },
         node('span', { class: 'cli-path-label' }, models.length ? '已发现可用模型 (' + models.length + ')' : '可用模型'),
+        cli.appliedModel && text('已应用模型：'+cli.appliedModel),
         models.length
           ? node('div', { class: 'cli-model-pills' },
-            ...previewModels.map(m => node('span', { class: 'cli-model-pill' }, m)),
-            models.length > previewModels.length && node('span', { class: 'cli-model-pill is-more' }, '+' + (models.length - previewModels.length)))
+            ...previewModels.map(m => node('button', {type:'button',class:'cli-model-pill','data-cli-model':m,
+              'aria-pressed':String(cli.appliedModel===m),onclick:()=>confirmCliModel(cli,m)},m)),
+            models.length>6 && node('button',{type:'button',class:'cli-model-pill is-more','aria-expanded':String(expanded),
+              onclick:()=>{if(expanded)expandedCliModels.delete(cli.id);else expandedCliModels.add(cli.id);render();}},expanded?'收起':'+'+(models.length-6)))
           : text(cli.available ? '使用该 CLI 默认模型配置' : '配置可用启动目录后自动检测模型列表', 'muted')));
   });
   const kpi = node('div', { class: 'kpi-strip compact cli-kpi' },
@@ -2430,11 +2457,15 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     const optional = input('node-optional', { type: 'checkbox' });
     optional.checked = item.optional === true;
     optional.addEventListener('change', () => { item.optional = optional.checked; markDirty(); });
+    const research = input('node-research-draft', {type:'checkbox'});
+    research.checked = !!item.researchDraft;
+    research.addEventListener('change', () => { item.researchDraft=research.checked; markDirty(); });
     return [...definitionFields, share && node('label', { class: 'graph-share' }, share, '保存为全局 Agent，供其他工作流引用'),
       item.awaitingConnection && linkButton('上游已断开。将此节点设为独立起点', () => {
         pushSnapshot(); delete item.awaitingConnection; markDirty(); renderGraph(); updateFields();
       }),
       (!local || item.name) && field('节点名称', nickname), foldField('节点任务', instructions),
+      local && (!nodeAgent(item)?.execution?.toolId || item.researchDraft) && node('label',{class:'graph-share'},research,'读取 X 历史，合并研究与写稿'),
       node('label', { class: 'graph-share' }, optional, '可选步骤。失败时继续其他分支'),
       incoming.length > 0 && node('h4', {}, '上游输入'), ...incoming.map((edge, index) => {
         const parent = nodes.find(other => other.id === edge.from);

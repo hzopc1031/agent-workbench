@@ -146,7 +146,10 @@ export async function application({
   const eggSettings = () => {
     const model = store.eggModel();
     const choices = listEggClis(cliDirectories()).map(c => c.id === 'zcode' ? {...c,
-      account:zcodeAccount(c.executable,store.zcodeReceipt(),zcodeLogin.status())} : c);
+      account:zcodeAccount(c.executable,store.zcodeReceipt(),zcodeLogin.status())} : c).map(c=>{
+        const appliedModel=store.cliModel(c.id);
+        return appliedModel ? {...c,appliedModel} : c;
+      });
     return { cli: store.eggCli(), choices, ...(model ? { model } : {}) };
   };
   const zcodeAccountInfo = () => zcodeAccount(listEggClis === eggClis ? findZcode(store.cliDirectory('zcode'))
@@ -223,7 +226,7 @@ export async function application({
     queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), ...studioSchedule(), canChatBots: true, canPauseBots:true,
       canEditWorkflowGraph: true, canInspectWorkflowNodes: true, canViewWorkflowNodeHistory: true, canRunWorkflows: true,
       canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools(),
-      defaultCli: store.defaultAgentCli(), canSwitchAllClis: true, canLoginClis:true, canConfigureSkills: true },
+      defaultCli: store.defaultAgentCli(), canSwitchAllClis: true, canApplyCliModel:true, canLoginClis:true, canConfigureSkills: true },
     egg: eggSettings(), autoloop: true
   });
 
@@ -664,7 +667,7 @@ export async function application({
         const previousCli = store.eggCli();
         store.setEggCli(cli);
         if (input.model !== undefined) store.setEggModel(modelName(input, 'model'));
-        else if (cli !== previousCli) store.setEggModel('');
+        else if (cli !== previousCli) store.setEggModel(store.cliModel(cli));
         return send(res, 200, eggSettings());
       }
       if (key === '/api/cli/login') {
@@ -681,21 +684,23 @@ export async function application({
         if (!program) throw failure(409,'未找到智谱 CLI，请先设置安装目录');
         return send(res,200,zcodeLogin.start(program,region));
       }
-      if (key === '/api/cli/all') {
+      if (key === '/api/cli/model' || key === '/api/cli/all') {
         const cli = choice(input, 'cli', executionClis);
         const option = eggSettings().choices.find(c => c.id === cli);
         if (!option) throw failure(400,'未接入该 CLI');
-        if (!option.available && input.allowMissing !== true) throw failure(409, '本机未找到所选 CLI，请确认安装前无法执行任务');
+        const modelOnly=key==='/api/cli/model', targetModel=modelOnly?modelName(input,'model'):store.cliModel(cli);
+        if(modelOnly && (!targetModel || !option.models?.includes(targetModel)))throw failure(400,'该模型不在此 CLI 的模型列表中，请刷新后重试');
+        if (!modelOnly && !option.available && input.allowMissing !== true) throw failure(409, '本机未找到所选 CLI，请确认安装前无法执行任务');
         const list = () => store.studio().agents.filter(a => !a.builtin);
         const agentsBefore = list();
-        const entries = agentsBefore.filter(a => a.cli !== cli).map(a => ({
-          bot:{...a, cli, model:''}, executable:option.executable,
+        const entries = agentsBefore.filter(a => modelOnly ? a.cli===cli && a.model!==targetModel : a.cli !== cli).map(a => ({
+          bot:{...a, cli, model:targetModel}, executable:option.executable,
           workflowCommand:dbFile !== ':memory:' && (!option.available || isBackgroundCli(cli) || a.execution.toolId || a.execution.skills?.length)
             ? workflowCommandFor(a.id,'agent') : undefined
         }));
         const commit = () => {
           if (JSON.stringify(agentsBefore) !== JSON.stringify(list())) throw failure(409,'Agent 刚刚发生变化，请重试');
-          return store.switchAllAgentClis(cli);
+          return modelOnly ? store.applyCliModel(cli,targetModel) : store.switchAllAgentClis(cli);
         };
         return send(res,200,await autoloop.switchAgentRunners(entries, commit));
       }
