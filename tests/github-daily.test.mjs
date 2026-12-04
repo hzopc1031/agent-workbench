@@ -29,3 +29,12 @@ test('没有有效榜单时不生成可以发布的稿件', async () => {
   } }), /没有可核验/);
   assert.equal(calls, 3);
 });
+
+test('缺当日星标的行会被跳过，只有一行有效也可生成热榜稿', async () => {
+  const result = await githubDailySubmission({request: async () => new Response(
+    row('a/no-daily','300 total stars') + row('b/usable','27 stars today') + row('B/Usable','27 stars today')
+  )});
+  assert.equal(result.fields.decision,'approved');
+  assert.deepEqual(result.fields.submission.sourceUrls.slice(1),['https://github.com/b/usable']);
+  assert.match(result.text,/1\. b\/usable 今日 \+27 星/);
+});
