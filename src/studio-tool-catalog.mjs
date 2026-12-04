@@ -18,7 +18,7 @@ export const builtinTools = [{
   outputSpecs: [{ name: 'evidence', type: 'json', required: true, description: '本轮实际可见的 X 已发和草稿查重资料' }]
 }, {
   id: 'workbench.copy-review', name: '文案检查与标题盲测',
-  description: '对完整定稿执行本机文案规则和独立标题理解测试。失败时挡住交付，返回实际检查结果。',
+  description: '检查定稿并仅凭标题判断读者、做法和收获，返回检查回执。交付节点接在此节点下游时，才会受检查结果约束。',
   inputs: ['submission'], outputs: ['proof'],
   inputSpecs: [{ name: 'submission', type: 'json', required: true, source: 'any', description: '拟交付稿件，至少包含 title 和 content' }],
   outputSpecs: [{ name: 'proof', type: 'json', required: true, description: '实际文案检查和标题盲测通过回执' }]

@@ -191,6 +191,29 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
     });
   }
 
+  // Update bound global runners together. Workflow commands already load their nodes from the DB.
+  function switchAgentRunners(entries, commit) {
+    return serialize(async () => {
+      const before = readRules(), next = structuredClone(before);
+      let changed = false;
+      for (const { bot, executable, workflowCommand } of entries) {
+        const to = targetIn(next, 'agent', bot.id);
+        if (!Object.hasOwn(next.agents, to)) continue;
+        const runner = buildAgentEntry({kind:'agent', bot, executable, workflowCommand,
+          access:workflowCommand ? 'read' : retainedAccess(next, to, bot)});
+        if (JSON.stringify(next.agents[to]) !== JSON.stringify(runner)) {
+          next.agents[to] = runner; changed = true;
+        }
+      }
+      if (!changed) return commit();
+      await validateAutoloopRules(next);
+      if (JSON.stringify(before) !== JSON.stringify(readRules())) throw failure(409,'定时配置刚刚发生变化，请重试');
+      writeRules(next);
+      try { return commit(); }
+      catch (error) { writeRules(before); throw error; }
+    });
+  }
+
   function removeBotRules(kind, id) {
     return serialize(async () => {
       const file = readRules(), to = targetIn(file, kind, id);
@@ -233,7 +256,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
     });
   }
 
-  return { status, saveRule, syncBotAgent, removeBotRules, call, definitions, output,
+  return { status, saveRule, syncBotAgent, switchAgentRunners, removeBotRules, call, definitions, output,
     workflowNodes: run => readAutoloopWorkflowNodes(home, run,
       run.state === 'queued' ? run.attempts : run.state === 'claimed' && Number.isSafeInteger(run.attempts) ? run.attempts + 1 : undefined),
     cliInvocation: runId => readAutoloopCliInvocation(home, runId) };

@@ -399,7 +399,7 @@ try {
   vm.runInContext('loadPreparePage=async()=>prepPageModule;api=async()=>statusData;location.hash="#/prepare";',context);
   const prepHtml=await vm.runInContext('vPrepare()',context);
   assert.match(prepHtml,/发布记录/);assert.match(prepHtml,/待你处理/);assert.match(prepHtml,/失败详情/);
-  assert.match(prepHtml,/href="\/agents\/#egg"/);assert.doesNotMatch(prepHtml,/复制.*接入指令|data-(copy|ai|open-ai)-prompt/);
+  assert.match(prepHtml,/href="#\/agents\/egg"/);assert.doesNotMatch(prepHtml,/复制.*接入指令|data-(copy|ai|open-ai)-prompt/);
   assert.match(prepHtml,/data-column-form/);assert.match(prepHtml,/管理栏目/);
   assert.doesNotMatch(prepHtml,/data-action=|data-prep=|生成各平台版本|新建原稿/);
   context.input.health.platforms.x.last={type:'doctor',done:true,ok:true,endedAt:new Date().toISOString()};

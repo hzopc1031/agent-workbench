@@ -362,3 +362,8 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var
  .traffic-ranking th:first-child{width:40px}
  .traffic-ranking th:nth-child(n+3){width:58px}
 }
+/* Keep the main navigation visible while the scheduler owns the content area. */
+.screen.agent-workspace,.page.agent-workspace{display:flex;flex-direction:column;height:100dvh;min-height:0;padding:14px;gap:10px;box-sizing:border-box}
+.agent-workspace>.top{flex:none;margin:0}
+.agent-workspace .nav a.nav-publish:not(.on){background:transparent;color:var(--t2)}
+.agent-workspace>iframe{display:block;flex:1 1 0;width:100%;min-height:0;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--bg)}

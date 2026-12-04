@@ -46,7 +46,7 @@ export function commentRows(esc,data){
 }
 export function commentPage(esc,data){
  return `<main class="comment-page"><header class="publish-heading"><div><h1 class="h1">X 评论</h1></div>
-   <a class="btn" href="/agents/#egg">打开 Egg Bot</a></header>
+   <a class="btn" href="#/agents/egg">打开 Egg Bot</a></header>
    <section class="panel comment-filters" aria-label="筛选评论">
      <label>状态 <select data-comment-state><option value="">全部状态</option>${Object.entries(labels).map(([state,label])=>`<option value="${state}">${label}</option>`).join('')}</select></label>
      <label>栏目 <select data-comment-column>${filterColumns(esc,data.columns||[])}</select></label>

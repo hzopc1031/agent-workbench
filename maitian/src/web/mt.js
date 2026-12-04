@@ -20,10 +20,7 @@ const chip = (t) => `<span class="st-chip ${esc(t.state)}"><i>${({ published: '�
 const delta = (a, b) => { if (!b) return '<span style="color:var(--t3)">前 7 天没有数据</span>'; const p = (a - b) / b * 100; return `<span class="pill ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '↑' : '↓'} ${Math.abs(p).toFixed(0)}%</span><span style="color:var(--t3)">较前 7 天 ${fmt(b)}</span>`; };
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 2600); }
 function topbar(O, on) {
-  const h = O.health, n = new Date();
-  return `<div class="top"><a class="logo" href="/">麦<i>田</i></a><div class="tag">内容工作台</div>${workbenchNav(on,O.siteOn)}
-    ${xAccountPicker(O)}<div class="lights">${healthLights(h)}</div>
-    <div class="clock"><small>${n.getMonth() + 1}/${n.getDate()} 周${'日一二三四五六'[n.getDay()]}</small>${pad(n.getHours())}:${pad(n.getMinutes())}</div></div>`;
+  return workspaceHeader(O, on);
 }
 function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1)))); const m = v / p; return (m <= 1 ? 1 : m <= 1.5 ? 1.5 : m <= 2 ? 2 : m <= 3 ? 3 : m <= 4 ? 4 : m <= 5 ? 5 : m <= 7.5 ? 7.5 : 10) * p; }
 // 按天的柱图；最后 7 根更亮

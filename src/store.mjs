@@ -891,6 +891,28 @@ export function openStore(file, { readOnly = false } = {}) {
     eggModel: () => studioSetting('egg_model') ?? '',
     setEggModel: model => setStudioSetting('egg_model', model ?? ''),
     defaultAgentCli,
+    switchAllAgentClis: cli => tx(() => {
+      if (!executionClis.includes(cli)) throw failure(400, '未知的 CLI');
+      let globals = 0, locals = 0;
+      for (const a of studioAgents()) if (a.cli !== cli) {
+        writeStudioAgent({ id:a.id, name:a.name, description:a.description, provider:a.provider, cli, model:'' });
+        if (!a.builtin) globals++;
+      }
+      if ((studioSetting('egg_cli') ?? 'codex') !== cli) setStudioSetting('egg_model', '');
+      setStudioSetting('egg_cli', cli);
+      setStudioSetting('default_agent_cli', cli);
+      for (const row of q('SELECT g.*,w.updated_at FROM workflow_graphs g JOIN studio_workflows w ON w.id=g.workflow_id').all()) {
+        const graph = JSON.parse(row.definition);
+        let changed = false;
+        for (const n of graph.nodes) if (n.scope === 'local' && n.localAgent.cli !== cli) {
+          n.localAgent.cli = cli; delete n.localAgent.model; locals++; changed = true;
+        }
+        if (!changed) continue;
+        q('UPDATE workflow_graphs SET definition=? WHERE workflow_id=?').run(JSON.stringify(graph), row.workflow_id);
+        q('UPDATE studio_workflows SET updated_at=? WHERE id=?').run(new Date(Math.max(Date.now(), Date.parse(row.updated_at)+1)).toISOString(), row.workflow_id);
+      }
+      return { cli, globals, locals };
+    }),
     setDefaultAgentCli: cli => setStudioSetting('default_agent_cli', cli),
     cliDirectory: cli => studioSetting('cli_directory/' + cli) ?? '',
     setCliDirectory: (cli, directory) => setStudioSetting('cli_directory/' + cli, directory),

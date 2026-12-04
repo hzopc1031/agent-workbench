@@ -1191,9 +1191,9 @@ function cliSettingsPage() {
     studioData().defaultCli && node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '默认执行 CLI'),
       node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(defaultAgentCli()))));
   return [heading('CLI 设置', '管理工作台执行引擎（Codex / Antigravity / DSH / CodeBuddy / Claude Code / ZCode）的安装目录与自动发现模型。',
-    studioData().defaultCli && button('设置默认 CLI', () => editDefaultAgentCli(choices))),
+    studioData().defaultCli && button('设置默认 CLI', () => editDefaultAgentCli(choices)),
+    studioData().canSwitchAllClis && button('切换所有 Agent 的 CLI', () => chooseAllAgentClis(choices), 'primary')),
     kpi,
-    studioData().canSwitchAllClis && button('切换所有 Agent 的 CLI', () => chooseAllAgentClis(choices)),
     !studioData().canRunAgents && text('普通 Agent 的执行入口将在工作台服务更新后显示。'),
     node('div', { class: 'cli-grid cli-settings' }, cards)];
 }
@@ -4674,7 +4674,7 @@ workflowDialog.addEventListener('close', () => {
   if (route().page === 'overview' && model.workflowId)
     [...document.querySelectorAll('[data-studio-id]')].find(card => card.getAttribute('data-studio-id') === model.workflowId)?.focus();
 });
-if (document.body?.classList.contains('integrated-agent-entry') && window.top === window &&
+if (document.body?.matches('.integrated-agent-entry') && window.top === window &&
     !location.hash.startsWith('#reply/') && ['127.0.0.1','localhost'].includes(location.hostname)) {
   location.replace('/p#/agents' + (location.hash ? '/' + location.hash.slice(1) : ''));
 } else if (!openXReplyLink()) await showCurrentPage();

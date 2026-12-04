@@ -378,7 +378,7 @@ function browserChecks(test, image) {
         location.hash='#/system';await wait(()=>document.querySelector('.h1')?.textContent==='账号与采集');
       }
       if(test==='prepare-flow') {
-        check(!!document.querySelector('a[href="/agents/#egg"]'),'direct Egg Bot entry');
+        check(!!document.querySelector('a[href="#/agents/egg"]'),'direct Egg Bot entry');
         check(!document.querySelector('[data-copy-prompt]'),'no clipboard handoff');
         check(!document.querySelector('#prep-form'),'retired manual form is not required by current read-only page');
         check(document.querySelector('[data-column-manage]'),'column management remains reachable');

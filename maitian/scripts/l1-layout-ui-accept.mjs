@@ -155,7 +155,7 @@ try {
         await js('document.querySelector(".nav-publish").click()');
         await wait('!!document.querySelector(".status-page")');
         assert.equal(await js('document.querySelector(".nav-publish").getAttribute("aria-current")'),'page');
-        assert.ok(await js('!!document.querySelector("#status-records-heading") && !!document.querySelector(\'a[href="/agents/#egg"]\')'));
+        assert.ok(await js('!!document.querySelector("#status-records-heading") && !!document.querySelector(\'a[href="#/agents/egg"]\')'));
         await js('document.querySelector("[data-column-manage]").click()');
         assert.equal(await js('document.querySelector("#column-manager").hidden'),false);
         await capture(width,'publish-columns');

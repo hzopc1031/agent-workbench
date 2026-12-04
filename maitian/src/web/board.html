@@ -146,6 +146,10 @@ const fixTabs = () => { const c = document.querySelector('.ctabs'), o = c && c.q
 document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('.ct'); if (b) { e.preventDefault(); show(+b.dataset.i, true); } });
 
 function render() {
+  if (!O) return;
+  const agentPage = renderAgentPanel($('#screen'), O);
+  $('#account-summary').hidden = agentPage;
+  if (agentPage) return;
   PL=visiblePlatforms(O); FANP=PL.filter(p=>p!=='zsz');
   const eps = O.episodes.filter(e=>e.tasks.some(t=>PL.includes(t.platform))), days = O.site.days, h = O.health, now = Date.now();
   F = {}; for (const r of O.followers) (F[r.platform] ||= {})[r.day] = r.total;
@@ -219,6 +223,7 @@ async function load() {
 const tip = $('#tip');
 document.addEventListener('mousemove', (e) => { const t = e.target.closest && e.target.closest('[data-tip]'); if (!t) { tip.style.display = 'none'; return; } tip.textContent = t.dataset.tip; tip.style.display = 'block'; const w = tip.offsetWidth; tip.style.left = Math.min(innerWidth - w - 8, e.clientX + 14) + 'px'; tip.style.top = Math.max(8, e.clientY - 34) + 'px'; });
 addEventListener('resize', draw);
+addEventListener('hashchange', render);
 load(); setInterval(tick, 1000); setInterval(() => { if (!document.hidden) load(); }, 60000);
 </script>
 </body>

@@ -266,6 +266,8 @@ function vSystem() {
 async function vComments(){const data=await api('/api/comments?accountId='+encodeURIComponent(O.xAccountId||'default'));const page=await import('/static/comment-page.js');after=()=>page.initCommentPage({esc,api,toast,accountId:O.xAccountId||'default'});return page.commentPage(esc,data);}
 async function render() {
   const h = location.hash || '#/traffic', key = h.startsWith('#/ep/') ? 'archive' : h.slice(2).split(/[/?]/)[0], app = $('#app');
+  if (!O) return;
+  if (renderAgentPanel(app, O)) { after = () => {}; return; }
   if (h === '#/prepare?format=video' && $('#video-project')) return;
   after = () => {};
   let body; try { body = h.startsWith('#/comments') ? await vComments() : h.startsWith('#/prepare') ? await vPrepare() : h.startsWith('#/ep/') ? await vEpisode(decodeURIComponent(h.slice(5))) : ({ traffic: vTraffic, calendar: vCalendar, convert: vConvert, archive: vArchive, system: vSystem }[key] || vTraffic)(); } catch (e) { body = `<div class="empty" style="height:40vh">出错了：${esc(e.message)}</div>`; }

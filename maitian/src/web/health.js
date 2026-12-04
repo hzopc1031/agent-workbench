@@ -1,9 +1,42 @@
 // Shared visible navigation; URLs remain compatible with existing deep links.
 function workbenchNav(on,siteOn=false) {
-  const agents='/agents/';
+  const agents='#/agents';
   const items=[['/','总览','board'],['/p#/prepare','发布','prepare'],['/p#/comments','评论','comments'],['/p#/traffic','数据统计','traffic'],['/p#/calendar','发布日历','calendar'],['/p#/archive','作品库','archive'],['/p#/system','账号与采集','system'],[agents,'项目调度台','agents']];
   if(siteOn)items.splice(4,0,['/p#/convert','站点转化','convert']);
   return `<nav class="nav" aria-label="工作台导航">${items.map(([url,label,key])=>`<a href="${url}" class="${key===on?'on ':''}${key==='prepare'?'nav-publish':''}" ${key===on?'aria-current="page"':''}>${label}</a>`).join('')}</nav>`;
+}
+function workspaceHeader(O, on) {
+  const n = new Date();
+  return `<div class="top"><a class="logo" href="/">麦<i>田</i></a><div class="tag">内容工作台</div>${workbenchNav(on,O.siteOn)}
+    ${xAccountPicker(O)}<div class="lights">${healthLights(O.health)}</div>
+    <div class="clock"><small>${n.getMonth()+1}/${n.getDate()} 周${'日一二三四五六'[n.getDay()]}</small>${pad(n.getHours())}:${pad(n.getMinutes())}</div></div>`;
+}
+function renderAgentPanel(root, overview) {
+  const active = /^#\/agents(?:\/|$)/.test(location.hash);
+  root.classList.toggle('agent-workspace', active);
+  if (!active) return false;
+  const section = location.hash.slice('#/agents'.length).replace(/^\//,'');
+  let frame = root.querySelector('iframe[data-agent-panel]');
+  if (!frame) {
+    root.innerHTML = workspaceHeader(overview, 'agents');
+    frame = document.createElement('iframe');
+    frame.dataset.agentPanel = '';
+    frame.title = '项目调度台';
+    frame.src = '/agents/?panel=1' + (section ? '#' + section : '');
+    frame.addEventListener('load', () => {
+      const sync = () => {
+        if (!frame.isConnected || frame.contentWindow.location.pathname !== '/agents/') return;
+        const child = frame.contentWindow.location.hash.slice(1);
+        history.replaceState(history.state,'','#/agents' + (child ? '/' + child : ''));
+      };
+      frame.contentWindow.addEventListener('hashchange',sync);
+      sync();
+    });
+    root.append(frame);
+  } else if (frame.contentWindow.location.pathname === '/agents/' && frame.contentWindow.location.hash.slice(1) !== section) {
+    frame.contentWindow.location.replace('/agents/?panel=1' + (section ? '#' + section : ''));
+  }
+  return true;
 }
 function visiblePlatforms(O) {
   if(Array.isArray(O.platforms))return O.platforms.filter(p=>p.selected).map(p=>p.id);
