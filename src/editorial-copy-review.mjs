@@ -3,18 +3,21 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { toolText } from './studio-tool-cli.mjs';
 import { columnCopyWeight } from './maitian-column.mjs';
-import { COPY_RULES, checkTitle } from './copy-rules.mjs';
+import { COPY_RULES, checkTitle, rulesFromSpecs } from './copy-rules.mjs';
 
-// 规则来自 copy-rules.mjs，全部带 id 和大白话说明，并在回执里原样回报。
-// 节点可用 inputs.rules 指定本轮只跑哪几条；不指定就跑全部。
+// 规则来源有两种，都由节点决定：
+//   1. inputs.rules = ['title.voice', ...]  选用内置规则；
+//   2. inputs.rules = [{label, type, value}] 节点自己定义，不用改代码。
+// 不传就跑全部内置规则。
 function selectedRules(inputs) {
-  const requested = Array.isArray(inputs?.rules)
-    ? inputs.rules.filter(item => typeof item === 'string' && item.trim())
-    : [];
-  if (!requested.length) return COPY_RULES;
+  const requested = Array.isArray(inputs?.rules) ? inputs.rules : [];
+  const custom = requested.filter(item => item && typeof item === 'object');
+  if (custom.length) return rulesFromSpecs(custom);
+  const ids = requested.filter(item => typeof item === 'string' && item.trim());
+  if (!ids.length) return COPY_RULES;
   const known = new Map(COPY_RULES.map(rule => [rule.id, rule]));
-  const picked = requested.map(id => known.get(id)).filter(Boolean);
-  if (!picked.length) throw Error('本轮指定的文案规则 id 都不存在：' + requested.join('、'));
+  const picked = ids.map(id => known.get(id)).filter(Boolean);
+  if (!picked.length) throw Error('本轮指定的文案规则 id 都不存在：' + ids.join('、'));
   return picked;
 }
 
@@ -35,8 +38,8 @@ export async function reviewEditorialCopy({ inputs, agent, cliDirectory, onInvoc
   try {
     const copyChecks = [];
     for (const candidate of candidates) {
-      const outcome = checkTitle(candidate);
-      const scoped = outcome.results.filter(item => rules.some(rule => rule.id === item.id));
+      const outcome = checkTitle(candidate, rules);
+      const scoped = outcome.results;
       const failed = scoped.filter(item => !item.passed);
       copyChecks.push({
         title: candidate,
@@ -55,19 +58,11 @@ export async function reviewEditorialCopy({ inputs, agent, cliDirectory, onInvoc
       const detail = first.failedRules
         .map(rule => `${rule.label}${rule.evidence?.length ? `（命中：${rule.evidence.join('、')}）` : ''}`)
         .join('；');
-      // 打通链路阶段可用 WORKBENCH_COPY_ENFORCE=off 把文案规则降级为提示：
-      // 照常判定并如实回报，但不阻断下游存草稿与通知。恢复默认即重新拦截。
-      if (process.env.WORKBENCH_COPY_ENFORCE !== 'off') {
-        return {
-          stop: true,
-          text: `质量未达标：主标题未过「${first.failedRules[0].label}」。本轮应用的规则：${applied.map(rule => rule.label).join('；')}`,
-          fields: { proof: { title, copyChecks, rulesApplied: applied, detail } }
-        };
-      }
-      const warning = { title, copyChecks, rulesApplied: applied, detail, enforced: false };
+      // 判定只看规则；要不要拦住由工作流决定——不想要这个闸门就删掉这个节点。
       return {
-        text: `文案规则未全过但按当前配置放行：${detail}。本轮规则：${applied.map(rule => rule.label).join('；')}`,
-        fields: { proof: warning }
+        stop: true,
+        text: `质量未达标：主标题未过「${first.failedRules[0].label}」。本轮应用的规则：${applied.map(rule => rule.label).join('；')}`,
+        fields: { proof: { title, copyChecks, rulesApplied: applied, detail } }
       };
     }
 
@@ -87,12 +82,7 @@ export async function reviewEditorialCopy({ inputs, agent, cliDirectory, onInvoc
     if (!pass) {
       const labels = { readerClear: '读者对象', actionClear: '具体做法或事实', benefitClear: '读者收获' };
       const failed = checks.filter(key => !blind[key]).map(key => labels[key]);
-      if (process.env.WORKBENCH_COPY_ENFORCE !== 'off')
-        return { stop: true, text: '质量未达标：标题未讲清' + failed.join('、'), fields: { proof } };
-      return {
-        text: '标题盲测没过但按当前配置放行：未讲清' + failed.join('、'),
-        fields: { proof: { ...proof, enforced: false } }
-      };
+      return { stop: true, text: '质量未达标：标题未讲清' + failed.join('、'), fields: { proof } };
     }
     return { text: '本机文案检查与独立标题盲测均通过。', fields: { proof } };
   } finally { await rm(dir, { recursive: true, force: true }); }

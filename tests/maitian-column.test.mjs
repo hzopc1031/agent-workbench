@@ -90,7 +90,7 @@ test('核验入箱后发送 X 草稿箱与来源原帖回复，按稿件编号�
   assert.equal(f.writes.at(-1).mode,'draft');
   assert.equal(JSON.parse(readFileSync(f.history)).runs[0].reviewUrl,'https://x.com/compose/post/unsent/drafts');
   f.opts.policies.w.mode='publish';
-  await assert.rejects(deliverColumn(f.opts),/只允许保存草稿/);
+  await assert.rejects(deliverColumn(f.opts),/只允许存草稿/);
   assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
 });
 test('非 X 来源及引用到的评论不生成回复地址，仍交付已核验的草稿', async t=>{

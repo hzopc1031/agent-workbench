@@ -524,6 +524,11 @@ export async function application({
             throw failure(400, '创建历史页码无效');
           return send(res, 200, store.eggHistory(Number(before)));
         }
+        if (key === '/api/studio/columns') {
+          const file = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url));
+          try { return send(res, 200, { columns: JSON.parse(fs.readFileSync(file, 'utf8')) }); }
+          catch { return send(res, 200, { columns: {} }); }
+        }
         if (key === '/api/studio/contract') return send(res, 200, {
           creation: studioCreation, egg: { cli: store.eggCli() }, defaultAgentCli: store.defaultAgentCli(),
           availableAgents: studioCatalog(), availableWorkflows: workflowCatalog(),
@@ -553,6 +558,20 @@ export async function application({
         return send(res, 200, { url: xReplyUrl(postId, draft) });
       }
       if (plugins.handles(key)) return send(res, 200, plugins.post(req, key, input));
+      if (key === '/api/studio/columns') {
+        // 栏目登记直接可改：账号、栏目、时点、模式、能力开关都在这里，不用手改 JSON。
+        const file = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url));
+        const columns = input.columns;
+        if (!columns || typeof columns !== 'object' || Array.isArray(columns)) throw failure(400, 'columns 需要是对象');
+        for (const [workflowId, entry] of Object.entries(columns)) {
+          if (!entry || typeof entry !== 'object') throw failure(400, '栏目登记格式不对：' + workflowId);
+          if (!Array.isArray(entry.times) || !entry.times.every(time => /^\d{1,2}:\d{2}$/.test(time)))
+            throw failure(400, '时点要写成 08:30 这样的格式：' + workflowId);
+          if (!['draft', 'publish'].includes(entry.mode)) throw failure(400, 'mode 只能是 draft 或 publish：' + workflowId);
+        }
+        writeFileSync(file, JSON.stringify(columns, null, 2) + '\n');
+        return send(res, 200, { columns });
+      }
       if (key === '/api/studio/conversation') return send(res, 202, await conversation.send(input));
       if (key === '/api/studio/workflow-run') return send(res, 202, await conversation.runWorkflow(input));
       if (key === '/api/studio/workflow-node-receipt') return send(res, 200, await conversation.verifyNode(input));

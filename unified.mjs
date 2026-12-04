@@ -24,7 +24,7 @@ function close(server) {
 
 export async function startUnified(options) {
   const preview = options.mode !== 'live';
-  const { database, maitianConfig, maitianHome, autoloopHome, agentWorkspace, rulesFile, copyEnforce,
+  const { database, maitianConfig, maitianHome, autoloopHome, agentWorkspace, rulesFile,
     copyCheck, port = preview ? 18787 : 8787, schedulerPort = preview ? 13350 : 3350,
     legacyAgentPort = preview ? null : 3351, pluginRegistry } = options;
   for (const value of [database, maitianConfig, maitianHome, autoloopHome, agentWorkspace, rulesFile])
@@ -94,7 +94,6 @@ export async function startUnified(options) {
       AGENT_DESK_TOOL_LOGS:path.join(path.dirname(database),'tool-logs'), MAITIAN_X_HISTORY_ORIGIN:origin });
     if (pluginRegistry) process.env.AGENT_DESK_TOOL_PLUGINS = pluginRegistry;
     if (copyCheck) Object.assign(process.env, { WORKBENCH_COPY_CHECK_PROGRAM:copyCheck.program, WORKBENCH_COPY_CHECK_SCRIPT:copyCheck.script });
-    if (copyEnforce === false) process.env.WORKBENCH_COPY_ENFORCE = 'off';
     embedded = await embedScheduler({ home:autoloopHome, rulesFile, database, port:schedulerPort, preview });
     const [mediaModule, { application }, databaseModule] = await Promise.all([
       import('./maitian/src/web.mjs'), import('./server.mjs'), import('./maitian/src/db.mjs')

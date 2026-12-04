@@ -4,7 +4,7 @@ import { agentInput, agentProfile, agentSkillText, runAgentCli } from './studio-
 import { saveMaitianDraft } from './maitian-draft.mjs';
 import { toolMaitianXHistory } from './maitian-x-history.mjs';
 import { reviewEditorialCopy } from './editorial-copy-review.mjs';
-import { studioTool } from './studio-tool-catalog.mjs';
+import { studioTool, studioToolEntries } from './studio-tool-catalog.mjs';
 import { toolText } from './studio-tool-cli.mjs';
 import { runPluginTool } from './tool-plugin-host.mjs';
 import { linearWorkflow, orderedWorkflow } from './workflow-graph.mjs';
@@ -168,7 +168,12 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
     const workdirs = new Set(rules.filter(rule => rule.botKind === 'workflow' && rule.botId === workflow.id && rule.cwd).map(rule => rule.cwd));
     const agent = agents.get(node.agentId), profile = agentProfile(agent, rules, workdirs.size === 1 ? [...workdirs][0] : workspace);
     try {
-      const inputs = upstreamInputs(graph, node, results, profile.inputs);
+      // 必填与否以工具契约为准（required:false 的输入允许没有上游）；插件工具查不到契约时退回节点声明。
+      const specs = profile.toolId ? (studioToolEntries().find(tool => tool.id === profile.toolId)?.inputSpecs ?? []) : [];
+      const requiredInputs = specs.length
+        ? profile.inputs.filter(name => specs.find(spec => spec.name === name)?.required !== false)
+        : profile.inputs;
+      const inputs = upstreamInputs(graph, node, results, requiredInputs);
       const outputs = outputFieldSpecs(graph, node, agents);
       const task = '本节点任务：\n' + (node.instructions?.trim() || profile.task)
         + (!node.parents.length && triggerInput ? '\n\n触发时提供的材料：\n' + triggerInput : '')

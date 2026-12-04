@@ -42,10 +42,40 @@ export const COPY_RULES = [
   }
 ];
 
-export function checkTitle(title) {
-  const results = COPY_RULES.map(rule => {
+export function checkTitle(title, rules = COPY_RULES) {
+  const results = rules.map(rule => {
     const outcome = rule.test(title);
     return { id: rule.id, label: rule.label, passed: outcome.pass, evidence: outcome.hit };
   });
   return { passed: results.every(item => item.passed), results };
+}
+
+// 节点可以自己定义规则，不必改代码。声明式写法，JSON 能表达：
+//   { label:'标题不许写「第一」', type:'notContains', value:'第一' }
+//   { label:'标题至少 25 字',     type:'minLength',  value:25 }
+//   { label:'标题要提到价格',     type:'regex',      value:'\\d+\\s*元' }
+export function customRule(spec, index = 0) {
+  const label = String(spec?.label ?? '').trim();
+  const value = spec?.value;
+  const type = String(spec?.type ?? '').trim();
+  const id = 'custom.' + (spec?.id ?? index);
+  if (!label) throw Error('自定义规则缺少 label（要在回执里显示的名字）');
+  const test = title => {
+    if (type === 'contains') { const ok = title.includes(String(value)); return { pass: ok, hit: ok ? [] : [String(value)] }; }
+    if (type === 'notContains') { const hit = title.includes(String(value)) ? [String(value)] : []; return { pass: hit.length === 0, hit }; }
+    if (type === 'minLength') { const n = [...title].length; return { pass: n >= Number(value), hit: n < Number(value) ? [`${n} 字`] : [] }; }
+    if (type === 'maxLength') { const n = [...title].length; return { pass: n <= Number(value), hit: n > Number(value) ? [`${n} 字`] : [] }; }
+    if (type === 'regex') {
+      let re;
+      try { re = new RegExp(String(value), 'u'); } catch { throw Error('自定义规则的正则写错了：' + value); }
+      const m = title.match(re);
+      return { pass: Boolean(m), hit: m ? [] : [String(value)] };
+    }
+    throw Error('自定义规则的类型只支持 contains / notContains / minLength / maxLength / regex，收到：' + (type || '空'));
+  };
+  return { id, label, detail: '节点自定义规则', test };
+}
+
+export function rulesFromSpecs(specs) {
+  return (Array.isArray(specs) ? specs : []).map((spec, index) => customRule(spec, index));
 }

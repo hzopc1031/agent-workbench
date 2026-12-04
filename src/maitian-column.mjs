@@ -47,9 +47,12 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
     typeof s.author !== 'string' || !s.author.trim() || !Array.isArray(s.sourceUrls) || !s.sourceUrls.length ||
     !s.sourceUrls.every(url => typeof url === 'string' && /^https?:\/\/[^\s]+$/u.test(url)) ||
     !s.sourceUrls.some(url => s.content.includes(url)) || !Array.isArray(s.images) || typeof s.reviewOnly !== 'boolean') throw Error('定稿缺少完整正文、署名、来源、素材清单或审核范围');
-  if (s.format !== 'post') throw Error('当前麦田栏目接口仅核实普通 X 帖能力。长文及封面保留在画布，本轮没有降级或投递');
   const columnPolicies = policies ?? read(policyFile);
   const p = columnPolicies[placement?.workflowId];
+  // 能力开关写在栏目登记里，改登记即改行为，不需要改代码。
+  const maxImages = Number.isInteger(p?.maxImages) ? p.maxImages : 4;
+  if (s.format !== 'post' && !p?.allowArticle)
+    throw Error('当前栏目只登记了普通 X 帖能力。要发长文，在该栏目登记里打开 allowArticle。');
   const bookkeeping = p?.afterDeliveryTool && p.afterDeliveryTool === placement?.nextTool;
   if (!p || (!placement?.terminal && !bookkeeping) || placement.nodeId !== p.nodeId || !['draft','publish'].includes(p.mode)) throw Error('此节点未登记栏目投递权限');
   if (!placement.reconcileOnly) {
@@ -70,8 +73,8 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   const folder = path.join(p.jobs, day, clock.replace(':','')), receipt = path.join(folder, 'workflow-delivery.json');
   const beforeCutover = p.publishFrom && !(time >= Date.parse(p.publishFrom));
   const mode = s.reviewOnly || beforeCutover ? 'draft' : p.mode;
-  if (p.reviewOrigin && mode !== 'draft') throw Error('已启用草稿审阅通知，只允许保存草稿');
-  if (s.images.length > 4) throw Error('普通 X 帖最多支持四张图片');
+  if (p.reviewOrigin && p.draftOnly !== false && mode !== 'draft') throw Error('该栏目登记为只允许存草稿；要直接发布，把登记里的 draftOnly 改成 false。');
+  if (s.images.length > maxImages) throw Error('本栏目最多支持 ' + maxImages + ' 张图片（登记可改）');
   const historyFile = path.join(p.jobs, 'history.json');
   const digest = createHash('sha256').update(s.content).digest('hex');
   const images = s.images.map(file => {
