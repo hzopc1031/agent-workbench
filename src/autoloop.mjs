@@ -229,6 +229,7 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
   }
 
   return { status, saveRule, syncBotAgent, removeBotRules, call, definitions, output,
-    workflowNodes: run => readAutoloopWorkflowNodes(home, run),
+    workflowNodes: run => readAutoloopWorkflowNodes(home, run,
+      run.state === 'queued' ? run.attempts : run.state === 'claimed' && Number.isSafeInteger(run.attempts) ? run.attempts + 1 : undefined),
     cliInvocation: runId => readAutoloopCliInvocation(home, runId) };
 }

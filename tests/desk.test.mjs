@@ -1134,6 +1134,25 @@ test('workflow graphs preserve reusable nodes, execute dependencies, and retain 
 
   const nativeLog = path.join(home, 'worker', 'runs', '54-1');
   await mkdir(nativeLog, { recursive: true });
+  const nativeEntry = { id: 54, agent: 'agent-workbench-workflow-' + legacy.id, manual: false, createdAt: at };
+  nativeRun = { ...nativeEntry, state: 'queued', attempts: 0 };
+  assert.equal((await request(endpoint + 'autoloop/54')).data.run.state, 'queued');
+  const activeStep = { id: 'start', name: '起点', state: 'running', input: '定时真实输入', output: '', startedAt: at };
+  await writeFile(path.join(nativeLog, 'stderr-1.log'), workflowEventPrefix + JSON.stringify(activeStep) + '\n');
+  nativeRun = { ...nativeEntry, state: 'claimed', attempts: 0, claimedAt: at };
+  const inProgress = (await request(endpoint + 'autoloop/54')).data;
+  assert.equal(inProgress.run.state, 'claimed');
+  assert.equal(inProgress.nodes[0].state, 'running');
+  const retryAt = '2026-11-30T12:06:00.000Z';
+  nativeRun = { ...nativeEntry, state: 'queued', attempts: 1, notBefore: retryAt };
+  const retry = (await request(endpoint + 'autoloop/54')).data;
+  assert.equal(retry.run.state, 'retrying');
+  assert.equal(retry.run.retryAt, retryAt);
+  assert.equal(retry.nodes[0].state, 'interrupted');
+  assert.equal(retry.nodes[0].input, activeStep.input);
+  assert.equal((await request(historyEndpoint)).data.runs.find(entry => entry.id === 'autoloop/54').state, 'retrying');
+  nativeRun = { ...nativeEntry, state: 'claimed', attempts: 1, claimedAt: retryAt };
+  assert.deepEqual((await request(endpoint + 'autoloop/54')).data.nodes, []);
   const longOutput = '定时节点输出'.repeat(4000);
   await writeFile(path.join(nativeLog, 'stderr-1.log'), [
     ...[{ id: 'start', name: '起点', state: 'running', input: '定时真实输入', output: '', startedAt: at },

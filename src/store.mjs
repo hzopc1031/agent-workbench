@@ -857,13 +857,13 @@ export function openStore(file, { readOnly = false } = {}) {
       ON CONFLICT(workflow_id,run_id) DO UPDATE SET nodes=excluded.nodes,updated_at=excluded.updated_at
       WHERE nodes<>excluded.nodes`).run(workflowId, runId, JSON.stringify(nodes), now()),
     workflowNodeRuns: workflowId => q('SELECT run_id FROM workflow_run_nodes WHERE workflow_id=? ORDER BY updated_at DESC LIMIT 110').all(workflowId),
-    workflowRunHistory: workflowId => q(`SELECT c.id||'/bot' AS id,c.created_at AS at,c.state,'手动运行' AS label,
+    workflowRunHistory: (workflowId, runId = null) => q(`SELECT c.id||'/bot' AS id,c.created_at AS at,c.state,'手动运行' AS label,
       c.created_at AS startedAt,
       CASE WHEN c.state IN ('finished','failed','interrupted') THEN c.updated_at END AS finishedAt
-      FROM studio_chat_turns c WHERE c.bot_kind='workflow' AND c.bot_id=?
+      FROM studio_chat_turns c WHERE c.bot_kind='workflow' AND c.bot_id=:workflowId AND (:runId IS NULL OR c.id||'/bot'=:runId)
       UNION ALL SELECT a.id,a.at,a.state,a.label, NULL AS startedAt, NULL AS finishedAt
-      FROM studio_chat_automation a WHERE a.bot_kind='workflow' AND a.bot_id=?
-      ORDER BY at DESC,id DESC`).all(workflowId, workflowId),
+      FROM studio_chat_automation a WHERE a.bot_kind='workflow' AND a.bot_id=:workflowId AND (:runId IS NULL OR a.id=:runId)
+      ORDER BY at DESC,id DESC`).all({ workflowId, runId }),
     workflowNodeHistory: (workflowId, nodeId, beforeAt, beforeId, limit) => q(`
       WITH history AS (
         SELECT n.run_id AS id, COALESCE(c.created_at,a.at,n.updated_at) AS at,

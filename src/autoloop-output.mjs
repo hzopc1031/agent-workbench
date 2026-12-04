@@ -69,7 +69,7 @@ export function readAutoloopOutput(home, run, kind) {
 }
 
 export function readAutoloopWorkflowNodes(home, run, attempt) {
-  if (run.state === 'queued') return null;
+  if (run.state === 'queued' && !attempt) return null;
   return readLogs(home, run.id, 'stderr', file => {
     const nodes = new Map();
     function consume(line) {

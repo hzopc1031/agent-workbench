@@ -2301,10 +2301,11 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       activeRun = runs.some(entry => entry.id.endsWith('/bot') && activeStates.has(entry.state)); updateRunButton();
       if (retryId) return;
       if (latest) {
-        const { nodes: stages } = await api('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id, run: latest.id }));
+        const { nodes: stages, run: detail } = await api('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id, run: latest.id }));
         if (!current()) return;
-        const total = runDurationLabel(latest, stages);
-        runStatus.textContent = latest.label + ' · ' + workflowRunLabel(latest.state) + (total ? ' · ' + total : '');
+        const snapshot = detail ?? latest;
+        const total = runDurationLabel(snapshot, stages);
+        runStatus.textContent = snapshot.label + ' · ' + workflowRunLabel(snapshot.state) + (total ? ' · ' + total : '');
         nodeRunStates.clear(); stages.forEach(st => nodeRunStates.set(st.id, st));
         statusElements.forEach((_, id) => showNodeStatus(id));
         drawEdges();
@@ -2599,14 +2600,14 @@ function chatRichBody(body) {
 }
 
 function workflowNodeState(state) {
-  return { waiting: '等待上游', running: '执行中', finished: '已返回输出', failed: '失败', skipped: '已跳过' }[state] ?? state;
+  return { waiting: '等待上游', running: '执行中', finished: '已返回输出', failed: '失败', skipped: '已跳过', interrupted: '已中断' }[state] ?? state;
 }
 
 // History views (Agent conversation, workflow run log, node history) share these:
 // a state badge, one short preview line and a fold for the full text.
 const foldState = new Map(); // fold key -> open; survives the periodic re-render
 const historyTone = { done: 'ok', finished: 'ok', failed: 'fail', interrupted: 'warning', unknown: 'warning',
-  running: 'warning', claimed: 'warning', queued: 'warning' };
+  running: 'warning', claimed: 'warning', queued: 'warning', retrying: 'warning' };
 const stateBadge = (label, state) => badge(label, historyTone[state] ?? 'dim');
 const isLongText = value => typeof value === 'string' && (value.length > 220 || value.split('\n').length > 4);
 function plainPreview(value, max = 120) {
@@ -2632,7 +2633,7 @@ function stepDurationLabel(item) {
   return '—';
 }
 function runDurationLabel(run, nodes) {
-  if (run?.state === 'running' || nodes?.some(item => item.state === 'running')) return '';
+  if (['running','claimed','queued','retrying'].includes(run?.state) || nodes?.some(item => item.state === 'running')) return '';
   const active = (nodes ?? []).filter(item => item.state && item.state !== 'waiting');
   let text = '';
   if (active.length && active.every(item => item.startedAt && item.finishedAt)) {
@@ -2674,7 +2675,7 @@ function foldField(label, control) {
 }
 
 function workflowRunLabel(state) {
-  return { running: '执行中', finished: '已完成', interrupted: '运行中断' }[state] ?? autoRunState[state] ?? state;
+  return { running: '执行中', finished: '已完成', interrupted: '运行中断', retrying: '等待重试' }[state] ?? autoRunState[state] ?? state;
 }
 
 // Named outputs: short values as "名称：值", multi-line or long text in its own
@@ -2771,7 +2772,7 @@ function workflowRunDetail(run, steps, verify) {
   const progress = node('div', { class: 'run-record-progress' });
   const reader = node('article', { class: 'run-record-reader', 'aria-label': '选中步骤的输入输出' });
   const nav = node('ol', { class: 'run-record-steps', 'aria-label': '本轮步骤' });
-  let index = steps.findIndex(item => ['running', 'failed'].includes(item.state) || item.stop);
+  let index = steps.findIndex(item => ['running', 'failed', 'interrupted'].includes(item.state) || item.stop);
   if (index < 0) index = 0;
   let view = 'output';
 
@@ -2823,7 +2824,7 @@ function workflowRunDetail(run, steps, verify) {
   function drawNav() {
     const count = state => steps.filter(item => stateOf(item) === state).length;
     progress.replaceChildren(node('strong', {}, '完成 ' + count('finished') + ' / ' + steps.length + ' 步'),
-      ...['running','failed','nothing','skipped','waiting'].filter(state => count(state)).map(state =>
+      ...['running','failed','interrupted','nothing','skipped','waiting'].filter(state => count(state)).map(state =>
         node('span', {}, (state === 'nothing' ? '无新结果' : workflowNodeState(state)) + ' ' + count(state))));
     nav.replaceChildren(...steps.map((item, position) => node('li', {},
       node('button', { type: 'button', class: 'run-record-step', onclick: () => {
@@ -2838,8 +2839,14 @@ function workflowRunDetail(run, steps, verify) {
 
   drawNav();
   drawStep();
-  return node('div', { class: 'run-record-detail' }, progress,
-    node('div', { class: 'run-record-layout' }, nav, reader));
+  return { element: node('div', { class: 'run-record-detail' }, progress,
+    node('div', { class: 'run-record-layout' }, nav, reader)), update(next) {
+      const currentId = steps[index].id;
+      steps = next;
+      index = Math.max(0, steps.findIndex(item => item.id === currentId));
+      drawNav();
+      drawStep();
+    } };
 }
 
 function openWorkflowRunLog(workflow, selected) {
@@ -2849,30 +2856,63 @@ function openWorkflowRunLog(workflow, selected) {
     'aria-label': selected ? '单轮运行详情' : '工作流运行记录' }, text('正在读取…'));
   const total = node('span', { class: 'muted run-duration' });
   const state = selected && node('span', {}, stateBadge(workflowRunLabel(selected.state), selected.state));
-  const recordedAt = selected?.startedAt || selected?.at;
+  const timing = node('span', { class: 'muted' });
+  const note = node('p', { class: 'muted', hidden: true });
+  function showRun(run, steps) {
+    state.replaceChildren(stateBadge(workflowRunLabel(run.state), run.state));
+    const at = run.retryAt || run.startedAt || run.at;
+    timing.replaceChildren(...(at ? [node('time', { datetime: at }, (run.retryAt ? '最早重试 ' : run.startedAt ? '开始 ' : '记录 ') + date(at))] : []));
+    total.textContent = runDurationLabel(run, steps).replace(/^总耗时 —$/, '');
+    note.hidden = run.state !== 'retrying' || !steps?.length;
+    note.textContent = '以下是上次尝试的节点记录。';
+  }
+  if (selected) showRun(selected);
   openDialog(workflow.name + (selected ? ' · 本轮详情' : ' · 运行记录'), selected && node('div', { class: 'run-record-header' },
-    button('返回运行记录', () => openWorkflowRunLog(workflow)), node('strong', {}, selected.label), state,
-    recordedAt && node('time', { datetime: recordedAt }, (selected.startedAt ? '开始 ' : '记录 ') + date(recordedAt)), total), list);
+    button('返回运行记录', () => openWorkflowRunLog(workflow)), node('strong', {}, selected.label), state, timing, total), selected && note, list);
+  if (selected) {
+    let reader, lastSnapshot;
+    const current = () => dialog.open && $('#workflow-run-log') === list;
+    const verify = async item => {
+      const { node: verified } = await api('/api/studio/workflow-node-receipt', { botId: workflow.id, runId: selected.id, nodeId: item.id });
+      if (!current()) return null;
+      const { runs } = await api(endpoint + new URLSearchParams({ id: workflow.id }));
+      if (!current()) return null;
+      const run = runs.find(entry => entry.id === selected.id);
+      if (run) showRun(run);
+      return verified;
+    };
+    async function refresh() {
+      if (!current()) return;
+      let retry = false;
+      try {
+        const { run = selected, nodes: steps } = await api(endpoint + params);
+        if (!current()) return;
+        const snapshot = JSON.stringify([run, steps]);
+        if (snapshot !== lastSnapshot) {
+          showRun(run, steps);
+          if (!steps.length) {
+            reader = null;
+            list.replaceChildren(text('当前轮次还没有节点输入输出。'));
+          } else if (reader) reader.update(steps);
+          else {
+            reader = workflowRunDetail(run, steps, verify);
+            list.replaceChildren(reader.element);
+          }
+          lastSnapshot = snapshot;
+        }
+        retry = ['running','claimed','queued','retrying'].includes(run.state);
+      } catch (cause) {
+        if (!current()) return;
+        if (!lastSnapshot) list.replaceChildren(text(cause.message));
+        retry = Boolean(lastSnapshot);
+      }
+      if (retry) setTimeout(refresh, 5000);
+    }
+    void refresh();
+    return;
+  }
   void api(endpoint + params).then(data => {
     if (!dialog.open || $('#workflow-run-log') !== list) return;
-    if (selected) {
-      const updateDuration = () => { total.textContent = runDurationLabel(selected, data.nodes).replace(/^总耗时 —$/, ''); };
-      updateDuration();
-      list.replaceChildren(data.nodes.length ? workflowRunDetail(selected, data.nodes, async item => {
-        const { node: verified } = await api('/api/studio/workflow-node-receipt', { botId: workflow.id, runId: selected.id, nodeId: item.id });
-        if (!dialog.open || $('#workflow-run-log') !== list) return null;
-        const { runs } = await api(endpoint + new URLSearchParams({ id: workflow.id }));
-        if (!dialog.open || $('#workflow-run-log') !== list) return null;
-        const current = runs.find(run => run.id === selected.id);
-        if (current) {
-          Object.assign(selected, current);
-          state.replaceChildren(stateBadge(workflowRunLabel(current.state), current.state));
-          updateDuration();
-        }
-        return verified;
-      }) : text('当前轮次还没有节点输入输出。'));
-      return;
-    }
     const rows = data.runs.map(run => node('div', { class: 'row history-row' },
       node('div', { class: 'history-row-main' },
         node('div', { class: 'history-row-title' }, node('strong', {}, run.label), stateBadge(workflowRunLabel(run.state), run.state)),

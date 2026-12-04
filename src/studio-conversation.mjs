@@ -19,14 +19,15 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     return bot;
   }
 
-  function capture(current) {
+  function capture(current, runId) {
     if (!current.online) return;
     for (const item of current.state.runs) {
+      const id = 'autoloop/' + item.id;
+      if (runId && id !== runId) continue;
       const binding = studioTargetPattern.exec(item.agent);
       if (!binding || !uuid.test(binding[2])) continue;
       const [, kind, botId] = binding;
       const output = autoloop.output?.(item, kind);
-      const id = 'autoloop/' + item.id;
       const terminalKey = item.finishedAt && id + '/' + item.finishedAt;
       if (kind === 'workflow' && !capturedWorkflowRuns.has(terminalKey)) {
         const nodes = autoloop.workflowNodes?.(item);
@@ -70,25 +71,42 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       active: messages.some(item => item.state === 'running') || (upstream.online && automatic.some(item => running.has(item.state))) };
   }
 
-  function withRunTiming(run, nodes) {
+  function runDetails(run, nodes, native) {
     const active = (nodes ?? []).filter(item => item.state && item.state !== 'waiting');
+    if (run.state === 'queued' && (native?.attempts > 0 || active.length > 0)) {
+      return { ...run, state: 'retrying', ...(native?.notBefore && { retryAt: native.notBefore }) };
+    }
     if (active.length && active.every(item => item.startedAt && item.finishedAt)) {
       const startedAt = active.map(item => item.startedAt).sort()[0];
       const finishedAt = active.map(item => item.finishedAt).sort().at(-1);
       return { ...run, startedAt, finishedAt };
     }
-    return { ...run, startedAt: run.startedAt ?? null, finishedAt: run.finishedAt ?? null };
+    return { ...run, startedAt: run.startedAt ?? native?.claimedAt ?? null, finishedAt: run.finishedAt ?? null };
   }
 
-    async function nodes(id, run, node) {
+  function displayNode(item, run) {
+    return run?.state && !['running', 'claimed'].includes(run.state) && item.state === 'running'
+      ? { ...item, state: 'interrupted' } : item;
+  }
+
+  async function nodes(id, run, node) {
     find('workflow', id);
+    if (run != null && (!run || run.length > 100 || (node != null && !/^[\w-]{1,80}$/.test(node))))
+      throw failure(400, '轮次或节点编号无效');
+    const live = run == null || run.startsWith('autoloop/') ? await autoloop.status() : null;
+    if (live) capture(live, run);
+    const status = new Map((live?.state?.runs ?? []).map(item => ['autoloop/' + item.id, item]));
     if (run == null) {
-      capture(await autoloop.status());
-      return { runs: store.workflowRunHistory(id).map(item => withRunTiming(item, store.workflowNodes(id, item.id))) };
+      return { runs: store.workflowRunHistory(id).map(item => runDetails(item, store.workflowNodes(id, item.id), status.get(item.id))) };
     }
-    if (!run || run.length > 100 || (node != null && !/^[\w-]{1,80}$/.test(node))) throw failure(400, '轮次或节点编号无效');
-    const detail = store.workflowNodes(id, run);
-    return { nodes: (node == null ? detail : detail.filter(item => item.id === node)).map(item => receiptAction(item, run)) };
+    const native = status.get(run);
+    const recorded = store.workflowNodes(id, run);
+    const detail = native?.state === 'claimed' && native.claimedAt && recorded.some(item => item.startedAt) &&
+      recorded.every(item => !item.startedAt || Date.parse(item.startedAt) < Date.parse(native.claimedAt)) ? [] : recorded;
+    const [entry] = store.workflowRunHistory(id, run);
+    const summary = entry && runDetails(entry, detail, native);
+    return { ...(summary && { run: summary }), nodes: (node == null ? detail : detail.filter(item => item.id === node))
+      .map(item => receiptAction(displayNode(item, summary), run)) };
   }
 
   function receiptAction(node, run) {
@@ -121,7 +139,10 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     const rows = store.workflowNodeHistory(id, node, at, run, pageSize + 1);
     const page = rows.slice(0, pageSize);
     const last = page.at(-1);
-    return { entries: page.map(({ detail, ...entry }) => ({ ...entry, node: receiptAction(JSON.parse(detail), entry.id) })),
+    return { entries: page.map(({ detail, ...entry }) => {
+      const item = displayNode(JSON.parse(detail), entry);
+      return { ...entry, node: receiptAction(item, entry.id) };
+    }),
       next: rows.length > pageSize ? last.at + '|' + last.id : null };
   }
 
