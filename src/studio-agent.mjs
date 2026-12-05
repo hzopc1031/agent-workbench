@@ -128,8 +128,8 @@ export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, se
     // Antigravity has no Autoloop adapter in the pinned version; it runs through its own print mode.
     const textOnly = agent.execution?.textOnly === true;
     const reply = textOnly && placement && placement.nodeId !== placement.workflowId
-      ? await toolText({ agent, cliDirectory, prompt: input, onInvocation: onInput, textOnly })
-      : await runAgyConversation(cwd, input, cliDirectory, sessionId || null, agent.model, onInput, textOnly);
+      ? await toolText({ agent, cliDirectory, prompt: input, onInvocation: onInput, textOnly, timeoutMs: cliTimeoutMs })
+      : await runAgyConversation(cwd, input, cliDirectory, sessionId || null, agent.model, onInput, textOnly, cliTimeoutMs);
     const result = agent.execution?.editorialDraft ? parseEditorialDraft(reply.text, outputs) : agentResult(reply.text, outputs);
     return { ...result, sessionId: reply.sessionId ?? null };
   }
