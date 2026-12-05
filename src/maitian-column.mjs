@@ -35,6 +35,16 @@ async function api(route, body) {
   return data;
 }
 
+// Round folder shared by image-producing tools and delivery, so both compute the
+// same directory from the same policy fields.
+export function deliveryFolder(policy, at, now = Date.now) {
+  const time = at ? Date.parse(at) : now();
+  const effectiveTime = Number.isFinite(time) ? time : now();
+  const [day, clock] = new Intl.DateTimeFormat('sv-SE', { timeZone: policy.timezone, year:'numeric', month:'2-digit', day:'2-digit',
+    hour:'2-digit', minute:'2-digit', hourCycle:'h23' }).format(effectiveTime).split(' ');
+  return { time: effectiveTime, day, clock, folder: path.join(policy.jobs, day, clock.replace(':','')) };
+}
+
 // Only the native scheduler supplies placement.schedule. None of the publishing
 // authority (account, mode, time, destination directory) comes from model output.
 export async function deliverColumn({ inputs, placement, runId, policies, request = api, readDraft = readMaitianXDraft,
@@ -65,13 +75,10 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
   // 时点、规则名、启用开关一律不在这里重复判断。
   if (!placement.schedule && !placement.reconcileOnly)
     return { text: '手动预览，未投递。\n\n' + s.content, fields: { state:'preview', postId:'', ...noNotice } };
-  const time = placement.schedule?.at ? Date.parse(placement.schedule.at) : now();
-  const effectiveTime = Number.isFinite(time) ? time : now();
-  const [day, clock] = new Intl.DateTimeFormat('sv-SE', { timeZone: p.timezone, year:'numeric', month:'2-digit', day:'2-digit',
-    hour:'2-digit', minute:'2-digit', hourCycle:'h23' }).format(effectiveTime).split(' ');
+  const { time: effectiveTime, day, clock, folder } = deliveryFolder(p, placement.schedule?.at, now);
   const slot = day + '/' + clock, runKey = p.keyPrefix + slot;
-  const folder = path.join(p.jobs, day, clock.replace(':','')), receipt = path.join(folder, 'workflow-delivery.json');
-  const beforeCutover = p.publishFrom && !(time >= Date.parse(p.publishFrom));
+  const receipt = path.join(folder, 'workflow-delivery.json');
+  const beforeCutover = p.publishFrom && !(effectiveTime >= Date.parse(p.publishFrom));
   const mode = s.reviewOnly || beforeCutover ? 'draft' : p.mode;
   if (p.reviewOrigin && p.draftOnly !== false && mode !== 'draft') throw Error('该栏目登记为只允许存草稿；要直接发布，把登记里的 draftOnly 改成 false。');
   if (s.images.length > maxImages) throw Error('本栏目最多支持 ' + maxImages + ' 张图片（登记可改）');
