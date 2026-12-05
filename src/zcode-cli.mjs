@@ -108,7 +108,7 @@ export function readZcodeResult(stdout, stderr) {
   throw Error(label + (detail ? ' 未完成本轮：' + detail.slice(0, 300) : ' 未返回正文，请检查安装、登录及运行记录。'));
 }
 
-export async function runZcode({ cwd, prompt, directory, model, sessionId, onInvocation, timeoutMs = 5 * 60 * 1000 }) {
+export async function runZcode({ cwd, prompt, directory, model, sessionId, onInvocation, timeoutMs = 10 * 60 * 1000 }) {
   const program = findZcode(directory);
   if (!program) throw Error('未找到 ' + label + '，请检查安装目录。');
   if (sessionId && !/^[a-z0-9][\w./:@\[\]-]{0,159}$/i.test(sessionId)) throw Error('模型或会话编号无效');

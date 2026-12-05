@@ -158,7 +158,7 @@ export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, se
   }
   // Both CLIs read UTF-8 stdin. Business inputs never enter the shell command line.
   const { file, args, shim } = headlessCommand(program, [...flags, '-'], env);
-  const timeoutMs = 10 * 60 * 1000;
+  const timeoutMs = cliTimeoutMs ?? 10 * 60 * 1000;
   const invocation = cliInvocation({ file, args, cwd, env, stdin, timeoutMs, windowsVerbatim: shim, role: '工作台 spawn' });
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { cwd, env, windowsHide: true, windowsVerbatimArguments: shim, stdio: ['pipe', 'pipe', 'pipe'] });

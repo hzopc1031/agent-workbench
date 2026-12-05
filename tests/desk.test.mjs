@@ -13,7 +13,7 @@ import { createAutoloop, writeAutoloopJson } from '../src/autoloop.mjs';
 import { failure, openStore } from '../src/store.mjs';
 import { runStudioWorkflow } from '../src/studio-runner.mjs';
 import { agentProfile, agentResult } from '../src/studio-agent.mjs';
-import { validateWorkflowGraph, workflowEventPrefix } from '../src/workflow-graph.mjs';
+import { agentDefinition, validateWorkflowGraph, workflowEventPrefix } from '../src/workflow-graph.mjs';
 import { readSkillGuides, skillCatalog } from '../src/studio-skills.mjs';
 import { requestDshPlan } from '../src/egg-bot.mjs';
 
@@ -1286,6 +1286,16 @@ test('runStudioWorkflow replays only the named node on recorded parents', async 
       return { text: '重写说明', fields: { submission: { title: '新标题', content: '新稿' } } };
     } });
   assert.deepEqual({ reads, failed: rewritten.failed, text: rewritten.text }, { reads: 0, failed: false, text: '写稿：重写说明' });
+  // The time limit of a node is set in minutes and is ten when the node does not set one.
+  assert.equal(agentDefinition({ task: '写稿', timeoutMinutes: 4 }).timeoutMinutes, 4);
+  assert.throws(() => agentDefinition({ timeoutMinutes: 0 }), /运行时长上限/);
+  const limits = [];
+  for (const execution of [undefined, { timeoutMinutes: 4 }]) {
+    await runStudioWorkflow({ workflow: { agentNodes: [{ id: 'solo', name: '单步', cli: 'codex', ...(execution && { execution }) }],
+      graph: { nodes: [{ id: 'solo', agentId: 'solo', instructions: '单步任务', x: 0, y: 0 }], edges: [] } }, directoryFor: () => '',
+      execute: async ({ cliTimeoutMs }) => { limits.push(cliTimeoutMs); return '完成'; } });
+  }
+  assert.deepEqual(limits, [10 * 60 * 1000, 4 * 60 * 1000]);
 });
 
 test('workflow graphs preserve reusable nodes, execute dependencies, and retain manual and scheduled node output', async t => {

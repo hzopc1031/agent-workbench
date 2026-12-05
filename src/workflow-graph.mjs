@@ -17,9 +17,12 @@ export function agentDefinition(value = {}, { allowUnavailableTool = false } = {
   const task = value.task ?? '';
   if (typeof task !== 'string' || task.length > 8000) throw Error('预设任务最多 8000 字');
   if (value.textOnly !== undefined && typeof value.textOnly !== 'boolean') throw Error('写作模式须为布尔值');
+  if (value.timeoutMinutes !== undefined && !(Number.isInteger(value.timeoutMinutes) && value.timeoutMinutes > 0))
+    throw Error('运行时长上限须为正整数分钟');
   if (value.editorialDraft !== undefined && typeof value.editorialDraft !== 'boolean') throw Error('纯文本定稿模式须为布尔值');
   if (value.editorialDraft && (!value.textOnly || value.toolId)) throw Error('纯文本定稿须由纯写作 Agent 执行');
   const base = { task: task.trim(), ...(value.skills !== undefined && { skills: validateSkillReferences(value.skills) }),
+    ...(value.timeoutMinutes !== undefined && { timeoutMinutes: value.timeoutMinutes }),
     ...(value.textOnly && { textOnly: true }), ...(value.editorialDraft && { editorialDraft: true }) };
   function fields(list = []) {
     if (!Array.isArray(list) || list.length > 16 || new Set(list).size !== list.length) throw Error('最多允许 16 个不重复字段');

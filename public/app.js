@@ -678,6 +678,8 @@ function agentSettingsFields(agent, onEdit) {
   const tool = select([['', '由 CLI 执行'], ...tools.map(item => [item.id, item.name])], agent?.execution?.toolId ?? '');
   const textOnly = node('input', { type: 'checkbox' });
   textOnly.checked = agent?.execution?.textOnly === true;
+  const minutes = node('input', { type: 'number', min: '1', max: '180', step: '1' });
+  minutes.value = agent?.execution?.timeoutMinutes ?? '';
   const custom = { inputs: required.value, outputs: outputs.value };
   const showToolFields = () => {
     const current = tools.find(item => item.id === tool.value);
@@ -697,10 +699,11 @@ function agentSettingsFields(agent, onEdit) {
       description: description.value.trim(),
       ...(canConfigure && { execution: { task: task.value.trim(), inputs: list(required), outputs: list(outputs),
         ...(tool.value && { toolId: tool.value }), ...(textOnly.checked && { textOnly: true }),
+        ...(minutes.value && { timeoutMinutes: Number(minutes.value) }),
         ...(selected !== undefined && { skills: selected }) } }) };
   };
   if (onEdit) {
-    for (const box of [name, description, task, required, outputs]) box.addEventListener('input', () => onEdit(read()));
+    for (const box of [name, description, task, required, outputs, minutes]) box.addEventListener('input', () => onEdit(read()));
     for (const box of [provider, cli, modelPicker.control, tool, textOnly]) box.addEventListener('change', () => onEdit(read()));
   }
   return { read, fields: [
@@ -712,6 +715,7 @@ function agentSettingsFields(agent, onEdit) {
     node('details', { class: 'bot-advanced' }, node('summary', {}, '高级设置'),
       tools.length > 0 && field('预设任务的执行工具', tool),
       canConfigure && node('label', { class: 'row' }, textOnly, '仅使用已提供的材料'),
+      canConfigure && field('运行时长上限（分钟，留空为 10）', minutes),
       canConfigure && field('必填输入（顿号分隔）', required), canConfigure && field('命名输出（顿号分隔）', outputs),
       field('历史记录来源', provider), text('用于统一询问读取历史。'), studioData().canRunAgents && pathText)
   ] };

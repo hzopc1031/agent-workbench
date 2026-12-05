@@ -56,7 +56,7 @@ export function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId
   const file = shim ? (process.env.ComSpec || 'cmd.exe') : program;
   const args = shim ? ['/d', '/v:off', '/s', '/c', '""%WORKBENCH_BACKGROUND_CLI%" ' + flags.join(' ') + '"'] : flags;
   if (shim) env.WORKBENCH_BACKGROUND_CLI = program;
-  const limit = timeoutMs ?? 5 * 60 * 1000;
+  const limit = timeoutMs ?? 10 * 60 * 1000;
   return new Promise((resolve, reject) => {
     const child = execFile(file, args, { cwd, env, windowsHide: true, windowsVerbatimArguments: shim,
       encoding: 'utf8', timeout: limit, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
