@@ -30,6 +30,7 @@ import { configuredSummaries,accountSummary } from './l1-summary.mjs';
 import { displayNick } from './web-text.mjs';
 import {collectionKey} from './l1-collection-window.mjs';
 import {PLATFORM_CATALOG,platformById,selectedPlatforms,choosePlatform} from './platform-registry.mjs';
+import {DEFAULT_GROUP,accountGroups,saveAccountGroups,scopeOf,ownsPlatform,ownsXAccount} from './account-groups.mjs';
 import {readCollectionSchedule} from './l1-schedule.mjs';
 import {createCollectionScheduler} from './l1-schedule-runner.mjs';
 import {runMidnight} from '../scripts/l1-midnight.mjs';
@@ -73,6 +74,20 @@ function accountStatusForList(id) {
 }
 function collectionStatus(accountId){
   return {platforms:l1Status(accountId||'default'),xAccounts:listXAccounts(db,config).map(a=>({...a,status:accountStatusForList(a.id)})),actions:actions.slice(-8).reverse()};
+}
+// 请求里的账户类型；X 账户不属于该类型时，用类型下的第一个 X 账户。
+function requestScope(search){
+  const group=accountGroups(db).find(g=>g.id===search.get('group')),scope=scopeOf(group),asked=search.get('xAccount');
+  return {group,scope,xId:scope?.x.length?(scope.x.includes(asked)?asked:scope.x[0]):asked};
+}
+// 只保留所选类型账户发布的平台任务；X 作品按链接里的账号判断归属。
+function ownedEpisode(row, ep, scope, xId){
+  const handle=row.tasks.find(t=>t.platform==='x')?.url?.match(/^https:\/\/(?:x|twitter)\.com\/([^/]+)\/status\//i)?.[1]||JSON.parse(getSnapshot(ep.id)?.project||'{}').account,
+    mine=handle?handle.toLowerCase()===resolveXRecord(db,config,xId).handle?.toLowerCase():xId==='default',
+    keep=t=>ownsPlatform(scope,t.platform)&&(t.platform!=='x'||mine);
+  if(row.tasks.every(keep))return row;
+  const tasks=row.tasks.filter(keep);
+  return {...row,tasks,views:tasks.reduce((n,t)=>n+(t.m?.views||0),0),inter:tasks.reduce((n,t)=>n+['likes','comments','favorites','shares'].reduce((m,k)=>m+(t.m?.[k]||0),0),0)};
 }
 
 function launchDueAgeSampling(){
@@ -135,9 +150,9 @@ export function episodeView(ep, full = false) {
 }
 
 const ACT = { links: '取链接', mark: '标记', 'login-expired': '登录过期', upload: '上传', fill: '填写', submit: '提交', verify: '核对' };
-export function feed(n = 14) {
+export function feed(n = 14, visible, scope) {
   const names = Object.fromEntries(episodes().map(e => [e.id, e.episode])), nicks = Object.fromEntries(episodes().map(e => [e.id, nickOf(e.name, readPj(e.dir))]));
-  return db.prepare('SELECT * FROM logs ORDER BY id DESC LIMIT ?').all(n).map(l => {
+  return db.prepare('SELECT * FROM logs ORDER BY id DESC LIMIT ?').all(n).filter(l=>(!l.platform||ownsPlatform(scope,l.platform))&&(l.platform!=='x'||!visible||!l.episode_id||visible.has(l.episode_id))).map(l => {
     let r = l.result || ''; try { const j = JSON.parse(r); r = j.status || j.note || ''; } catch {}
     return { ts: l.ts, episode: names[l.episode_id] || '', nick: nicks[l.episode_id] || '', platform: NAMES[l.platform] || l.platform || '', action: ACT[l.action] || l.action, result: STATE_CN[r] || String(r).slice(0, 40) };
   });
@@ -191,27 +206,21 @@ export function l1Status(xAccountId='default') {
 // 纯本地数据读取；overview/status 均不连接浏览器。
 function canUseXAccount(id){try{const r=resolveXRecord(db,config,id),s=l1Status(id).x;return !!r.handle&&s.loginStatus.state==='logged_in'&&!!s.identity?.confirmedAt;}catch{return false;}}
 function xPublishAccounts(){return listXAccounts(db,config).filter(a=>canUseXAccount(a.id)).map(({id,label,handle})=>({id,label,handle}));}
-export function overviewData(xAccountId='default') {
-  const scoped=xAccountConfig(config,xAccountId,db),selectedX=resolveXRecord(db,config,xAccountId);
-  const visible=episodes().map(e=>{
-    const row=episodeView(e),project=JSON.parse(getSnapshot(e.id)?.project||'{}');
-    const handle=row.tasks.find(t=>t.platform==='x')?.url?.match(/^https:\/\/(?:x|twitter)\.com\/([^/]+)\/status\//i)?.[1]||project.account;
-    const owns=handle?handle.toLowerCase()===selectedX.handle?.toLowerCase():xAccountId==='default';
-    if(!owns){row.tasks=row.tasks.filter(t=>t.platform!=='x');row.views=row.tasks.reduce((n,t)=>n+(t.m?.views||0),0);row.inter=row.tasks.reduce((n,t)=>n+['likes','comments','favorites','shares'].reduce((m,k)=>m+(t.m?.[k]||0),0),0);}
-    return row;
-  }).filter(e=>e.tasks.length);
+export function overviewData(xAccountId='default', group) {
+  const scope=scopeOf(group),scoped=xAccountConfig(config,xAccountId,db);
+  const visible=episodes().map(e=>ownedEpisode(episodeView(e),e,scope,xAccountId)).filter(e=>e.tasks.length);
   const visibleIds=new Set(visible.filter(e=>e.tasks.some(t=>t.platform==='x')).map(e=>e.id));
   const at = e => Date.parse(e.publishedAt || e.observedAt || e.createdAt) || 0;
   return {
-    commentBusy:comments.busy(),xAccountId,xLocalAccounts:registeredXRoutes().filter(r=>r.handle).map(({key,label,handle})=>({key,label,handle})),xAccounts:listXAccounts(db,config).map(a=>({...a,status:accountStatusForList(a.id),summary:a.handle?accountSummary(db,'x',a.handle):null})),
-    platforms:PLATFORM_CATALOG.map(p=>({...p,selected:selectedPlatforms(db).includes(p.id)})),
-    accountSummaries: configuredSummaries(db, scoped, l1Account),
+    commentBusy:comments.busy(),xAccountId,accountGroupId:group?.id??DEFAULT_GROUP,accountGroups:accountGroups(db),xLocalAccounts:registeredXRoutes().filter(r=>r.handle).map(({key,label,handle})=>({key,label,handle})),xAccounts:listXAccounts(db,config).filter(a=>ownsXAccount(scope,a.id)).map(a=>({...a,status:accountStatusForList(a.id),summary:a.handle?accountSummary(db,'x',a.handle):null})),
+    platforms:PLATFORM_CATALOG.filter(p=>ownsPlatform(scope,p.id)).map(p=>({...p,selected:selectedPlatforms(db,group?.id).includes(p.id)})),
+    accountSummaries: configuredSummaries(db, scoped, l1Account, undefined, group),
     episodes: visible.sort((a, b) => at(b) - at(a) || a.id.localeCompare(b.id)),
     site: { days: db.prepare('SELECT * FROM site_daily ORDER BY day').all(), channels: db.prepare('SELECT * FROM site_channels ORDER BY revenue DESC').all(),
       campaigns: db.prepare('SELECT * FROM site_campaigns ORDER BY reg DESC').all(), campaignsOn: getMeta('siteCampaigns') === 'on' },
-    metrics: db.prepare('SELECT day, episode_id, platform, views FROM metrics ORDER BY day').all().filter(r=>r.platform!=='x'||visibleIds.has(r.episode_id)),
-    followers: [...db.prepare("SELECT day, platform, total, gain, loss, source FROM followers WHERE platform!='x' AND day >= date('now','localtime','-40 day') ORDER BY day").all(),...xFollowerRows(db,selectedX.handle)],
-    samples: db.prepare('SELECT ts, episode_id, platform, views FROM samples ORDER BY ts').all().filter(r=>r.platform!=='x'||visibleIds.has(r.episode_id)), feed: feed()
+    metrics: db.prepare('SELECT day, episode_id, platform, views FROM metrics ORDER BY day').all().filter(r=>ownsPlatform(scope,r.platform)&&(r.platform!=='x'||visibleIds.has(r.episode_id))),
+    followers: [...db.prepare("SELECT day, platform, total, gain, loss, source FROM followers WHERE platform!='x' AND day >= date('now','localtime','-40 day') ORDER BY day").all().filter(r=>ownsPlatform(scope,r.platform)),...xFollowerRows(db,resolveXRecord(db,config,xAccountId).handle)],
+    samples: db.prepare('SELECT ts, episode_id, platform, views FROM samples ORDER BY ts').all().filter(r=>ownsPlatform(scope,r.platform)&&(r.platform!=='x'||visibleIds.has(r.episode_id))), feed: feed(14, visibleIds, scope)
   };
 }
 
@@ -340,10 +349,10 @@ export async function handle(req, res, { agentRoute } = {}) {
     return send(res, 200, widgetPage(widgetScript(req, 'maitian-loader.js')), 'text/html; charset=utf-8');
   }
   if (u.pathname === '/api/overview') {
-    const xId=u.searchParams.get('xAccount')||'default';try{xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
+    const {group,scope,xId}=requestScope(u.searchParams),xAccount=xId||'default';try{xAccountConfig(config,xAccount,db);}catch(error){return send(res,400,{error:error.message});}
     return send(res, 200, { name: config.name || '麦田', siteOn: !!SITE, siteName: SITE ? SITE.name : '', siteLogo: !!(SITE && config.site.logo), board: config.board && config.board.url, driver: config.driver,
-      ...overviewData(xId), actions: actions.slice(-8).reverse(),
-      health: { mode: 'l1', daemon: false, schedule:collectionScheduler.status(), ageSampling:{enabled:ageSamplingEnabled(),platforms:agePlatforms,last:JSON.parse(getMeta('l1:age:last')||'null')}, platforms: l1Status(xId) }, publishPrep: prep.publicCapabilities(), now: new Date().toISOString() });
+      ...overviewData(xAccount, group), actions: actions.slice(-8).reverse().filter(a=>(!a.platform||ownsPlatform(scope,a.platform))&&ownsXAccount(scope,a.accountId||'default')),
+      health: { mode: 'l1', daemon: false, schedule:collectionScheduler.status(), ageSampling:{enabled:ageSamplingEnabled(),platforms:agePlatforms,last:JSON.parse(getMeta('l1:age:last')||'null')}, platforms: l1Status(xAccount) }, publishPrep: prep.publicCapabilities(), now: new Date().toISOString() });
   }
   if (u.pathname === '/api/age-sampling' && req.method === 'POST') {
     if (!isLoopback(req.socket.remoteAddress)||req.headers.origin!==`http://${req.headers.host}`||!req.headers['content-type']?.startsWith('application/json')) return send(res,403,{error:'只接受麦田本机页面操作'});
@@ -384,21 +393,25 @@ export async function handle(req, res, { agentRoute } = {}) {
   if (u.pathname === '/api/l1/status' && req.method === 'GET') {
     try{return send(res,200,{...collectionStatus(u.searchParams.get('accountId')),schedule:collectionScheduler.status(),comments:{running:comments.busy(),queued:comments.list({limit:1}).counts.queued}});}catch(error){return send(res,400,{error:error.message});}
   }
-  if(u.pathname==='/api/l1/x-accounts'&&['POST','DELETE'].includes(req.method)){
+  if (u.pathname === '/api/l1/x-accounts'&&['POST','DELETE'].includes(req.method)){
     if(!isLoopback(req.socket.remoteAddress)||req.headers.origin!==`http://${req.headers.host}`||!req.headers['content-type']?.startsWith('application/json'))return send(res,403,{error:'只接受工作台本机页面操作'});
     let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096)return send(res,413,{error:'请求过大'});}
     try {
       if(actions.some(a=>!a.done)||prep.busy()||comments.busy())return send(res,409,{error:'已有操作在运行，请稍候'});
-      const input=JSON.parse(raw);
-      if(req.method==='DELETE')return send(res,200,{ok:true,id:deleteUnboundXAccount(db,input)});
-      return send(res,200,{ok:true,account:createXAccount(db,input)});
-    } catch(error) {return send(res,400,{error:error.message});}
+      const input=JSON.parse(raw),group=input?.group;if(!Array.isArray(input))delete input?.group;
+      // 新增或删除的 X 账户同步进出所选账户类型。
+      const sync=(id,member)=>group&&saveAccountGroups(db,accountGroups(db).map(g=>g.id===group?{...g,accounts:{...g.accounts,x:(g.accounts?.x??[]).filter(x=>x!==id).concat(member?[id]:[])}}:g));
+      if(req.method==='DELETE'){const removed=deleteUnboundXAccount(db,input);sync(removed,false);return send(res,200,{ok:true,id:removed});}
+      const account=createXAccount(db,input);sync(account.id,true);
+      return send(res,200,{ok:true,account});
+    } catch (error) {return send(res,400,{error:error.message});}
   }
   if (u.pathname === '/api/prep/status') {
     if(!isLoopback(req.socket.remoteAddress)||!localRequestAllowed(req))return send(res,403,{code:'LOCAL_ONLY',error:'仅允许同源本机直连调用'});
     if(req.method!=='GET')return send(res,405,{error:'状态汇总仅供读取'},undefined,{allow:'GET'});
-    const xId=u.searchParams.get('xAccount');try{if(xId)xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
-    return send(res,200,{...readPrepStatus(db,{config,xAccountId:xId,selected:selectedPlatforms(db),capabilities:prep.publicCapabilities(),secrets:[W.key,W.widgetToken]}),xPublishAccounts:xPublishAccounts()});
+    const {group,scope,xId}=requestScope(u.searchParams),owned=scope?new Set(PLATFORM_CATALOG.filter(p=>ownsPlatform(scope,p.id)).map(p=>p.id)):undefined;
+    try{if(scope)xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
+    return send(res,200,{...readPrepStatus(db,{config,xAccountId:xId,selected:selectedPlatforms(db,group?.id),allowed:owned,capabilities:prep.publicCapabilities(),secrets:[W.key,W.widgetToken]}),xPublishAccounts:xPublishAccounts().filter(a=>ownsXAccount(scope,a.id))});
   }
   if (u.pathname === '/api/prep/rules-module' && req.method==='GET') return send(res,200,fs.readFileSync(path.join(DIR,'platform-rules.mjs')),'text/javascript; charset=utf-8');
   if (u.pathname === '/api/prep' && req.method === 'GET') return send(res, 200, { capabilities: prep.publicCapabilities(), rules:platformRules(config), records: ageReview.forRecords(prep.list()) });
@@ -497,7 +510,11 @@ export async function handle(req, res, { agentRoute } = {}) {
     } catch (e) { return send(res, 400, { error: redactL1(e.message, [W.key, W.widgetToken]) }); }
   }
   if (u.pathname === '/site-logo') { const f = SITE && config.site.logo && path.resolve(ROOT, config.site.logo); return f && fs.existsSync(f) ? send(res, 200, fs.readFileSync(f), /\.svg$/.test(f) ? 'image/svg+xml' : /\.jpe?g$/.test(f) ? 'image/jpeg' : 'image/png', { 'cache-control': 'max-age=3600' }) : send(res, 404, ''); }
-  if (u.pathname === '/api/episode') { const ep = getEpisode(u.searchParams.get('id')); return ep ? send(res, 200, episodeView(ep, true)) : send(res, 404, { error: '没有这一期' }); }
+  if (u.pathname === '/api/episode') {
+    const ep = getEpisode(u.searchParams.get('id')); if (!ep) return send(res, 404, { error: '没有这一期' });
+    const {scope,xId}=requestScope(u.searchParams);
+    return send(res, 200, ownedEpisode(episodeView(ep, true), ep, scope, xId||'default'));
+  }
   if (u.pathname === '/cover' || u.pathname === '/shot') {
     const ep = getEpisode(u.searchParams.get('id')); if (!ep) return send(res, 404, '');
     const f = u.pathname === '/shot' ? episodeFile(ep, path.join('发布档案', `${(u.searchParams.get('p') || '').replace(/\W/g, '')}.jpg`)) : coverFile(ep, u.searchParams.get('k') || '4x3');
@@ -518,8 +535,9 @@ export async function handle(req, res, { agentRoute } = {}) {
         const fixed=config.l1?.[p.id]?.account||(p.id==='x'?config.xHandle:null);if(fixed&&fixed!==a.account.trim())throw new Error('此账号已有配置，请保持既有账号名称');
         const file=process.env.MAITIAN_ACCOUNTS||path.join(home,'l1-accounts.local.json');let local={};if(fs.existsSync(file))local=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));local[p.id]=a.account.trim();fs.writeFileSync(file,JSON.stringify(local,null,2));
       }
-      if(a.selected!==undefined)choosePlatform(db,p.id,a.selected);
-      return send(res,200,{ok:true,platforms:PLATFORM_CATALOG.map(p=>({...p,selected:selectedPlatforms(db).includes(p.id)}))});
+      if(a.selected!==undefined)choosePlatform(db,p.id,a.selected,requestScope(u.searchParams).group?.id);
+      const {group,scope}=requestScope(u.searchParams);
+      return send(res,200,{ok:true,platforms:PLATFORM_CATALOG.filter(p=>ownsPlatform(scope,p.id)).map(p=>({...p,selected:selectedPlatforms(db,group?.id).includes(p.id)}))});
     }catch(error){return send(res,400,{error:redactL1(error.message)});}
   }
   if (u.pathname === '/api/native-work' && req.method === 'POST') {

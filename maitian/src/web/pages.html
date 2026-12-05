@@ -252,7 +252,7 @@ function vSystem() {
   <p class="note system-intro">更新数据时会自动确认账号，无需先点登录。仅首次使用或登录失效时需要登录；刷新工作台不会退出平台账号。</p>
   ${platformPickerHTML(O)}
   <details class="panel system-advanced"><summary>采集范围与运行说明</summary><p class="note">「更新今日作品数据」采集北京时间当天00:00至点击时发布的作品，同时采流量、采粉丝，并生成本地日报。指标是逐篇读取时的累计值，不是全账号这段时间新增的流量。缺失数据保留为「暂无」。</p><p class="note">${O.health?.schedule?.enabled ? O.health.schedule.provider === 'workbench' ? '麦田后台每天北京时间00:00采集昨日作品。电脑和麦田服务需运行。' : '当前零点采集由外部定时任务触发。' : '尚未启用零点定时采集。'} 自动保活和自动发送日报未开启。</p><p class="note">登录或采集窗口在这台电脑上打开。发布用的窗口在「准备发布」中单独操作。</p><div class="btns">${platforms.map(platform=>O.publishPrep?.[platform]?.inspectEnabled?abtn({type:'doctor',platform,...(platform==='x'?{accountId:O.xAccountId||'default'}:{})},`检查账号 · ${PN[platform]}`):'').join('')}</div></details>
-  ${midnightScheduleHTML(O.health?.schedule)}
+  ${midnightScheduleHTML(O.health?.schedule,O)}
   <details class="panel system-advanced"><summary>同龄自动采样 · ${O.health?.ageSampling?.enabled?'已开启':'已关闭'}</summary>
     <p class="note">在作品满 1、3、7 天前读取指标。错过后 6 小时内补采一次，结果标为迟采。</p>
     <p class="note">处理这些平台中有准确发布时间且登录已确认的已入库作品。${(O.health?.ageSampling?.platforms||[]).map(p=>esc(PN[p])).join('、')}。</p>

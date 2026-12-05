@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { botPauseControl } from './src/bot-pause.mjs';
-import { agents, executionClis, failure, openStore, reportKinds, safeText, taskStates } from './src/store.mjs';
+import { DEFAULT_GROUP, agents, executionClis, failure, openStore, reportKinds, safeText, taskStates } from './src/store.mjs';
 import { collect, pushCodex } from './src/sources.mjs';
 import { eggClis, generateEggPlan } from './src/egg-bot.mjs';
 import { zcodeLoginSession } from './src/zcode-login.mjs';
@@ -180,9 +180,10 @@ export async function application({
     } catch (error) { pausedRules.clear(); console.error('Autoloop 汇报同步失败：' + error.message); }
     finally { importingAutoloop = false; }
   }
-  const studioCatalog = () => store.studio().agents.filter(agent => !agent.builtin)
+  // 传入账户类型时只列这一类的 Bot。
+  const studioCatalog = group => store.studio(group).agents.filter(agent => !agent.builtin)
     .map(({ id, name, provider, cli, description, execution, updated_at }) => ({ id, name, provider, cli, description, execution, updated_at }));
-  const workflowCatalog = () => store.studio().workflows.map(({ id, name, description, graph, updated_at }) =>
+  const workflowCatalog = group => store.studio(group).workflows.map(({ id, name, description, graph, updated_at }) =>
     ({ id, name, description, graph, updated_at }));
   const plugins = pluginRoutes({ clawbot, usage: () => {
     const { agents: globals, workflows } = store.studio();
@@ -193,10 +194,30 @@ export async function application({
       used.push({ kind: 'workflow', id: workflow.id, name: workflow.name, node: agent.name ?? agent.id, toolId: agent.execution.toolId });
     return used;
   } });
-  function studioSchedule() {
+  // 定时规则跟着它绑定的 Bot 归属；没绑定 Bot 的规则归 AI类。
+  function ruleOwners() {
+    const owners = new Map();
+    let rules; try { rules = autoloop.definitions().rules; } catch { return owners; }
+    for (const rule of rules) {
+      let owner = DEFAULT_GROUP;
+      if (rule.botId) try { owner = (rule.botKind === 'agent' ? store.studioAgent(rule.botId) : store.studioWorkflow(rule.botId)).account_group; } catch { /* 已删除的 Bot 留在默认类型 */ }
+      owners.set(rule.name, owner);
+    }
+    return owners;
+  }
+  // 页面只看所选账户类型的规则、轮次和卡片；合计数字仍是全部规则的。
+  function scopeAutoloop(snapshot, group) {
+    const owners = ruleOwners(), mine = (item, field) => owners.get(item[field]) === group, state = snapshot.state;
+    for (const [field, key] of Object.entries({ lines: 'name', runs: 'rule', cards: 'rule', recentCards: 'rule', pauses: 'name', timers: 'rule' }))
+      if (Array.isArray(state?.[field])) state[field] = state[field].filter(item => mine(item, key));
+    if (Array.isArray(state?.skipped)) state.skipped = state.skipped.map(item => ({ ...item, rules: item.rules.filter(name => owners.get(name) === group) })).filter(item => item.rules.length);
+    if (Array.isArray(snapshot.configuration?.rules)) snapshot.configuration.rules = snapshot.configuration.rules.filter(rule => mine(rule, 'name'));
+    return snapshot;
+  }
+  function studioSchedule(group) {
     try {
-      const { rules, timezone } = autoloop.definitions();
-      return { scheduleTimezone: timezone, botRules: rules.filter(rule => rule.botId)
+      const { rules, timezone } = autoloop.definitions(), owners = ruleOwners();
+      return { scheduleTimezone: timezone, botRules: rules.filter(rule => rule.botId && (!group || owners.get(rule.name) === group))
         .map(({ name, botKind, botId, when }) => ({ name, botKind, botId, when, ...(pausedRules.has(name) && { paused: true, ...(pausedRules.get(name) && { pauseReason: pausedRules.get(name) }) }) })) };
     } catch { return { botRules: [] }; }
   }
@@ -221,16 +242,23 @@ export async function application({
       renameSync(file, file + '.' + randomUUID() + '.done');
     } catch (error) { console.error('画布迁移待核对：' + error.message); }
   }
-  const data = () => ({
-    projects: store.projects(), sources: store.sources(), tasks: store.tasks(), reports: store.reportGroups(),
-    queries: store.queryHistory(), dispatches: store.dispatchHistory(), conversations: store.recentConversations(), studio: { ...store.studio(), ...studioSchedule(), canChatBots: true, canPauseBots:true,
+  const data = group => {
+    // 汇报和询问里，能认出所属工作流或规则的跟着它走，认不出的旧记录归 AI类。
+    const owners = ruleOwners(), ownerOf = title => { const rule = [...owners.keys()].find(name => title.startsWith(name + ' ·')); return rule ? owners.get(rule) : DEFAULT_GROUP; };
+    const studio = store.studio(group), workflows = new Set(studio.workflows.map(flow => flow.id));
+    return {
+    projects: store.projects(), sources: store.sources(), tasks: store.tasks(),
+    reports: store.reportGroups().filter(item => !group || ownerOf(item.title) === group),
+    queries: store.queryHistory().filter(run => !group || (run.workflow_id ? workflows.has(run.workflow_id) : group === DEFAULT_GROUP)),
+    dispatches: store.dispatchHistory(), conversations: store.recentConversations(group), studio: { ...studio, ...studioSchedule(group), canChatBots: true, canPauseBots:true,
       canEditWorkflowGraph: true, canInspectWorkflowNodes: true, canViewWorkflowNodeHistory: true, canRunWorkflows: true,
       canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools(),
       defaultCli: store.defaultAgentCli(), canSwitchAllClis: true, canApplyCliModel:true, canLoginClis:true, canConfigureSkills: true },
     egg: eggSettings(), autoloop: true
-  });
+    };
+  }
 
-  async function createWithEgg(input) {
+  async function createWithEgg(input, group) {
     const prompt = value(input, 'prompt', studioLimits.prompt), expectedCli = value(input, 'cli', 32, true);
     const id = value(input, 'id', 36, true) || randomUUID(), replyTo = value(input, 'replyTo', 36, true);
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw failure(400, '创建请求编号无效');
@@ -269,15 +297,16 @@ export async function application({
     };
     try {
       const rules = loadEggRules();
-      const availableAgents = studioCatalog();
-      const availableWorkflows = workflowCatalog();
+      const availableAgents = studioCatalog(group);
+      const availableWorkflows = workflowCatalog(group);
       const availableSkills = await skillCatalog(skillsDirectory);
       const earlierProjects = [...pastProjects.values()].filter(project => !history.some(turn => turn.project?.id === project.id));
       let automationRules = [];
       try {
         const paused = new Set(((await autoloop.status?.())?.state?.lines ?? []).filter(line => line.paused).map(line => line.name));
         const names = new Map([...availableAgents.map(item => ['agent/' + item.id, item.name]), ...availableWorkflows.map(item => ['workflow/' + item.id, item.name])]);
-        automationRules = ruleSummaries(autoloop.definitions?.()?.rules, paused, names);
+        const owners = ruleOwners();
+        automationRules = ruleSummaries(autoloop.definitions?.()?.rules.filter(rule => !group || owners.get(rule.name) === group), paused, names);
       } catch { /* The digest is optional context; the Egg turn must not depend on Autoloop. */ }
       const context = { cli, defaultAgentCli: store.defaultAgentCli(), prompt, history, availableAgents, availableWorkflows, availableTools: studioTools(), availablePlugins: studioPluginGuides(), automationRules, rules,
         availableSkills, ...(earlierProjects.length && { earlierProjects }), cliDirectory: store.cliDirectory(cli) };
@@ -322,7 +351,7 @@ export async function application({
       const cron = value(plan, 'cron', 80, true), scheduledTask = value(plan, 'scheduledTask', studioLimits.prompt, true);
       async function created(definition) {
         if (target) assertAvailable('workflow', target.id);
-        const result = withInvocations(store.saveEggProject(id, cli, kind, definition, Boolean(cron), reviewedSkills));
+        const result = withInvocations(store.saveEggProject(id, cli, kind, definition, Boolean(cron), reviewedSkills, group));
         if (warnings.length) result.warnings = warnings;
         if (!cron) return store.recordEggProject(id, result);
         const { project } = result;
@@ -497,6 +526,8 @@ export async function application({
       if (!req.url.startsWith('/') || url.origin !== origin) throw failure(400, '请求地址无效');
       if (mount && !url.pathname.startsWith(mount + '/')) throw failure(404, '页面不存在');
       const key = url.pathname.slice(mount.length), method = req.method;
+      // 账户类型由顶栏选择，存在 meta 表的类型清单里；不传或未知时不过滤。
+      const group = store.accountGroups().some(item => item.id === req.headers['x-account-group']) ? req.headers['x-account-group'] : undefined;
       if (assets[key] && method === 'GET') {
         const panel = !!mount && key === '/' && url.searchParams.get('panel') === '1';
         let payload = await readFile(path.join(root, 'public', assets[key]));
@@ -517,11 +548,16 @@ export async function application({
         throw failure(403, '请求来源不匹配');
       if (method === 'GET') {
         if (key === '/api/autoloop' || key.startsWith('/api/autoloop/')) {
-          const result = await automations.get(key, url.searchParams);
+          let result = await automations.get(key, url.searchParams);
           if (key === '/api/autoloop') observeAutoloop(result);
+          if (group && key === '/api/autoloop') result = scopeAutoloop(result, group);
+          if (group && key === '/api/autoloop/runs' && Array.isArray(result.runs)) {
+            const owners = ruleOwners();
+            result = { ...result, runs: result.runs.filter(run => owners.get(run.rule) === group) };
+          }
           return send(res, 200, result);
         }
-        if (key === '/api/desk') return send(res, 200, data());
+        if (key === '/api/desk') return send(res, 200, data(group));
         if (key === '/api/cli/zcode/account') return send(res, 200, zcodeAccountInfo());
         if (key === '/api/cli/zcode/login') return send(res, 200, {...zcodeLogin.status(), account:zcodeAccountInfo()});
         if (key === '/api/cli/default') return send(res, 200, { cli: store.defaultAgentCli() });
@@ -549,7 +585,7 @@ export async function application({
         }
         if (key === '/api/studio/contract') return send(res, 200, {
           creation: studioCreation, egg: { cli: store.eggCli() }, defaultAgentCli: store.defaultAgentCli(),
-          availableAgents: studioCatalog(), availableWorkflows: workflowCatalog(),
+          availableAgents: studioCatalog(group), availableWorkflows: workflowCatalog(group),
           availableTools: studioTools(), availableSkills: await skillCatalog(skillsDirectory),
           ...(() => { try { return { rules: loadEggRules() }; } catch (error) { return { rulesError: error.message }; } })()
         });
@@ -597,7 +633,7 @@ export async function application({
       if (key.startsWith('/api/autoloop/')) return send(res, 200, await automations.post(key, input));
       if (key === '/api/sync') {
         await refresh();
-        return send(res, 200, data());
+        return send(res, 200, data(group));
       }
       if (key === '/api/query') {
         const question = value(input, 'question', 300);
@@ -609,7 +645,7 @@ export async function application({
         const providers = workflow ? [...new Set(workflow.agentNodes.map(node => node.provider))] : null;
         if (providers && !providers.length) throw failure(400, '请先在画布添加 Agent 节点');
         const sourceUpdates = await refresh({ includeUpdates: true, projectId, agent, providers });
-        const snapshot = data();
+        const snapshot = data(group);
         const result = summarize({
           input: question, projectId, agent, projects: snapshot.projects, tasks: snapshot.tasks,
           reports: snapshot.reports, sources: snapshot.sources, sourceUpdates, providers
@@ -630,7 +666,7 @@ export async function application({
           id, name: value(input, 'name', studioLimits.name), provider: choice(input, 'provider', agents),
           cli: choice(input, 'cli', executionClis, true),
           model: input.model !== undefined ? modelName(input, 'model') : undefined,
-          description: value(input, 'description', studioLimits.description, true), execution: input.execution
+          description: value(input, 'description', studioLimits.description, true), execution: input.execution, accountGroup: group
         });
         if (id) {
           // Scheduled skill runs use the same runner that reads the Agent definition on each run.
@@ -658,7 +694,7 @@ export async function application({
       if (key === '/api/studio/delete-preview') return send(res, 200, cardImpact(choice(input, 'kind', ['agent', 'workflow']), value(input, 'id', 80)));
       if (key === '/api/studio/delete-card') return send(res, 200, await deleteStudioCard(input));
       if (key === '/api/studio/egg') {
-        const result = await createWithEgg(input);
+        const result = await createWithEgg(input, group);
         return send(res, result.kind === 'answer' || result.change === 'revise' ? 200 : 201, result);
       }
       if (key === '/api/studio/egg/settings') {
@@ -730,7 +766,7 @@ export async function application({
       if (key === '/api/studio/workflows') {
         const id = value(input, 'id', 80, true);
         if (id) assertAvailable('workflow', id);
-        const options = { id, name: value(input, 'name', studioLimits.name), description: value(input, 'description', studioLimits.description, true) };
+        const options = { id, name: value(input, 'name', studioLimits.name), description: value(input, 'description', studioLimits.description, true), accountGroup: group };
         if (input.graph !== undefined) {
           // Editors without binding controls send bare { from, to } edges; keep what the saved graph already has.
           options.lenientBindings = Array.isArray(input.graph?.edges) && input.graph.edges.some(edge => edge && edge.bindings === undefined);

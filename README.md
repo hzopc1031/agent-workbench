@@ -8,6 +8,8 @@ Agent 工作台
 
 麦田的「项目调度台」打开同地址下的 `/agents/`。发布状态和 X 评论页可直接打开 Egg Bot，说清任务目标即可。Egg Bot 使用工作台提供的工具和技能目录。麦田、Agent 工作台和 Autoloop 在一个 Node.js 进程内共用一份 SQLite。
 
+麦田顶栏的「账户类型」把平台账户分成几类。切换后，总览、发布、评论、数据统计、发布日历、作品库、账号与采集和 Agent 工作室只显示这一类的内容，不做跨类合计。类型和各类拥有的账户记在合并数据库 `meta` 表的 `maitian:account-groups`。常用平台按类型各记一份，原类型沿用 `l1:platform-selection`，其余为 `l1:platform-selection:<类型>`。工作室的工作流和全局 Agent 的归属记在 `studio_settings` 的 `account_group/workflow/<编号>` 和 `account_group/agent/<编号>`，没有记录的归 `ai`；定时规则跟着它绑定的 Agent 或工作流走。新建的工作流、Agent 和 X 账户归到当时所选的类型，Egg Bot 和 CLI 设置、插件由各类共用。
+
 需要 Node.js 24。仓库内已包含固定版本的 Autoloop 和项目补丁。
 
 ```powershell

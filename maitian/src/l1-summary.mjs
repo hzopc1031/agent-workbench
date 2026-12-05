@@ -2,6 +2,7 @@
 import { beijingDay, validDay } from './l1-config.mjs';
 import {collectionKey} from './l1-collection-window.mjs';
 import {selectedPlatforms,platformById} from './platform-registry.mjs';
+import {ownsPlatform,scopeOf} from './account-groups.mjs';
 export const SUMMARY_FIELDS = ['views', 'likes', 'comments', 'favorites', 'shares'];
 const parse = value => { try { return JSON.parse(value || '{}'); } catch { return {}; } };
 const dayOf = value => { try { return value && beijingDay(value); } catch { return null; } };
@@ -65,8 +66,8 @@ export function accountSummary(db, platform, account, date = beijingDay()) {
     example:works.some(r=>parse(r.extra).example===true) };
 }
 
-export function configuredSummaries(db,config,accountFor,date=beijingDay()) {
-  return selectedPlatforms(db).map(platform=>{
+export function configuredSummaries(db,config,accountFor,date=beijingDay(),group) {
+  return selectedPlatforms(db,group?.id).filter(platform=>ownsPlatform(scopeOf(group),platform)).map(platform=>{
     let account;try{account=accountFor(config,platform);}catch{}
     return accountSummary(db,platform,account,date);
   });

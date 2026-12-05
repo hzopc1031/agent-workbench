@@ -72,13 +72,15 @@ function midnightRunLabel(state){
   return {running:'进行中',succeeded:'已完成',partial:'部分成功',failed:'失败',interrupted:'已中断',skipped:'已跳过'}[state]||'待确认';
 }
 
-function midnightScheduleHTML(schedule){
+function midnightScheduleHTML(schedule,O){
   if(schedule?.provider!=='workbench')return '';
   const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const last=schedule.lastRun;
   const time=value=>new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
   const names={x:'X',xhs:'小红书',wechat:'公众号',bilibili:'B站',douyin:'抖音',channels:'视频号',youtube:'YouTube',instagram:'Instagram'};
-  const list=Object.entries(last?.platforms||{}).map(([key,row])=>{
+  // 零点采集跑的是全部账户；这里只列所选账户类型拥有的平台和账号。
+  const owned=key=>{const [platform,xId]=key.split(':');return O.platforms.some(p=>p.id===platform)&&(platform!=='x'||O.xAccounts.some(a=>a.id===(xId||'default')));};
+  const list=Object.entries(last?.platforms||{}).filter(([key])=>owned(key)).map(([key,row])=>{
     const result=row.state==='running'?'进行中':row.skipped?'未执行':row.ok?'已采集':'失败';
     return `<li>${escape([names[key.split(':')[0]],row.account].filter(Boolean).join(' '))} · ${result}${row.error?' · '+escape(row.error):''}${row.warning?' · '+escape(row.warning):''}</li>`;
   }).join('');

@@ -22,10 +22,15 @@ function publicRecordUrl(record,state){
   return null;
 }
 
-export function prepStatus({posts=[],records=[],xAccountId,columns=prepColumns,catalog=PLATFORM_CATALOG,config={},selected=[],capabilities={},secrets=[]}={}) {
+export function prepStatus({posts=[],records=[],xAccountId,columns=prepColumns,catalog=PLATFORM_CATALOG,config={},selected=[],capabilities={},secrets=[],allowed}={}) {
   if(xAccountId){
     records=records.filter(r=>r.platform!=='x'||(r.accountId||'default')===xAccountId);
     posts=posts.map(post=>{if((post.accountId||'default')===xAccountId)return post;const {x,...editions}=post.editions??{};return {...post,editions,_hideX:true};});
+  }
+  // allowed 是所选账户类型拥有的平台；其余平台的原稿和版本不显示。
+  if(allowed){
+    records=records.filter(r=>allowed.has(r.platform));
+    posts=posts.filter(post=>Object.keys(post.editions??{}).some(p=>allowed.has(p))).map(post=>({...post,editions:Object.fromEntries(Object.entries(post.editions).filter(([p])=>allowed.has(p)))}));
   }
   const clean=value=>redactL1(skillText(value,16384),secrets);
   const byRecord=new Map(records.map(r=>[r.id,r])),linked=new Set();

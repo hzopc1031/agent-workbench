@@ -20,6 +20,8 @@ const cliChoicesSql = executionClis.map(cli => "'" + cli + "'").join(',');
 export const taskStates = ['pending', 'running', 'blocked', 'review', 'done'];
 export const reportKinds = ['stage', 'blocked', 'decision', 'finished'];
 const eggBotId = 'system-egg-bot';
+// 账户类型的默认值；类型清单由麦田写进同一个库的 meta 表。
+export const DEFAULT_GROUP = 'ai';
 const eggDescription = '告诉 Egg Bot 你想达到什么结果。它能回答问题、查阅本机技能、创建 Bot，也能接着调整已有 Agent 或工作流。';
 export function failure(status, text) { return Object.assign(new Error(text), { status }); }
 
@@ -366,7 +368,9 @@ export function openStore(file, { readOnly = false } = {}) {
     const pause = botPause(kind,id);
     return pause ? {paused:true, ...(pause.pending && {pausePending:true})} : {};
   }
+  // 没记录归属的 Agent 和工作流归 AI类（默认类型）。
   const studioAgentRow = agent => ({ ...agent, ...pauseFlags('agent',agent.id), scope: 'global', builtin: agent.id === eggBotId,
+    account_group: studioSetting('account_group/agent/' + agent.id) ?? DEFAULT_GROUP,
     execution: agentDefinition(JSON.parse(studioSetting('agent_execution/' + agent.id) ?? '{}'), { allowUnavailableTool: true }),
     presetContext: JSON.parse(studioSetting('agent_context/' + agent.id) ?? 'null') });
 
@@ -393,17 +397,17 @@ export function openStore(file, { readOnly = false } = {}) {
     return studioAgentRow(agent);
   }
 
-  function studioAgents() {
+  function studioAgents(group) {
     return q(`SELECT a.*, ${selectedCli}, p.pinned_at, COUNT(w.workflow_id) AS reference_count
       FROM studio_agents a LEFT JOIN workflow_agents w ON w.agent_id=a.id
       LEFT JOIN studio_agent_cli c ON c.agent_id=a.id
       LEFT JOIN studio_agent_model m ON m.agent_id=a.id
       LEFT JOIN studio_pins p ON p.agent_id=a.id
       WHERE NOT EXISTS (SELECT 1 FROM studio_deleted_agents d WHERE d.agent_id=a.id) GROUP BY a.id ORDER BY a.name`).all()
-      .map(studioAgentRow);
+      .map(studioAgentRow).filter(agent => !group || agent.builtin || agent.account_group === group);
   }
 
-  function writeStudioAgent({ id, name, provider, description, cli, model, execution }) {
+  function writeStudioAgent({ id, name, provider, description, cli, model, execution, accountGroup }) {
     const previous = id ? studioAgent(id) : null;
     if (!previous && !model) model=cliModel(cli || defaultAgentCli());
     const duplicate = q('SELECT id FROM studio_agents WHERE name=?').get(name);
@@ -412,6 +416,7 @@ export function openStore(file, { readOnly = false } = {}) {
     q(`INSERT INTO studio_agents VALUES (?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,
        description=excluded.description,updated_at=excluded.updated_at`).run(key, name, provider, description, now());
+    if (!previous && accountGroup) setStudioSetting('account_group/agent/' + key, accountGroup);
     q(`INSERT INTO studio_agent_cli VALUES (?,?) ON CONFLICT(agent_id)
       DO UPDATE SET cli=excluded.cli`).run(key, cli || previous?.cli || defaultAgentCli());
     if (model !== undefined) {
@@ -444,7 +449,8 @@ export function openStore(file, { readOnly = false } = {}) {
       const agent = node.scope === 'local' ? { ...node.localAgent, id: node.agentId, scope: 'local' } : byId.get(node.agentId);
       if (agent) definitions.set(agent.id, agent);
     }
-    return { ...workflow, ...pauseFlags('workflow',workflow.id), agentNodes: [...definitions.values()], graph };
+    return { ...workflow, ...pauseFlags('workflow',workflow.id), account_group: studioSetting('account_group/workflow/' + workflow.id) ?? DEFAULT_GROUP,
+      agentNodes: [...definitions.values()], graph };
   }
 
   function latestStudioRun(agentId) {
@@ -524,9 +530,9 @@ export function openStore(file, { readOnly = false } = {}) {
       FROM studio_chat_automation WHERE bot_kind=? AND bot_id=? ORDER BY at DESC,rowid DESC LIMIT 50`).all(kind, botId);
   }
 
-  function recentConversations() {
-    const activeAgents = new Map(studioAgents().filter(a => !a.builtin).map(a => [a.id, a]));
-    const activeWorkflows = new Map(q('SELECT * FROM studio_workflows').all().map(w => [w.id, w]));
+  function recentConversations(group) {
+    const activeAgents = new Map(studioAgents(group).filter(a => !a.builtin).map(a => [a.id, a]));
+    const activeWorkflows = new Map(q('SELECT * FROM studio_workflows').all().filter(w => !group || accountGroupOf(w.id) === group).map(w => [w.id, w]));
     const map = new Map();
     const touch = (kind, id, at, prompt, output, state, source) => {
       const bot = kind === 'agent' ? activeAgents.get(id) : activeWorkflows.get(id);
@@ -598,7 +604,7 @@ export function openStore(file, { readOnly = false } = {}) {
     return withAgentRefs(workflow);
   }
 
-  function writeStudioWorkflow({ id, name, description, agentIds, graph, revision, shareNodes = [], lenientBindings = false }) {
+  function writeStudioWorkflow({ id, name, description, agentIds, graph, revision, shareNodes = [], lenientBindings = false, accountGroup }) {
     const current = id ? studioWorkflow(id) : null;
     if (current && revision !== undefined && revision !== current.updated_at)
       throw failure(409, '工作流已更新，请重新打开编辑');
@@ -613,7 +619,7 @@ export function openStore(file, { readOnly = false } = {}) {
     for (const nodeId of shareNodes) {
       const node = graph?.nodes.find(item => item.id === nodeId);
       if (node?.scope !== 'local') throw failure(400, '请选择本画布的局部 Agent');
-      node.agentId = writeStudioAgent(node.localAgent).id;
+      node.agentId = writeStudioAgent({ ...node.localAgent, accountGroup: current?.account_group }).id;
       delete node.localAgent;
       delete node.scope;
     }
@@ -649,6 +655,7 @@ export function openStore(file, { readOnly = false } = {}) {
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,
         updated_at=excluded.updated_at`).run(key, name, description,
           current ? new Date(Math.max(Date.now(), Date.parse(current.updated_at) + 1)).toISOString() : now());
+    if (!current && accountGroup) setStudioSetting('account_group/workflow/' + key, accountGroup);
     q('DELETE FROM workflow_agents WHERE workflow_id=?').run(key);
     const insert = q('INSERT INTO workflow_agents VALUES (?,?,?)');
     references.forEach((agentId, position) => insert.run(key, agentId, position));
@@ -678,10 +685,10 @@ export function openStore(file, { readOnly = false } = {}) {
     finishEggTurn(id, binding ? 'binding' : 'created', status, (result.change ? '已更新「' : '已创建「') + result.project.name + '」。' + rule, result);
     return result;
   }
-  function saveEggProject(id, cli, kind, definition, binding, reviewedSkills = []) {
+  function saveEggProject(id, cli, kind, definition, binding, reviewedSkills = [], accountGroup) {
     return tx(() => {
       let project;
-      if (kind === 'agent') project = writeStudioAgent(definition);
+      if (kind === 'agent') project = writeStudioAgent({ ...definition, accountGroup });
       else if (kind === 'revise') {
         const current = studioAgent(definition.agent.id);
         if (current.updated_at !== definition.agent.updated_at) throw failure(409, 'Agent 在本轮对话中已被修改，请按最新配置继续');
@@ -738,7 +745,7 @@ export function openStore(file, { readOnly = false } = {}) {
           const missing = requiredInputNames(execution.toolId, execution.inputs).filter(key => !bound.includes(key));
           if (missing.length) throw failure(422, '工具节点缺少上游绑定：' + missing.join('、'));
         }
-        try { project = writeStudioWorkflow({ name: target?.name ?? name, description: target?.description ?? description,
+        try { project = writeStudioWorkflow({ name: target?.name ?? name, description: target?.description ?? description, accountGroup,
           ...(target && { id: target.id, revision: target.updated_at }), graph: validated }); }
         catch (error) { throw failure(error.status ?? 422, error.message); }
       }
@@ -854,6 +861,8 @@ export function openStore(file, { readOnly = false } = {}) {
   const studioSetting = key => q('SELECT value FROM studio_settings WHERE key=?').get(key)?.value;
   const setStudioSetting = (key, value) => q('INSERT INTO studio_settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
     .run(key, value);
+  const accountGroupOf = id => studioSetting('account_group/workflow/' + id) ?? DEFAULT_GROUP;
+  const accountGroupList = () => { try { return JSON.parse(q("SELECT value FROM meta WHERE key='maitian:account-groups'").get()?.value ?? '[]'); } catch { return []; } };
 
   return {
     close: () => db.close(), project, projects, assertProject, saveSource, sources, task, updateTask,
@@ -955,8 +964,9 @@ export function openStore(file, { readOnly = false } = {}) {
     saveStudioAgent: input => tx(() => writeStudioAgent(input)),
     importAgentPresets,
     saveStudioWorkflow: input => tx(() => writeStudioWorkflow(input)),
-    studio: () => ({ canRunAgents: true, agents: studioAgents(), workflows: q(`SELECT w.*,p.pinned_at FROM studio_workflows w
-      LEFT JOIN studio_pins p ON p.workflow_id=w.id ORDER BY w.name`).all().map(withAgentRefs) }),
+    studio: group => ({ canRunAgents: true, agents: studioAgents(group), workflows: q(`SELECT w.*,p.pinned_at FROM studio_workflows w
+      LEFT JOIN studio_pins p ON p.workflow_id=w.id ORDER BY w.name`).all().map(withAgentRefs).filter(flow => !group || flow.account_group === group) }),
+    accountGroups: () => { const value = accountGroupList(); return Array.isArray(value) ? value : []; },
     dispatchHistory: () => q('SELECT id FROM dispatches ORDER BY created_at DESC,rowid DESC LIMIT 25').all().map(r => readDispatch(r.id))
   };
 }

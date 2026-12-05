@@ -67,7 +67,7 @@ document.addEventListener('submit',async event=>{
  const form=event.target;if(!form.matches('[data-add-x-account]'))return;event.preventDefault();
  const button=form.querySelector('button'),message=form.querySelector('[data-x-account-message]');button.disabled=true;message.textContent='正在新增…';
  try{
-  const response=await fetch('/api/l1/x-accounts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({label:form.elements.namedItem('label').value})}),result=await response.json();
+  const response=await fetch('/api/l1/x-accounts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({label:form.elements.namedItem('label').value,group:selectedGroup})}),result=await response.json();
   if(!response.ok)throw Error(result.error||'新增失败');
   message.textContent='账户已新增，请点击登录账号。';await load();
  }catch(error){message.textContent=error.message;}finally{button.disabled=false;}

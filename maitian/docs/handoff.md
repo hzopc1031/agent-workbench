@@ -196,6 +196,7 @@ X 草稿验证：关闭编辑框 → 弹窗点「保存」→ 先读页面提示
 5. 清理历史数据：先删 10 条缺栏目测试记录 + 2 条测试原稿，再按指示删剩余 10 条旧已发布 X 回执（已导出 `evidence/publish-redesign-20261123/removed-legacy-posts-*.json`）。当前记录 0 条。
 6. 离线自测三组通过：`platform-rules-selftest`、`prep-status-selftest`、`l1-web-selftest`。
 7. 2026-11-23 22:19 起 `mode` 增加 `publish`：X 由已验证编辑器填完后点 Post 并读回 `/status/` 链接；小红书调 `xhs-publish post --account ai --submit`，`submitted:true` 才记 `published`；公众号请求会明确报「只能存草稿」。契约改为 `submit:true`、`publishPlatforms:["x","xhs"]`，`Update-Maitian.ps1` 的启动后校验同步改为核对 `publishPlatforms`。真实发布尚未实测。
+8. 2026-12-05 账户类型隔离。顶栏原「X账户」下拉换成「账户类型」（`src/web/x-account-context.js`，麦田两个页面壳共用），切换后整站只显示这一类账户。类型和各类拥有的账户在 `meta['maitian:account-groups']`（`src/account-groups.mjs`），常用平台按类型各记一份（`src/platform-registry.mjs`：原类型沿用 `l1:platform-selection`，其余 `l1:platform-selection:<类型id>`）。`/api/overview`、`/api/prep/status`、`/api/episode`、`/api/platforms`、`/api/l1/x-accounts` 认 `group` 参数：作品、粉丝、汇总、平台目录、X 账户和发布记录只留本类；X 作品按链接里的账号判断归属。新增 X 账户归当前类型。零点采集仍跑全部账户，不受页面类型影响；账号与采集页的零点采集记录只列本类。发布状态页的栏目筛选只列本类记录里出现过的栏目。麦田三组自测加 `x-multi-account-selftest`、`x-shared-accounts-selftest`、`l1-summary-selftest` 通过。
 
 ## 耗时（含 5–10 秒随机延迟）
 
@@ -246,6 +247,8 @@ db.close();
 4. **最新晚间改动**的桌面/390px视觉验收需核对；11:33改版和15:50公众号修复阶段已经有相应截图验收，不将其整体记成从未做过。证据见项目根 `evidence/publish-redesign-20261123/最终回报.md`、`wechat-fix-回报.md`。
 5. 公众号原路径在15:45单次保存成功并有草稿卡片只读补核；原skill的draftVerified:false如实保留。带晚间新增必填字段的完整链路尚待专门验收，不重跑旧unknown单或自动补建测试稿。
 
+2026-12-05 账户类型隔离留下的待办（完整清单在项目根 `未完成事项交接.md`）：类型管理没有页面，加类型或挪账户只能改 `meta['maitian:account-groups']`；栏目没有归属，「管理栏目」在各类下都列出全部栏目；平台目录只列该类型拥有的平台，要启用新平台先改归属；小红书、公众号仍各只有一个账户；`l1-regression-selftest.mjs` 自 2026-12-04 的 a9f547d 起就失败（`renderAgentPanel` 用了 `classList.toggle`，测试桩只有 `add` 和 `remove`），未修。
+
 ## 本地持久化与协作记录
 
 Liu于2026-11-23明确：“我可能因为额度问题，会和别的ai共同开发，因此需要把关键信息、进展都持久化到本地盘”；并要求“后续都要这么做”。这是持续执行要求，不仅本轮补一次文档。
@@ -284,3 +287,7 @@ Liu于2026-11-23明确：“我可能因为额度问题，会和别的ai共同�
 ## 必读顺序
 
 1. 本文件 → 2. `repo/docs/publish-api.md` → 3. `repo/docs/ai-publish-prompt.md` → 4. `repo/docs/publishing-status-20261123.md` → 5. `repo/docs/issue-register.md` 顶部。
+
+项目调度台已接入总览与内页的共同导航。进入调度台时只更换内容区域，顶栏仍可切换其他模块。CLI 设置提供批量切换，管理员确认目标后同时更新已有 Agent、局部节点及新建默认值。
+
+2026-12-04 Agent工作室已移至总览左侧。CLI 全量批量切换、智谱网页授权和其他 CLI 的登录或配置入口已上线，画布连线和箭头统一为灰色。165 项及麦田三项回归通过。正式 PID 39520，原报错的登录接口已返回 200；正式浏览器读回 6 个选项，4 个已检测到启动文件。账户最终授权由本人完成，未读取凭据或更改正式 CLI。验收见 evidence/cli-login-nav-20261204/。

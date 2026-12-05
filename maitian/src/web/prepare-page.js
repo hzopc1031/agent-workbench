@@ -12,7 +12,8 @@ export function columnManager(esc,columns=[]) {
 }
 export function prepareSections(esc,data) {
   lastData=data;
-  const columns=[...new Set([...(data.columns??[]).map(c=>c.name),...data.rows.map(row=>row.column)].filter(Boolean))];
+  // 筛选只列当前账户类型发布记录里出现过的栏目；栏目定义本身是全局的。
+  const columns=[...new Set(data.rows.map(row=>row.column).filter(Boolean))];
   if(activeColumn!=='全部'&&!columns.includes(activeColumn))activeColumn='全部';
   const shown=activeColumn==='全部'?data.rows:data.rows.filter(row=>row.column===activeColumn);
   const filters=columns.length>1?`<div class="status-filters" role="group" aria-label="按栏目筛选">${['全部',...columns].map(column=>`<button class="btn" type="button" data-column-filter="${esc(column)}" aria-pressed="${column===activeColumn}">${esc(column)}</button>`).join('')}</div>`:'';
@@ -46,8 +47,8 @@ export function initPreparePage({esc,api,toast}) {
      notice.className='note';
      notice.dataset.recordLinkMessage='';
      notice.setAttribute('role','status');
-     notice.textContent='未找到链接指向的发布记录。请核对链接或切换顶部 X 账户。';
-     root.querySelector('#status-message').after(notice);
+     notice.textContent='未找到链接指向的发布记录。请核对链接或切换顶部账户类型。';
+       root.querySelector('#status-message').after(notice);
    }
  };
  focusRecord();

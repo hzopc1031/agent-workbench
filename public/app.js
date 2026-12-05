@@ -250,9 +250,12 @@ function notify(value, error = false) {
   message.hidden = !value;
   message.classList.toggle('error', error);
 }
+// 麦田顶栏选的账户类型随每个请求带给服务端：只显示这一类的工作流、Agent、定时和历史。
+const accountGroup = safeStorage()?.getItem('maitian:account-group') || 'ai';
 async function api(path, payload) {
-  const options = payload === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+  const headers = { 'X-Account-Group': accountGroup };
+  const options = payload === undefined ? { headers } : {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(payload)
   };
   const response = await fetch('.' + path, options);
   const json = await response.json();
