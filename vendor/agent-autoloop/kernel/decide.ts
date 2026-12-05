@@ -45,7 +45,8 @@ const LIMIT_LONGEST = 8 * 24 * 60 * MINUTE;
 /** How long a chain of events causing events can get before it stops being dispatched. */
 const MAX_HOPS = 8;
 /** Failures in a row after which a run stops being retried: each try spends the owner's real tokens. */
-const MAX_ATTEMPTS = 10;
+// Liu 2026-12-05 定：失败不重试。第一次失败就停并通知，避免重试掩盖问题。
+const MAX_ATTEMPTS = 1;
 const NOT_TRYING = { tries: 0, first_try_at: null, not_before: null };
 const NOT_DELIVERED: Row = { version: 0, ref: null, ...NOT_TRYING, error: null, given_up: 0 };
 
@@ -415,8 +416,9 @@ function retryLater(draft: Draft, run: Row, result: Result) {
   }
   if (attempts >= MAX_ATTEMPTS) {
     // Runs queued for this thread stay apart: they came in since, and get their own count and their own go.
-    const summary = `连续 ${MAX_ATTEMPTS} 次没跑成，不再自动重试`;
-    const words = `连续 ${MAX_ATTEMPTS} 次自动处理没跑完（卡在：${briefError(error, id)}），不再自动重试。解决后重新触发这件事，它会从头开始。`;
+    // The notice card's title is the rule name, so the owner gets the task and the reason in one line.
+    const summary = "没跑成，不再重试";
+    const words = `没跑完（卡在：${briefError(error, id)}），不再自动重试。要再做就重新触发这件事。`;
     put(draft, "runs", id, failure);
     stopRun(draft, run, "stopped", summary, words);
     return rejected;
@@ -430,12 +432,6 @@ function retryLater(draft: Draft, run: Row, result: Result) {
     }
     set(draft, "runs", other.id, null);
     if (other.resume) put(draft, "runs", id, { resume: other.resume });
-  }
-  if (!result.notice?.some((notice) => !notice.fyi) && attempts === 3) {
-    const clock = { timeZone: draft.rules.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
-    const time = new Intl.DateTimeFormat("zh-CN", clock).format(notBefore);
-    const words = `连续 3 次自动处理没跑完（卡在：${briefError(error, id)}），${time} 会自动再试。`;
-    notify(draft, `run:${id}:failing`, run.rule, words, threadOf(run));
   }
   assignQueued(draft, draft.view.get("runs", id)!);
   return rejected;

@@ -67,7 +67,7 @@ test("only the source that sent it reads it, and anyone else finds nothing there
   for (const bad of ["0", "-1", "f:1", "1.5"]) assert.equal((await outcome(bad)).status, 404, bad);
 });
 
-test("from waiting, through a try that didn't get through, to done with the receipt's events", async () => {
+test("from waiting, through a failure that stops the run, to done on a newer event", async () => {
   const sent = send("app", "f:2");
   const again = send("app", "f:2");
   assert.equal(again.event, sent.event);
@@ -80,17 +80,19 @@ test("from waiting, through a try that didn't get through, to done with the rece
   const first = take();
   assert.equal((await outcome(sent.event)).json.runs[0].state, "claimed");
   hub.finish(first.run, first.token, { outcome: "failed", error: "网络断了" });
-  const retrying = (await outcome(sent.event)).json.runs[0];
+  const stopped = (await outcome(sent.event)).json.runs[0];
   assert.deepEqual(
-    [retrying.run, retrying.state, retrying.attempts, retrying.error],
-    [first.run, "queued", 1, "网络断了"],
+    [stopped.run, stopped.state, stopped.attempts, stopped.error],
+    [first.run, "cancelled", 1, "网络断了"],
   );
 
-  const second = take(Date.now() + 3600_000);
+  const newer = send("app", "f:2c");
+  const second = take();
+  assert.notEqual(second.run, first.run, "what came after the failure runs on its own");
   const note = { id: "n:1", type: "note.made", subject: "#1", summary: "写好了", detail: "报告", link: "" };
   hub.finish(second.run, second.token, { outcome: "done", summary: "整理完了", events: [note] });
-  const done = (await outcome(sent.event)).json.runs[0];
-  assert.deepEqual([done.state, done.attempts, done.error, done.summary], ["done", 1, null, "整理完了"]);
+  const done = (await outcome(newer.event)).json.runs[0];
+  assert.deepEqual([done.state, done.attempts, done.error, done.summary], ["done", 0, null, "整理完了"]);
   assert.ok(done.finishedAt);
   assert.deepEqual(done.events, [
     { id: "n:1", type: "note.made", subject: "#1", summary: "写好了", detail: "报告", link: "" },
@@ -148,15 +150,12 @@ test("a run that ends without being done still reads as ended", async () => {
   assert.ok(byOwner.finishedAt);
 
   const failing = send("app", "f:6", "#6");
-  let now = Date.now();
-  for (let tries = 0; tries < 10; tries++) {
-    const next = take(now);
-    hub.finish(next.run, next.token, { outcome: "failed", error: "登录过期" }, now);
-    now += 2 * 3600_000;
-  }
+  const now = Date.now();
+  const failed = take(now);
+  hub.finish(failed.run, failed.token, { outcome: "failed", error: "登录过期" }, now);
   const givenUp = (await outcome(failing.event)).json.runs[0];
-  assert.deepEqual([givenUp.state, givenUp.attempts, givenUp.error], ["cancelled", 10, "登录过期"]);
-  assert.match(givenUp.summary, /不再自动重试/);
+  assert.deepEqual([givenUp.state, givenUp.attempts, givenUp.error], ["cancelled", 1, "登录过期"]);
+  assert.match(givenUp.summary, /不再重试/);
   assert.ok(givenUp.finishedAt);
 
   const paused = await fetch(`${base}/v1/rules/${encodeURIComponent("意见")}/pause`, {
