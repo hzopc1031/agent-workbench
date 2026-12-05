@@ -28,6 +28,11 @@ test('status nothing is a stop, not a failure', () => {
   assert.notEqual(reply.failed, true);
   assert.match(reply.text, /可读评论 0 条/);
   assert.match(agentInput({ name: 'a' }, { task: 't' }, 'x', []), /nothing/);
+  // Antigravity reports its interim progress lines ahead of the final JSON object.
+  const prefixed = agentResult('正在核对来源；等待子任务结果。\n{\n  "status": "completed",\n  "output": "正文",\n  "fields": {}\n}');
+  assert.notEqual(prefixed.failed, true);
+  assert.equal(prefixed.text, '正文');
+  assert.equal(agentResult('只有进度说明，没有回执').failed, true);
 });
 
 test('a gate that is not met skips everything below it and ends the run as nothing to do', async () => {

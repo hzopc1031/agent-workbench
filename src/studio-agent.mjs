@@ -96,8 +96,10 @@ export function manualAgentInputs(profile, values, text = '') {
 
 export function agentResult(raw, expected = []) {
   const source = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
+  // Antigravity concatenates its interim progress lines before the final JSON; the receipt is the last object.
+  const json = source.startsWith('{') ? source : source.slice(source.lastIndexOf('\n{') + 1);
   let value;
-  try { value = JSON.parse(source, (_, item) => typeof item === 'string' ? safeText(item) : item); } catch { /* Report the original reply below. */ }
+  try { value = JSON.parse(json, (_, item) => typeof item === 'string' ? safeText(item) : item); } catch { /* Report the original reply below. */ }
   if (!value || !['completed', 'blocked', 'nothing'].includes(value.status) || !Object.hasOwn(value, 'output')) {
     return { failed: true, text: 'CLI 未返回可识别的任务回执。\n' + safeText(raw) };
   }
