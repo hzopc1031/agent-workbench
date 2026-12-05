@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { findCli } from './sources.mjs';
@@ -21,8 +22,16 @@ export function findBackgroundCli(cli, directory) {
   return null;
 }
 
+function grokModels() {
+  try {
+    const cache = JSON.parse(readFileSync(path.join(homedir(), '.grok', 'agent-host', 'models_cache.json'), 'utf8'));
+    return Object.values(cache.models ?? {}).filter(item => item?.supportsAgent && typeof item?.name === 'string'
+      && item.name !== 'default').map(item => item.name).slice(0, 12);
+  } catch { return []; }
+}
+
 export const backgroundModels = (cli, directory) => cli === 'zcode'
-  ? zcodeModels(findZcode(directory)) : cli === 'grok' ? [] : ['sonnet', 'opus', 'haiku'];
+  ? zcodeModels(findZcode(directory)) : cli === 'grok' ? grokModels() : ['sonnet', 'opus', 'haiku'];
 
 function readResult(cli, stdout) {
   const values = String(stdout ?? '').trim();
