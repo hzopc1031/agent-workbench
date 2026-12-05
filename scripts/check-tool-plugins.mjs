@@ -1,5 +1,5 @@
-// 自检：插件包摘要与登记是否一致。改过插件包内任何文件都要重新登记。
-import {loadToolPlugins} from './src/tool-plugins.mjs';
+﻿// 自检：插件包摘要与登记是否一致。改过插件包内任何文件都要重新登记。
+import {loadToolPlugins} from '../src/tool-plugins.mjs';
 
 const file = process.argv[2] || '.local/live-20261204/tool-plugins.json';
 const { plugins, errors } = loadToolPlugins(file);
