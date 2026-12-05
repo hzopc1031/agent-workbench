@@ -63,7 +63,10 @@ try {
   }
   console.log(result.text);
   if (result.failed) {
-    console.error(result.text.split('\n')[0]);
+    // 首行带失败节点自己的原因（首行只有节点名），通知才读得到卡在哪。
+    const [head, ...rest] = result.text.split('\n');
+    const reason = rest.find(line => line.trim());
+    console.error(reason ? head + '：' + reason : head);
     process.exitCode = 1;
   }
 } catch (error) {
