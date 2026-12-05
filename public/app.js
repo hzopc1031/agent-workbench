@@ -698,7 +698,7 @@ function agentSettingsFields(agent, onEdit) {
   const read = () => {
     const selected = skills?.read() ?? agent?.execution?.skills;
     return { name: name.value.trim(), provider: provider.value, cli: cli.value,
-      ...((modelPicker.control.value || agent?.model) ? { model: modelPicker.control.value } : {}),
+      ...(!tool.value && (modelPicker.control.value || agent?.model) ? { model: modelPicker.control.value } : {}),
       description: description.value.trim(),
       ...(canConfigure && { execution: { task: task.value.trim(), inputs: list(required), outputs: list(outputs),
         ...(tool.value && { toolId: tool.value }), ...(textOnly.checked && { textOnly: true }),
@@ -709,9 +709,14 @@ function agentSettingsFields(agent, onEdit) {
     for (const box of [name, description, task, required, outputs, minutes]) box.addEventListener('input', () => onEdit(read()));
     for (const box of [provider, cli, modelPicker.control, tool, textOnly]) box.addEventListener('change', () => onEdit(read()));
   }
+  // A tool runs the node itself, so a tool node has no model to pick.
+  const modelField = studioData().canRunAgents && field('模型', modelPicker.control);
+  const syncModelField = () => { if (modelField) modelField.hidden = Boolean(tool.value); };
+  tool.addEventListener('change', syncModelField);
+  syncModelField();
   return { read, fields: [
     node('div', { class: 'bot-fields' }, field('名称', name), studioData().canRunAgents && field('执行 CLI', cli)),
-    studioData().canRunAgents && field('模型', modelPicker.control),
+    modelField,
     foldField('职责说明', description),
     canConfigure && foldField('预设任务', task),
     skills?.field,

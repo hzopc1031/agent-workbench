@@ -926,7 +926,8 @@ export function openStore(file, { readOnly = false } = {}) {
       }
       for(const row of q('SELECT g.*,w.updated_at FROM workflow_graphs g JOIN studio_workflows w ON w.id=g.workflow_id').all()){
         const graph=JSON.parse(row.definition);let changed=false;
-        for(const n of graph.nodes) if(n.scope==='local' && n.localAgent.cli===cli && n.localAgent.model!==model){
+        // A tool node keeps no model.
+        for(const n of graph.nodes) if(n.scope==='local' && !n.localAgent.execution?.toolId && n.localAgent.cli===cli && n.localAgent.model!==model){
           n.localAgent.model=model; locals++;changed=true;
         }
         if(changed){
@@ -950,7 +951,8 @@ export function openStore(file, { readOnly = false } = {}) {
         const graph = JSON.parse(row.definition);
         let changed = false;
         for (const n of graph.nodes) if (n.scope === 'local' && n.localAgent.cli !== cli) {
-          n.localAgent.cli = cli; if(cliModel(cli)) n.localAgent.model=cliModel(cli); else delete n.localAgent.model; locals++; changed = true;
+          n.localAgent.cli = cli; if(n.localAgent.execution?.toolId) delete n.localAgent.model;
+          else if(cliModel(cli)) n.localAgent.model=cliModel(cli); else delete n.localAgent.model; locals++; changed = true;
         }
         if (!changed) continue;
         q('UPDATE workflow_graphs SET definition=? WHERE workflow_id=?').run(JSON.stringify(graph), row.workflow_id);

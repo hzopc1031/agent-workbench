@@ -136,6 +136,22 @@ test('runStudioWorkflow asks the upstream Agent for the tool inputSpecs, not jus
   assert.match(write.input, /完整的纯文字定稿/);
 });
 
+test('a tool node keeps no model', async t => {
+  const request = await fixture(t);
+  const save = local('save', '保存', { task: '保存', toolId: 'maitian.x-draft', inputs: ['manuscript'] });
+  const write = local('write', '写稿', { task: '写稿', outputs: ['manuscript'] });
+  save.localAgent.model = write.localAgent.model = 'gpt-test';
+  const saved = await request('/api/studio/workflows', { name: '工具节点不带模型', description: '', graph: {
+    nodes: [local('a', '采集'), write, save],
+    edges: [{ from: 'a', to: 'write', bindings: [{ output: 'output', input: 'material' }] },
+      { from: 'write', to: 'save', bindings: [{ output: 'manuscript', input: 'manuscript' }] }]
+  } });
+  assert.equal(saved.status, 201);
+  const modelOf = id => saved.data.graph.nodes.find(n => n.id === id).localAgent.model;
+  assert.equal(modelOf('save'), undefined);
+  assert.equal(modelOf('write'), 'gpt-test');
+});
+
 test('the environment paragraph is not sent to the CLI; it is kept as a UI note', () => {
   const prompt = agentInput({ name: '采集', description: '采集', cli: 'codex' }, { task: '采集', outputs: [] }, '本节点任务：采集', []);
   const preamble = '本轮通过后台 codex exec 运行，不要假定桌面应用的浏览器连接已带到本轮。网页操作使用本轮实际可用的浏览器工具，或使用规则或 Skill 中已明确配置的浏览器入口。沿用该入口的会话，只交网页步骤，业务处理和中台回执仍由本轮负责；没有可用入口或需要本人恢复连接时，按待你处理的约定交回。\n\n';

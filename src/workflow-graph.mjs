@@ -79,8 +79,9 @@ function localDefinition(value, cleanText, defaultCli) {
     throw Error('局部 Agent 的模型名称格式无效');
   const execution = agentDefinition(value.execution);
   execution.task = cleanText(execution.task);
+  // A tool runs the node itself, so the node keeps no model.
   return { name: cleanText(value.name.trim()), description: cleanText(description.trim()), provider, cli,
-    ...(model !== undefined && { model }), execution };
+    ...(!execution.toolId && model !== undefined && { model }), execution };
 }
 
 // Save-time check for the rules of type input-source-binding (config/egg-rules.json). It mirrors the run:
