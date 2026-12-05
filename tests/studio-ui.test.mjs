@@ -962,4 +962,18 @@ test('studio separates created workflows from global Agents and opens each refer
   assert.equal(canvas.findAll('.wf-stage-card').length,0);
   assert.ok(!canvas.findAll('button').some(b=>['阶段总览','编辑节点与连线'].includes(b.textContent)));
   assert.ok(tileFor('join')); assert.equal(canvas.findAll('.wf-edge-path').length,7);
+
+  // 应用名称：改名对话框直接走画布保存，名字真正落库，而不是只留在未保存草稿里。
+  const workflowSaves = () => requests.filter(request => request.url === '/api/studio/workflows');
+  const savesBefore = workflowSaves().length;
+  by('.graph-config').open = true;
+  root.findAll('button').find(item => item.textContent === '改名').emit('click');
+  assert.equal(by('#dialog-title').textContent, '修改工作流名称');
+  by('[aria-label="新的工作流名称"]').value = '双泳道流程';
+  await by('#dialog-content').findAll('form')[0].emit('submit');
+  const renamed = workflowSaves().pop().body;
+  assert.equal(workflowSaves().length, savesBefore + 1);
+  assert.equal(renamed.name, '双泳道流程');
+  assert.ok(renamed.graph, '应用名称要连画布一起保存');
+  assert.equal(by('#dialog').open, false);
 });

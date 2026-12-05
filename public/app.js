@@ -1445,11 +1445,13 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const rename = button('改名', () => {
     const draft = input('name', { required:true, maxlength:100, 'aria-label':'新的工作流名称' });
     draft.value = name.value;
-    openDialog('修改工作流名称', dialogForm('应用名称', [field('工作流名称', draft)], () => {
+    openDialog('修改工作流名称', dialogForm('应用名称', [field('工作流名称', draft)], async () => {
       if (!draft.value.trim()) throw Error('请输入工作流名称');
-      if (draft.value.trim() !== name.value) {
-        name.value = draft.value.trim(); titleEl.textContent = name.value; markDirty();
-      }
+      if (draft.value.trim() === name.value) { dialog.close(); return; }
+      name.value = draft.value.trim(); titleEl.textContent = name.value; markDirty();
+      if (!workflow) { dialog.close(); return; }
+      // 应用名称直接走画布保存：只改本地草稿会被当成未保存改动悄悄丢掉。保存失败时错误留在本对话框，画布保留新名字和未保存标记。
+      await saveGraph();
       dialog.close();
     }));
     draft.focus(); draft.select?.();
