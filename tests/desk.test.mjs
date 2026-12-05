@@ -1279,8 +1279,10 @@ test('runStudioWorkflow replays only the named node on recorded parents', async 
   const rewritten = await runStudioWorkflow({ workflow: research, directoryFor: () => '', readHistory: async () => { reads++; return {}; },
     replay: { nodeId: 'write', material, records: [] }, execute: async ({ prompt, input, profile }) => {
       assert.equal(profile.textOnly, true);
+      // The node's own task orders research, so the rewrite leads and the task is passed as writing requirements.
+      assert.match(profile.task, /^本轮是重写测试。[\s\S]*写作要求：\n写稿任务$/);
       assert.match(input, /不调用命令、浏览器、网络或文件工具/);
-      assert.match(prompt, /写稿任务[\s\S]*"research":"核源证据"[\s\S]*"content":"旧稿"[\s\S]*本轮是重写测试：不重新研究、不选题、不查重/);
+      assert.match(prompt, /^本轮是重写测试。[\s\S]*写作要求：\n写稿任务[\s\S]*\n\n材料：\n[\s\S]*"research":"核源证据"[\s\S]*"content":"旧稿"/);
       return { text: '重写说明', fields: { submission: { title: '新标题', content: '新稿' } } };
     } });
   assert.deepEqual({ reads, failed: rewritten.failed, text: rewritten.text }, { reads: 0, failed: false, text: '写稿：重写说明' });

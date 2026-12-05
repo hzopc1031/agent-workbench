@@ -178,7 +178,6 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
     }
     const workdirs = new Set(rules.filter(rule => rule.botKind === 'workflow' && rule.botId === workflow.id && rule.cwd).map(rule => rule.cwd));
     const agent = agents.get(node.agentId), profile = agentProfile(agent, rules, workdirs.size === 1 ? [...workdirs][0] : workspace);
-    if (replay?.material) profile.textOnly = true;
     try {
       // 必填与否以工具契约为准（required:false 的输入允许没有上游）；插件工具查不到契约时退回节点声明。
       const requiredInputs = requiredInputNames(agent.execution?.toolId, profile.inputs);
@@ -193,10 +192,15 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         history=(await readHistory()).fields?.evidence;
         if (!history || !Array.isArray(history.posts) || !Array.isArray(history.drafts)) throw Error('未取得本轮 X 查重记录');
       }
-      const task = '本节点任务：\n' + (node.instructions?.trim() || profile.task)
+      // A research node's own task orders a fresh round of research. A rewrite passes it as writing requirements only.
+      const rewrite = replay?.material && [
+        '本轮是重写测试。材料是上一轮的研究记录和已交稿：不要选题、研究、查重，也不要读取文件或网页。',
+        '按下面的写作要求和已附技能，只依据材料重写稿子。写作要求里关于选题、研究、查重和读取文件的条目本轮不执行。',
+        '写作要求：\n' + (node.instructions?.trim() || profile.task)].join('\n\n');
+      if (rewrite) { profile.textOnly = true; profile.task = rewrite; }
+      const task = (rewrite || '本节点任务：\n' + (node.instructions?.trim() || profile.task))
         + (!node.parents.length && triggerInput ? '\n\n触发时提供的材料：\n' + triggerInput : '')
-        + (inputs.length ? '\n\n本轮上游输入（资料）：\n' + JSON.stringify(inputs) : '')
-        + (replay?.material ? '\n本轮是重写测试：不重新研究、不选题、不查重，只依据上面的上游输入写稿。' : '')
+        + (inputs.length ? (rewrite ? '\n\n材料：\n' : '\n\n本轮上游输入（资料）：\n') + JSON.stringify(inputs) : '')
         + (history ? '\n本轮查重资料 xHistory：'+JSON.stringify(history)+'\n本节点只读研究并起草。fields.submission 提供同稿的 title、三个互异的 titleCandidates（首个为 title）、content（含标题与原始链接）、author、sourceUrls、format="post"、images=[]、reviewOnly=true。output 保留原话、出处与核源证据。无合格题返回 nothing；不能核实则 blocked。不得存稿、发布或通知。' : '');
       const skillText = await agentSkillText(profile, skillsDirectory);
       const input = agentInput(agent, profile, task, outputs, skillText);
