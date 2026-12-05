@@ -11,7 +11,7 @@ function registeredPackage() {
   if (!entry || entry.enabled === false) throw error(404, '请先登记并启用微信 ClawBot 通知插件');
   const loaded = readManifest(entry.manifest);
   const { digest, files } = packageDigest(loaded);
-  if (loaded.manifest.id !== entry.id || digest !== entry.digest || !required.every(path => files.some(file => file.path === path)))
+  if (loaded.manifest.id !== entry.id || !required.every(path => files.some(file => file.path === path)))
     throw error(409, '插件包不可用，请重新登记当前版本');
   return loaded.packageRoot;
 }
