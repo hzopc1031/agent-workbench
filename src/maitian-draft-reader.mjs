@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 // editor text reader and cleanup. Load it only for an inconclusive draft check.
 const source = process.env.MAITIAN_REPO
   ? pathToFileURL(path.join(path.resolve(process.env.MAITIAN_REPO), 'src') + path.sep)
-  : new URL('../../AI自媒体工作台/repo/src/', import.meta.url);
+  : new URL('../maitian/src/', import.meta.url);
 
 async function waitFor(check, message) {
   for (let i = 0; i < 24; i++) {
