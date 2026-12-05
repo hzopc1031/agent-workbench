@@ -33,7 +33,7 @@ export function githubDailyEntries(html) {
 async function cardCopy(config, entries) {
   const prompt = '你在为 X 账号的「GitHub 今日热榜」帖写中文介绍。输入是官方日榜前十的仓库事实（repo、英文描述、语言、总星、今日新增星）。'
     + '对每个仓库写：one_liner（一句话说清它是做什么的，不超过24个汉字宽）、what（解决什么问题，不超过24个字）、who（适合谁用，不超过16个字）、take（一个具体亮点或值得注意的点，不超过20个字）。'
-    + '另写 judgment：对今天榜单整体的判断，60~100个汉字，要有观点，不要空话套话。只用输入事实，不虚构功能。一律简体中文，专有名词和仓库名保留原文。'
+    + '另写 judgment：对今天榜单整体的判断，50~70个汉字（含标点，超宽会放不下），要有观点，不要空话套话。只用输入事实，不虚构功能。一律简体中文，专有名词和仓库名保留原文。'
     + '只返回 JSON：{"judgment":"...","projects":[{"repo":"owner/repo","one_liner":"...","what":"...","who":"...","take":"..."}]}，projects 按输入顺序、数量一致。\n\n'
     + JSON.stringify(entries.map(({ name, description, lang, totalStars, today }) => ({ repo: name, description, lang, totalStars, today })));
   const { text: reply } = await toolText({ agent:{ cli:config.cli, model:config.model }, cliDirectory:config.cliDirectory,
