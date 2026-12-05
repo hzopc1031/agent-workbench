@@ -1216,38 +1216,29 @@ test('a node test reruns one node on the inputs of its last run, with the saved 
     { id: 'last', agentId: agent.id, name: '终点', instructions: '终点任务', x: 260, y: 20 }
   ], edges: [{ from: 'first', to: 'last' }] };
   const workflow = (await request('/api/studio/workflows', { name: '节点测试流程', graph })).data;
-  // A round is asked for by one request number until it reports an end state.
-  const settled = async (route, body) => {
-    const id = randomUUID();
-    for (let attempt = 0; ; attempt++) {
-      const reply = await request(route, { id, ...body });
-      if (reply.status !== 202 || reply.data.state !== 'running') return { ...reply, id };
-      assert.ok(attempt < 200, '轮次没有结束');
-      await delay(20);
-    }
-  };
   const testPath = '/api/studio/workflow-node-run';
   const target = { botId: workflow.id, nodeId: 'last' };
-  // Nothing to reuse before the first run. Unknown nodes and stale revisions are refused without starting a round.
-  assert.equal((await settled(testPath, { ...target, revision: workflow.updated_at })).status, 409);
-  assert.equal((await settled(testPath, { ...target, nodeId: 'missing', revision: workflow.updated_at })).status, 404);
-  assert.equal((await settled(testPath, { ...target, revision: at })).status, 409);
+  // Nothing to reuse before the first run. Unknown nodes and stale revisions are refused without starting anything.
+  assert.equal((await request(testPath, { ...target, revision: workflow.updated_at })).status, 409);
+  assert.equal((await request(testPath, { ...target, nodeId: 'missing', revision: workflow.updated_at })).status, 404);
+  assert.equal((await request(testPath, { ...target, revision: at })).status, 409);
   assert.equal(rounds.length, 0);
-  const full = await settled('/api/studio/workflow-run', { botId: workflow.id, revision: workflow.updated_at });
-  assert.equal(full.data.state, 'finished');
+  const full = { botId: workflow.id, id: randomUUID(), revision: workflow.updated_at };
+  for (let attempt = 0; (await request('/api/studio/workflow-run', full)).data.state === 'running'; attempt++) {
+    assert.ok(attempt < 200, '轮次没有结束');
+    await delay(20);
+  }
   assert.equal(rounds.length, 1);
   const saved = (await request('/api/studio/workflows', { id: workflow.id, revision: workflow.updated_at, name: workflow.name, edgeMode: 'replace',
     graph: { ...graph, nodes: [graph.nodes[0], { ...graph.nodes[1], instructions: '改后的终点任务' }] } })).data;
-  // Every test takes its inputs from the last full round, because a test records only the tested node.
-  const tests = [];
+  // Every test reads the inputs of the last full round, and records nothing itself.
   for (const _ of [0, 1]) {
     const before = rounds.length;
-    const tested = await settled(testPath, { ...target, revision: saved.updated_at });
-    assert.equal(tested.status, 202);
-    assert.equal(tested.data.state, 'finished');
+    const tested = await request(testPath, { ...target, revision: saved.updated_at });
+    assert.equal(tested.status, 200);
     assert.equal(rounds.length, before + 1);
-    const [{ replay, ran, workflowRun, prompt }] = rounds.slice(before);
-    assert.deepEqual({ workflowRun, prompt }, { workflowRun: true, prompt: '单节点测试：终点' });
+    const [{ replay, ran, workflowRun }] = rounds.slice(before);
+    assert.equal(workflowRun, true);
     assert.equal(replay.nodeId, 'last');
     assert.ok(replay.records.some(record => record.id === 'first' && record.output === '起点结果'));
     // Only the tested node runs. Its prompt is built again from the saved instructions and the recorded parent output.
@@ -1257,16 +1248,13 @@ test('a node test reruns one node on the inputs of its last run, with the saved 
     // No schedule reaches the tools, so a test stays a manual preview.
     assert.equal(ran[0].placement.schedule, undefined);
     assert.deepEqual([ran[0].placement.nodeId, ran[0].placement.terminal], ['last', true]);
-    const { nodes } = (await request('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id, run: tested.id + '/bot' }))).data;
-    assert.deepEqual(nodes.map(node => [node.id, node.state, node.output]), [['last', 'finished', '改写后的终点']]);
-    tests.push(tested.id + '/bot');
+    const { node } = tested.data;
+    assert.deepEqual([node.id, node.state, node.output, node.input.includes('改后的终点任务')], ['last', 'finished', '改写后的终点', true]);
   }
+  const list = '/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id });
+  assert.deepEqual((await request(list)).data.runs.map(run => [run.id, run.label]), [[full.id + '/bot', '手动运行']]);
   const { entries } = (await request('/api/studio/workflow-node-history?' + new URLSearchParams({ id: workflow.id, node: 'last' }))).data;
-  assert.deepEqual(new Set(entries.slice(0, 2).map(entry => entry.id)), new Set(tests));
-  assert.ok(entries.slice(0, 2).every(entry => entry.label === '单节点测试'));
-  assert.deepEqual(entries.slice(2).map(entry => [entry.id, entry.label]), [[full.id + '/bot', '手动运行']]);
-  const { runs } = (await request('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id }))).data;
-  assert.deepEqual(runs.map(run => run.label).sort(), ['单节点测试', '单节点测试', '手动运行'].sort());
+  assert.deepEqual(entries.map(entry => entry.id), [full.id + '/bot']);
 });
 
 test('runStudioWorkflow replays only the named node on recorded parents', async () => {
@@ -1283,7 +1271,19 @@ test('runStudioWorkflow replays only the named node on recorded parents', async 
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /last任务[\s\S]*本轮上游输入（资料）：[\s\S]*"value":"起点结果"/);
   assert.deepEqual(records.map(record => [record.id, record.state]), [['last', 'running'], ['last', 'finished']]);
-  assert.deepEqual(result, { text: 'last：重写结果', failed: false });
+  assert.deepEqual({ text: result.text, failed: result.failed, node: result.node?.state }, { text: 'last：重写结果', failed: false, node: 'finished' });
+  // A tested research node rewrites on the record of its last full round and does not research again.
+  let reads = 0;
+  const research = { agentNodes: [{ id: 'write', name: '写稿', cli: 'codex' }], graph: { nodes: [{ id: 'write', agentId: 'write', instructions: '写稿任务', researchDraft: true, x: 0, y: 0 }], edges: [] } };
+  const material = { research: '核源证据', draft: { title: '旧标题', content: '旧稿' } };
+  const rewritten = await runStudioWorkflow({ workflow: research, directoryFor: () => '', readHistory: async () => { reads++; return {}; },
+    replay: { nodeId: 'write', material, records: [] }, execute: async ({ prompt, input, profile }) => {
+      assert.equal(profile.textOnly, true);
+      assert.match(input, /不调用命令、浏览器、网络或文件工具/);
+      assert.match(prompt, /写稿任务[\s\S]*"research":"核源证据"[\s\S]*"content":"旧稿"[\s\S]*本轮是重写测试：不重新研究、不选题、不查重/);
+      return { text: '重写说明', fields: { submission: { title: '新标题', content: '新稿' } } };
+    } });
+  assert.deepEqual({ reads, failed: rewritten.failed, text: rewritten.text }, { reads: 0, failed: false, text: '写稿：重写说明' });
 });
 
 test('workflow graphs preserve reusable nodes, execute dependencies, and retain manual and scheduled node output', async t => {

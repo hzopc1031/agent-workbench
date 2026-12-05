@@ -178,13 +178,16 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
     }
     const workdirs = new Set(rules.filter(rule => rule.botKind === 'workflow' && rule.botId === workflow.id && rule.cwd).map(rule => rule.cwd));
     const agent = agents.get(node.agentId), profile = agentProfile(agent, rules, workdirs.size === 1 ? [...workdirs][0] : workspace);
+    if (replay?.material) profile.textOnly = true;
     try {
       // 必填与否以工具契约为准（required:false 的输入允许没有上游）；插件工具查不到契约时退回节点声明。
       const requiredInputs = requiredInputNames(agent.execution?.toolId, profile.inputs);
-      const inputs = upstreamInputs(graph, node, upstream, requiredInputs);
+      // A tested research node rewrites on the record of its last full round instead of researching again.
+      const inputs = replay?.material ? [{ input: 'research', node: '上一轮的研究记录和已交稿', nodeId: node.id, field: 'value', value: replay.material }]
+        : upstreamInputs(graph, node, upstream, requiredInputs);
       const outputs = outputFieldSpecs(graph, node, agents);
       let history;
-      if (node.researchDraft) {
+      if (node.researchDraft && !replay) {
         checkRunnable(node.agentId);
         record(node,'running',{input:'读取本轮 X 已发与草稿记录',inputSent:false});
         history=(await readHistory()).fields?.evidence;
@@ -193,6 +196,7 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       const task = '本节点任务：\n' + (node.instructions?.trim() || profile.task)
         + (!node.parents.length && triggerInput ? '\n\n触发时提供的材料：\n' + triggerInput : '')
         + (inputs.length ? '\n\n本轮上游输入（资料）：\n' + JSON.stringify(inputs) : '')
+        + (replay?.material ? '\n本轮是重写测试：不重新研究、不选题、不查重，只依据上面的上游输入写稿。' : '')
         + (history ? '\n本轮查重资料 xHistory：'+JSON.stringify(history)+'\n本节点只读研究并起草。fields.submission 提供同稿的 title、三个互异的 titleCandidates（首个为 title）、content（含标题与原始链接）、author、sourceUrls、format="post"、images=[]、reviewOnly=true。output 保留原话、出处与核源证据。无合格题返回 nothing；不能核实则 blocked。不得存稿、发布或通知。' : '');
       const skillText = await agentSkillText(profile, skillsDirectory);
       const input = agentInput(agent, profile, task, outputs, skillText);
@@ -251,9 +255,9 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
     const reason = stoppers[0].output.split('\n').find(line => line.trim()) ?? '';
     const done = list.filter(node => node.state === 'finished' && !node.stop).map(node => node.name);
     return { text: '没事可做：' + stoppers[0].name + '判定本轮不继续。' + reason.replace(/^质量未达标[：:]\s*/, '质量未达标：')
-      + (done.length ? '\n已完成：' + done.join('、') : '') + '\n\n' + stoppers[0].output, failed: false, stopped: true };
+      + (done.length ? '\n已完成：' + done.join('、') : '') + '\n\n' + stoppers[0].output, failed: false, stopped: true, ...(replay && { node: list[0] }) };
   }
-  return { text: text || '工作流已结束。', failed: failed.length > 0 };
+  return { text: text || '工作流已结束。', failed: failed.length > 0, ...(replay && { node: list[0] }) };
 }
 
 export async function runStudioConversation({ kind, bot, prompt, inputs = {}, provided, preset, history, automation, sessionId, runId = randomUUID(),

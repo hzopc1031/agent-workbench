@@ -592,7 +592,7 @@ export async function application({
       }
       if (key === '/api/studio/conversation') return send(res, 202, await conversation.send(input));
       if (key === '/api/studio/workflow-run') return send(res, 202, await conversation.runWorkflow(input));
-      if (key === '/api/studio/workflow-node-run') return send(res, 202, await conversation.runNode(input));
+      if (key === '/api/studio/workflow-node-run') return send(res, 200, await conversation.testNode(input));
       if (key === '/api/studio/workflow-node-receipt') return send(res, 200, await conversation.verifyNode(input));
       if (key.startsWith('/api/autoloop/')) return send(res, 200, await automations.post(key, input));
       if (key === '/api/sync') {

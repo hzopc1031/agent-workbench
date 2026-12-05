@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { failure, safeText } from './store.mjs';
 import { workflowEventPrefix } from './workflow-graph.mjs';
 import { studioTargetPattern } from './autoloop.mjs';
@@ -146,7 +147,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       next: rows.length > pageSize ? last.at + '|' + last.id : null };
   }
 
-  async function send({ kind, botId, id, prompt, background, revision, preset = false, inputs, replay }, workflowRun = false) {
+  async function send({ kind, botId, id, prompt, background, revision, preset = false, inputs }, workflowRun = false) {
     if (typeof id !== 'string' || !uuid.test(id)) throw failure(400, '请求编号无效');
     const bot = find(kind, botId);
     assertAvailable(kind, botId);
@@ -163,8 +164,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       if (Object.values(inputs).includes(prompt)) prompt = '';
     } else if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 16000) throw failure(400, '请输入 1 至 16000 字');
     const cli = kind === 'agent' ? bot.cli : 'workflow';
-    // History lists read these leading words and label the round 单节点测试.
-    const message = workflowRun ? safeText(replay ? '单节点测试：' + replay.name : bot.description || '按已保存的节点配置执行工作流。')
+    const message = workflowRun ? safeText(bot.description || '按已保存的节点配置执行工作流。')
       : preset ? ['运行预设任务', prompt, ...Object.entries(inputs).map(([name,value]) => name + '：'
         + (typeof value === 'string' ? value : JSON.stringify(value)))].filter(Boolean).join('\n') : safeText(prompt.trim());
     const previous = workflowRun || preset ? [] : conversationTurns(kind, botId)
@@ -183,7 +183,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
           capture(await autoloop.status());
           automatic = store.chatAutomations(kind, botId).find(item => !running.has(item.state) && item.text);
         }
-        const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun, replay,
+        const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun,
           workspace, skillsDirectory, rules, preset, inputs, provided: preset ? prompt : undefined,
           checkRunnable: agentId => {
             store.assertBotRunnable(kind, botId);
@@ -219,22 +219,29 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     return { id, state: 'running' };
   }
 
-  // The inputs come from the last round in which the node ran with its parents recorded; a node test records only the tested node.
-  async function runNode({ botId, id, nodeId, revision }) {
+  // Reruns one node on the inputs of its last full round with the saved config. Nothing is recorded and nothing reaches the next nodes.
+  async function testNode({ botId, nodeId, revision }) {
     const bot = find('workflow', botId);
     const node = bot.graph.nodes.find(item => item.id === nodeId);
     if (!node) throw failure(404, '工作流节点不存在');
+    if (revision !== bot.updated_at) throw failure(409, '工作流配置已更新，请重新打开画布');
+    assertAvailable('workflow', botId);
+    store.assertBotRunnable('workflow', botId);
     const parents = bot.graph.edges.filter(edge => edge.to === nodeId).map(edge => edge.from);
     for (const entry of store.workflowNodeHistory(botId, nodeId, null, null, 50)) {
-      if (!['finished', 'failed'].includes(JSON.parse(entry.detail).state)) continue;
       const records = store.workflowNodes(botId, entry.id);
-      if (!parents.every(parent => records.some(record => record.id === parent))) continue;
-      return send({ kind: 'workflow', botId, id, revision, background: true,
-        replay: { nodeId, name: node.name || bot.agentNodes.find(agent => agent.id === node.agentId)?.name || nodeId, records } }, true);
+      const own = records.find(record => record.id === nodeId);
+      // A research node has no upstream. Its input is the evidence and the draft of its last full round.
+      const material = node.researchDraft && own?.state === 'finished' && own.fields?.submission && { research: own.output, draft: own.fields.submission };
+      if (!material && !(own && ['finished', 'failed'].includes(own.state) && parents.every(parent => records.some(record => record.id === parent)))) continue;
+      return run({ kind: 'workflow', bot, runId: randomUUID(), workflowRun: true, replay: { nodeId, material, records },
+        rules: autoloop.definitions?.()?.rules ?? [], workspace, skillsDirectory,
+        cwd: path.join(workspaces, bot.id), directoryFor: cli => store.cliDirectory(cli),
+        checkRunnable: agentId => { store.assertBotRunnable('workflow', botId); if (agentId) store.assertBotRunnable('agent', agentId); } });
     }
     throw failure(409, '这个节点还没有运行记录，请先运行一次工作流');
   }
 
-  return { get, send, capture, nodes, nodeHistory, verifyNode, runNode,
+  return { get, send, capture, nodes, nodeHistory, verifyNode, testNode,
     runWorkflow: ({ botId, id, revision }) => send({ kind: 'workflow', botId, id, revision, background: true }, true) };
 }

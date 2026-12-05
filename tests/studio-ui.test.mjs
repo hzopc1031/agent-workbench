@@ -84,7 +84,7 @@ test('studio separates created workflows from global Agents and opens each refer
     egg: { cli: 'codex', choices: cliChoices } };
   const requests = [];
   const eggTurns = [];
-  let workflowRun, nodeTestRun, nodeTestRequest, receiptRequest, pinError, workflowSaveError, deskUnavailable;
+  let workflowRun, nodeTestRequest, receiptRequest, pinError, workflowSaveError, deskUnavailable;
   const receivedInChat = [{ id: 'autoloop/8', role: 'bot', label: '手动运行 · #8', state: 'done',
     text: '完整输出 [X 原帖](https://x.com/example/status/1)' }];
   const location = { hash: '' };
@@ -170,7 +170,8 @@ test('studio separates created workflows from global Agents and opens each refer
       }
       if (url === '/api/studio/workflow-node-run') {
         nodeTestRequest = body;
-        return { ok: true, json: async () => ({ id: body.id, state: 'running' }) };
+        return { ok: true, json: async () => ({ node: { id: body.nodeId, name: '起点', state: 'finished', input: '测试输入', output: '测试输出',
+          startedAt: '2026-11-30T12:31:00Z', finishedAt: '2026-11-30T12:31:20Z' } }) };
       }
       if (url === '/api/studio/workflow-node-receipt') {
         receiptRequest = body;
@@ -190,7 +191,6 @@ test('studio separates created workflows from global Agents and opens each refer
             entry('manual/2', '手动消息', '2026-11-30T11:00:00Z', '手动输入', '历史输出')], next: 'earlier' } };
       }
       if (url === '/api/studio/workflow-nodes?id=w1') return { ok: true, json: async () => ({ runs: [
-        ...(nodeTestRun ? [nodeTestRun] : []),
         ...(workflowRun ? [workflowRun] : []),
         { id: 'native/1', label: '自动运行', at: '2026-11-30T12:00:00Z', state: 'done', startedAt: '2026-11-30T12:00:00Z', finishedAt: '2026-11-30T12:02:05Z' },
         { id: 'manual/2', label: '手动消息', at: '2026-11-30T11:00:00Z', state: 'finished' }
@@ -742,18 +742,14 @@ test('studio separates created workflows from global Agents and opens each refer
   await tick();
   assert.match(by('#workflow-node-thread').textContent, /原服务手动输出[\s\S]*原服务手动输入[\s\S]*原服务定时输出[\s\S]*原服务定时输入/);
   by('#dialog').close(); by('#workflow-dialog').close();
-  // Node test: the button reuses the inputs of the node's last round. The canvas keeps the last full round.
+  // Node test: the button reruns the node on the inputs of its last round and shows the result in this dialog only.
   const nodeTestButton = () => by('#dialog-content').findAll('button').find(item => item.textContent === '用上一轮输入测试');
-  const manualRound = workflowRun;
-  workflowRun = undefined;
-  nodeTestRun = { id: 'test/1', label: '单节点测试', at: '2026-11-30T12:30:00Z', state: 'finished' };
   clickCard('w1'); await tick();
-  assert.match(by('#graph-run-status').textContent, /自动运行/, 'the canvas keeps the last full round, not the node test');
   by('[data-graph-id="step-1"]').emit('click'); await tick();
   await nodeTestButton().emit('click'); await tick();
-  assert.deepEqual(nodeTestRequest, { id: nodeTestRequest.id, botId: 'w1', nodeId: 'step-1', revision: workflow.updated_at });
+  assert.deepEqual(nodeTestRequest, { botId: 'w1', nodeId: 'step-1', revision: workflow.updated_at });
+  assert.match(by('#workflow-node-thread').textContent, /节点测试[\s\S]*测试输出/);
   closeFlowEditor();
-  workflowRun = manualRound; nodeTestRun = undefined;
   desk.studio.tools = [{id:'maitian.x-draft',name:'麦田 · 保存 X 草稿',inputs:['manuscript'],outputs:['postId','preparationId','state']}];
   globalNode.execution = {task:'交稿',toolId:'maitian.x-draft',inputs:['manuscript'],outputs:['postId','preparationId','state']};
   by('[data-studio-id="egg"]').emit('click');

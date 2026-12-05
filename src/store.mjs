@@ -878,8 +878,7 @@ export function openStore(file, { readOnly = false } = {}) {
       ON CONFLICT(workflow_id,run_id) DO UPDATE SET nodes=excluded.nodes,updated_at=excluded.updated_at
       WHERE nodes<>excluded.nodes`).run(workflowId, runId, JSON.stringify(nodes), now()),
     workflowNodeRuns: workflowId => q('SELECT run_id FROM workflow_run_nodes WHERE workflow_id=? ORDER BY updated_at DESC LIMIT 110').all(workflowId),
-    workflowRunHistory: (workflowId, runId = null) => q(`SELECT c.id||'/bot' AS id,c.created_at AS at,c.state,
-      CASE WHEN c.prompt LIKE '单节点测试%' THEN '单节点测试' ELSE '手动运行' END AS label,
+    workflowRunHistory: (workflowId, runId = null) => q(`SELECT c.id||'/bot' AS id,c.created_at AS at,c.state,'手动运行' AS label,
       c.created_at AS startedAt,
       CASE WHEN c.state IN ('finished','failed','interrupted') THEN c.updated_at END AS finishedAt
       FROM studio_chat_turns c WHERE c.bot_kind='workflow' AND c.bot_id=:workflowId AND (:runId IS NULL OR c.id||'/bot'=:runId)
@@ -889,8 +888,7 @@ export function openStore(file, { readOnly = false } = {}) {
     workflowNodeHistory: (workflowId, nodeId, beforeAt, beforeId, limit) => q(`
       WITH history AS (
         SELECT n.run_id AS id, COALESCE(c.created_at,a.at,n.updated_at) AS at,
-          COALESCE(a.label, CASE WHEN c.prompt LIKE '单节点测试%' THEN '单节点测试' ELSE '手动运行' END) AS label,
-          COALESCE(c.state,a.state) AS state, j.value AS detail
+          COALESCE(a.label,'手动运行') AS label, COALESCE(c.state,a.state) AS state, j.value AS detail
         FROM workflow_run_nodes n
         LEFT JOIN studio_chat_turns c ON c.id=substr(n.run_id,1,length(n.run_id)-4) AND c.bot_kind='workflow' AND c.bot_id=n.workflow_id
         LEFT JOIN studio_chat_automation a ON a.id=n.run_id AND a.bot_kind='workflow' AND a.bot_id=n.workflow_id

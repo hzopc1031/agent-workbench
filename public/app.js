@@ -2559,8 +2559,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       if (!current()) return;
       const recovered = retryId && runs.find(entry => entry.id === retryId + '/bot');
       if (recovered) { selectedRun = recovered.id; retryId = null; }
-      // The canvas keeps showing the last full round; a node test is followed in its node's history.
-      const latest = selectedRun ? runs.find(entry => entry.id === selectedRun) : runs.find(entry => entry.label !== '单节点测试') ?? runs[0];
+      const latest = selectedRun ? runs.find(entry => entry.id === selectedRun) : runs[0];
       activeRun = runs.some(entry => entry.id.endsWith('/bot') && activeStates.has(entry.state)); updateRunButton();
       if (retryId) return;
       if (latest) {
@@ -3228,22 +3227,32 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
   const olderRow = node('div', { class: 'actions history-more' }, older);
   const visible = () => dialog.open && $('#workflow-node-thread') === thread;
   let cursor, loading = false, loadedOlder = false, lastView, timer;
-  // Reruns this node on the inputs of its last run.
+  // Reruns this node on the inputs of its last run. Results stay in this dialog: nothing is recorded or passed on.
+  const tests = [];
   const testButton = workflow && button('用上一轮输入测试', async () => {
     testButton.disabled = true;
+    notice.textContent = '正在用上一轮输入测试，通常要一分钟左右…'; notice.hidden = false;
     try {
-      await api('/api/studio/workflow-node-run', { botId: workflow.id, id: newId(), nodeId: item.id, revision: workflow.updated_at });
-      void load();
+      const { node } = await api('/api/studio/workflow-node-run', { botId: workflow.id, nodeId: item.id, revision: workflow.updated_at });
+      tests.unshift({ ...node, testedAt: new Date().toISOString() });
+      notice.hidden = true;
+      lastView = null;
+      drawEntries();
     } catch (cause) { notice.textContent = cause.message; notice.hidden = false; }
     finally { testButton.disabled = false; }
   });
   function drawEntries() {
     const ordered = [...entries.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
-    const next = JSON.stringify(ordered);
+    const next = JSON.stringify([ordered, tests]);
     if (lastView === next) return;
     const top = thread.scrollTop;
     lastView = next;
-    thread.replaceChildren(...(ordered.length ? ordered.map(entry => node('article', { class: 'workflow-node-entry' },
+    thread.replaceChildren(...tests.map(test => node('article', { class: 'workflow-node-entry' },
+      node('header', {}, node('strong', {}, '节点测试'), stateBadge(nodeOutcome(test), test.stop && test.state === 'finished' ? 'nothing' : test.state),
+        node('time', { datetime: test.finishedAt }, date(test.finishedAt)),
+        node('span', { class: 'muted run-duration' }, stepDurationLabel(test) || '—')),
+      workflowNodeExchange(test, undefined, { key: 'test/' + test.testedAt + '/' + item.id, compact: true }))),
+      ...(ordered.length ? ordered.map(entry => node('article', { class: 'workflow-node-entry' },
       node('header', {}, node('strong', {}, entry.label), stateBadge(nodeOutcome(entry.node), entry.node.stop && entry.node.state === 'finished' ? 'nothing' : entry.node.state),
         node('time', { datetime: entry.at }, date(entry.at)),
         node('span', { class: 'muted run-duration' }, stepDurationLabel(entry.node) || '—')),
