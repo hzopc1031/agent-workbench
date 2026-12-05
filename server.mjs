@@ -18,6 +18,7 @@ import { ruleSummaries, studioCreation, studioLimits } from './src/studio-contra
 import { studioPluginGuides, studioTools, toolPluginStatus } from './src/studio-tool-catalog.mjs';
 import { maxGuidesPerTurn, readSkillGuides, skillCatalog, validateSkillReferences } from './src/studio-skills.mjs';
 import { isBackgroundCli } from './src/cli-types.mjs';
+import { notifyAutoloopFailures } from './src/clawbot-failures.mjs';
 import { runStudioConversation, runStudioText } from './src/studio-runner.mjs';
 import { agentProfile, manualAgentInputs } from './src/studio-agent.mjs';
 import { createAutoloop } from './src/autoloop.mjs';
@@ -175,6 +176,8 @@ export async function application({
       if (server.listening) {
         observeAutoloop(snapshot);
         conversation.capture(snapshot);
+        try { for (const text of notifyAutoloopFailures(snapshot)) console.error('失败通知已进微信队列：' + text); }
+        catch (error) { console.error('失败通知进微信队列出错：' + error.message); }
         await changeBotPause.reconcile(snapshot);
       }
     } catch (error) { pausedRules.clear(); console.error('Autoloop 汇报同步失败：' + error.message); }
