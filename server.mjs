@@ -708,7 +708,7 @@ export async function application({
         return send(res, 200, eggSettings());
       }
       if (key === '/api/cli/login') {
-        const cli=choice(input,'cli',['codex','claude','codebuddy','agy']);
+        const cli=choice(input,'cli',['codex','claude','codebuddy','agy','grok']);
         const option=eggSettings().choices.find(c=>c.id===cli);
         if(!option?.executable) throw failure(409,'请先安装该 CLI 或设置目录');
         return send(res,200,await launchInteractiveLogin(cli,option.executable));

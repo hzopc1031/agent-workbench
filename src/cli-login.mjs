@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { failure } from './store.mjs';
 
-const args = {codex:['login'],claude:['auth','login'],agy:[],codebuddy:[]};
+const args = {codex:['login'],claude:['auth','login'],agy:[],codebuddy:[],grok:['login']};
 export async function launchInteractiveLogin(cli,program,run=promisify(execFile)) {
   if (!Object.hasOwn(args,cli) || !program || !path.isAbsolute(program)) throw failure(400,'缺少可用的登录程序');
   if(process.platform!=='win32') throw failure(409,'本机终端启动入口仅支持 Windows');

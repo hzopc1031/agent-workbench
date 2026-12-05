@@ -223,7 +223,7 @@ function confirmByName(fieldName, value, label) {
 const linkButton = (label, onclick) => node('button', { type: 'button', class: 'link-button', onclick }, label);
 const directoryHref = id => '#directories/' + id;
 const directoryOptions = () => model.desk.projects.map(directory => [directory.id, directory.name]);
-const cliNames = { agy: 'Antigravity (AGY)', codebuddy: 'CodeBuddy CLI', claude: 'Claude Code CLI', zcode: 'ZCode CLI（智谱）' };
+const cliNames = { agy: 'Antigravity (AGY)', codebuddy: 'CodeBuddy CLI', claude: 'Claude Code CLI', zcode: 'ZCode CLI（智谱）', grok: 'Grok CLI（xAI）' };
 const formatAgent = agent => agentName[agent] ?? cliNames[agent] ?? (agent === 'autoloop' ? 'Autoloop' : '未指定');
 const studioData = () => model.desk.studio ?? { agents: [], workflows: [] };
 const defaultAgentCli = () => studioData().defaultCli ?? 'codex';
@@ -1233,6 +1233,7 @@ function cliAccountButton(cli) {
     agy:'在本机 Antigravity 窗口选择 Google 登录方式，然后在浏览器确认。已有登录时可能直接进入 CLI。',
     codebuddy:'在 CodeBuddy 启动界面选择国内站或国际站，然后在浏览器确认。',
     claude:'登录窗口会调用 claude auth login，请在官方浏览器页面确认。',
+    grok:'登录窗口会调用 grok login，请在官方浏览器页面确认。',
     dsh:'此版本使用 DSH 配置中的模型供应商和凭据。请在 DSH 客户端配置对应供应商，本页不接收密钥。'};
   return button(cli.id==='dsh'?'账号配置':'登录',()=>{
     const message=text(instructions[cli.id] || '请使用该 CLI 的官方登录方式。');
@@ -1242,7 +1243,7 @@ function cliAccountButton(cli) {
       catch(e) { showDialogError(e.message); open.disabled=false; }
     },'primary');
     openDialog(cli.label+' 账号',message,!cli.available && text('未检测到启动文件。安装后可在本卡片设置目录。'),
-      !cli.available ? button('设置目录',()=>editCliDirectory(cli)) : ['agy','claude','codebuddy','codex'].includes(cli.id) && open);
+      !cli.available ? button('设置目录',()=>editCliDirectory(cli)) : ['agy','claude','codebuddy','codex','grok'].includes(cli.id) && open);
   });
 }
 
@@ -4695,6 +4696,7 @@ function guidePage() {
         engineRow('DSH CLI', '支持 DeepSeek Harness 命令行执行与日志采集；通过 DSH_HOME 指定数据目录（默认 ~/.dsh）。若 Egg Bot 返回格式异常，服务端会自动纠偏重试一次。', 'DeepSeek'),
         engineRow('CodeBuddy 和 Claude Code', '可以选择本机已登录的 CLI 运行 Agent、画布节点和定时任务，支持继续原 CLI 会话。', '本机 CLI'),
         engineRow('ZCode（智谱）', '使用本机已登录的 ZCode CLI 运行 Agent、画布节点和定时任务，可继续原 CLI 会话。桌面版安装目录或 PATH 均可发现启动文件；模型按「模型$推理档位」选择，留空为 GLM-5.4 的最高档 max。在 CLI 设置的智谱卡片点「网页登录」完成授权。', '智谱 GLM'),
+        engineRow('Grok CLI（xAI）', '使用本机已登录的 Grok Build CLI 运行 Agent、画布节点和定时任务，可继续原 CLI 会话。默认在 ~/.grok/bin 或 PATH 中发现启动文件，模型留空为官方默认。在 CLI 设置的 Grok 卡片点「登录」完成授权。', 'xAI'),
         engineRow('会话自动容错', '旧会话无法续接时，工作台可用最近 5 轮已完成的问答开启新会话。', '连续对话'))),
 
     panel('常用配置与常见问题（FAQ）',

@@ -10,6 +10,7 @@ export function findBackgroundCli(cli, directory) {
   if (cli === 'zcode') return findZcode(directory);
   const names = cli === 'codebuddy' ? ['codebuddy', 'cbc'] : [cli];
   const locations = directory ? [directory] : ['', path.join(homedir(), '.local', 'bin'),
+    ...(cli === 'grok' ? [path.join(homedir(), '.grok', 'bin')] : []),
     ...(process.env.APPDATA ? [path.join(process.env.APPDATA, 'npm')] : [])];
   for (const location of locations) {
     for (const name of names) {
@@ -21,7 +22,7 @@ export function findBackgroundCli(cli, directory) {
 }
 
 export const backgroundModels = (cli, directory) => cli === 'zcode'
-  ? zcodeModels(findZcode(directory)) : ['sonnet', 'opus', 'haiku'];
+  ? zcodeModels(findZcode(directory)) : cli === 'grok' ? [] : ['sonnet', 'opus', 'haiku'];
 
 function readResult(cli, stdout) {
   const values = String(stdout ?? '').trim();
@@ -48,9 +49,12 @@ export function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId
   const program = findBackgroundCli(cli, directory);
   if (!program) throw Error('未找到 ' + backgroundClis[cli] + '，请检查安装目录。');
   if ([model, sessionId].some(value => value && !/^[a-z0-9][\w./:@\[\]-]{0,159}$/i.test(value))) throw Error('模型或会话编号无效');
-  const flags = ['--print', '--input-format', 'text', '--output-format', 'json', '--permission-mode', 'plan',
-    '--disallowedTools', 'Bash,Edit,Write,MultiEdit,NotebookEdit,EnterWorktree,ExitWorktree',
-    ...(model ? ['--model', model] : []), ...(sessionId ? ['--resume', sessionId] : [])];
+  const flags = cli === 'grok'
+    ? ['-p', '--output-format', 'json', '--permission-mode', 'plan',
+      ...(model ? ['--model', model] : []), ...(sessionId ? ['--resume', sessionId] : [])]
+    : ['--print', '--input-format', 'text', '--output-format', 'json', '--permission-mode', 'plan',
+      '--disallowedTools', 'Bash,Edit,Write,MultiEdit,NotebookEdit,EnterWorktree,ExitWorktree',
+      ...(model ? ['--model', model] : []), ...(sessionId ? ['--resume', sessionId] : [])];
   const shim = process.platform === 'win32' && /\.cmd$/i.test(program);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$)/i.test(key)));
   const file = shim ? (process.env.ComSpec || 'cmd.exe') : program;

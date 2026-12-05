@@ -340,7 +340,7 @@ test('default execution CLI persists independently of Egg and is used only for n
   try { sqlite.prepare('DELETE FROM studio_agent_cli WHERE agent_id=?').run(old.id); }
   finally { sqlite.close(); }
   assert.equal((await request('/api/cli/default')).data.cli, 'codex');
-  assert.equal((await request('/api/cli/default', { cli: 'grok' })).status, 400);
+  assert.equal((await request('/api/cli/default', { cli: 'gemini' })).status, 400);
   assert.equal((await request('/api/cli/default', { cli: 'agy' })).data.cli, 'agy');
   const after = await app.restart();
   const desk = (await after('/api/desk')).data;
@@ -1006,7 +1006,7 @@ test('Egg Bot keeps the selected generation CLI across restart and uses it for e
     }
   });
   assert.deepEqual((await app.request('/api/desk')).data.egg, { cli: 'codex', choices: listEggClis() });
-  assert.equal((await app.request('/api/studio/egg/settings', { cli: 'grok' })).status, 400);
+  assert.equal((await app.request('/api/studio/egg/settings', { cli: 'gemini' })).status, 400);
   assert.equal((await app.request('/api/studio/egg/settings', { cli: 'dsh' }, { Origin: 'https://example.com' })).status, 403);
   available = false;
   assert.equal((await app.request('/api/studio/egg/settings', { cli: 'dsh' })).status, 409);
