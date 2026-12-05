@@ -163,7 +163,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         continue;
       }
       const incoming = graph.edges.filter(edge => edge.to === node.id);
-      const preview = !schedule && incoming.some(edge => results.get(edge.from).fields?.state === 'preview'
+      schedule = schedule ?? { at: new Date().toISOString() };
+  const preview = !schedule && incoming.some(edge => results.get(edge.from).fields?.state === 'preview'
         && edge.require?.some(condition => condition.field === 'state' && ['published','awaiting-user-review'].includes(condition.equals)));
       if (preview) {
         record(node, 'skipped', { output: '本轮仅预览，跳过发帖后的处理。' });
