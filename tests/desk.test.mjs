@@ -1200,6 +1200,92 @@ test('the canvas runs the saved workflow once and persists each node exchange', 
   assert.doesNotMatch(nodes[1].input, /已保存的流程说明|不要传给节点/);
 });
 
+test('a node test reruns one node on the inputs of its last run, with the saved config and no delivery schedule', async t => {
+  const rounds = [];
+  const { request } = await fixture(t, { conversationText: async options => {
+    rounds.push(options);
+    return runStudioWorkflow({ workflow: options.bot, directoryFor: options.directoryFor, onNode: options.onNode, replay: options.replay,
+      execute: async ({ prompt, inputs, placement }) => {
+        (options.ran ??= []).push({ prompt, inputs, placement });
+        return prompt.includes('起点任务') ? '起点结果' : '改写后的终点';
+      } });
+  } });
+  const agent = (await request('/api/studio/agents', { name: '验收 Agent', provider: 'codex' })).data;
+  const graph = { nodes: [
+    { id: 'first', agentId: agent.id, name: '起点', instructions: '起点任务', x: 20, y: 20 },
+    { id: 'last', agentId: agent.id, name: '终点', instructions: '终点任务', x: 260, y: 20 }
+  ], edges: [{ from: 'first', to: 'last' }] };
+  const workflow = (await request('/api/studio/workflows', { name: '节点测试流程', graph })).data;
+  // A round is asked for by one request number until it reports an end state.
+  const settled = async (route, body) => {
+    const id = randomUUID();
+    for (let attempt = 0; ; attempt++) {
+      const reply = await request(route, { id, ...body });
+      if (reply.status !== 202 || reply.data.state !== 'running') return { ...reply, id };
+      assert.ok(attempt < 200, '轮次没有结束');
+      await delay(20);
+    }
+  };
+  const testPath = '/api/studio/workflow-node-run';
+  const target = { botId: workflow.id, nodeId: 'last' };
+  // Nothing to reuse before the first run. Unknown nodes and stale revisions are refused without starting a round.
+  assert.equal((await settled(testPath, { ...target, revision: workflow.updated_at })).status, 409);
+  assert.equal((await settled(testPath, { ...target, nodeId: 'missing', revision: workflow.updated_at })).status, 404);
+  assert.equal((await settled(testPath, { ...target, revision: at })).status, 409);
+  assert.equal(rounds.length, 0);
+  const full = await settled('/api/studio/workflow-run', { botId: workflow.id, revision: workflow.updated_at });
+  assert.equal(full.data.state, 'finished');
+  assert.equal(rounds.length, 1);
+  const saved = (await request('/api/studio/workflows', { id: workflow.id, revision: workflow.updated_at, name: workflow.name, edgeMode: 'replace',
+    graph: { ...graph, nodes: [graph.nodes[0], { ...graph.nodes[1], instructions: '改后的终点任务' }] } })).data;
+  // Every test takes its inputs from the last full round, because a test records only the tested node.
+  const tests = [];
+  for (const _ of [0, 1]) {
+    const before = rounds.length;
+    const tested = await settled(testPath, { ...target, revision: saved.updated_at });
+    assert.equal(tested.status, 202);
+    assert.equal(tested.data.state, 'finished');
+    assert.equal(rounds.length, before + 1);
+    const [{ replay, ran, workflowRun, prompt }] = rounds.slice(before);
+    assert.deepEqual({ workflowRun, prompt }, { workflowRun: true, prompt: '单节点测试：终点' });
+    assert.equal(replay.nodeId, 'last');
+    assert.ok(replay.records.some(record => record.id === 'first' && record.output === '起点结果'));
+    // Only the tested node runs. Its prompt is built again from the saved instructions and the recorded parent output.
+    assert.equal(ran.length, 1);
+    assert.match(ran[0].prompt, /本节点任务：\n改后的终点任务[\s\S]*本轮上游输入（资料）：[\s\S]*起点结果/);
+    assert.deepEqual(Object.values(ran[0].inputs), ['起点结果']);
+    // No schedule reaches the tools, so a test stays a manual preview.
+    assert.equal(ran[0].placement.schedule, undefined);
+    assert.deepEqual([ran[0].placement.nodeId, ran[0].placement.terminal], ['last', true]);
+    const { nodes } = (await request('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id, run: tested.id + '/bot' }))).data;
+    assert.deepEqual(nodes.map(node => [node.id, node.state, node.output]), [['last', 'finished', '改写后的终点']]);
+    tests.push(tested.id + '/bot');
+  }
+  const { entries } = (await request('/api/studio/workflow-node-history?' + new URLSearchParams({ id: workflow.id, node: 'last' }))).data;
+  assert.deepEqual(new Set(entries.slice(0, 2).map(entry => entry.id)), new Set(tests));
+  assert.ok(entries.slice(0, 2).every(entry => entry.label === '单节点测试'));
+  assert.deepEqual(entries.slice(2).map(entry => [entry.id, entry.label]), [[full.id + '/bot', '手动运行']]);
+  const { runs } = (await request('/api/studio/workflow-nodes?' + new URLSearchParams({ id: workflow.id }))).data;
+  assert.deepEqual(runs.map(run => run.label).sort(), ['单节点测试', '单节点测试', '手动运行'].sort());
+});
+
+test('runStudioWorkflow replays only the named node on recorded parents', async () => {
+  const nodes = ['first', 'last'].map(id => ({ id, name: id, cli: 'codex' }));
+  const workflow = { agentNodes: nodes, graph: { nodes: nodes.map((item, index) => ({ id: item.id, agentId: item.id, instructions: item.id + '任务', x: index * 40, y: 0 })),
+    edges: [{ from: 'first', to: 'last' }] } };
+  const records = [], prompts = [];
+  const run = replay => runStudioWorkflow({ workflow, directoryFor: () => '', replay, onNode: record => records.push(record),
+    execute: async ({ prompt }) => { prompts.push(prompt); return '重写结果'; } });
+  const first = { id: 'first', name: '起点', state: 'finished', output: '起点结果' };
+  await assert.rejects(run({ nodeId: 'missing', records: [first] }), /要测试的节点不在工作流里/);
+  assert.deepEqual(prompts, []);
+  const result = await run({ nodeId: 'last', records: [first] });
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /last任务[\s\S]*本轮上游输入（资料）：[\s\S]*"value":"起点结果"/);
+  assert.deepEqual(records.map(record => [record.id, record.state]), [['last', 'running'], ['last', 'finished']]);
+  assert.deepEqual(result, { text: 'last：重写结果', failed: false });
+});
+
 test('workflow graphs preserve reusable nodes, execute dependencies, and retain manual and scheduled node output', async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'workflow-stages-'));
   t.after(() => rm(home, { recursive: true, force: true }));

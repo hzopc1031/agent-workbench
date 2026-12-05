@@ -119,12 +119,16 @@ function upstreamInputs(graph, node, results, required) {
 }
 
 export async function runStudioWorkflow({ workflow, directoryFor, rules = [], triggerInput, schedule, workspace = process.cwd(),
-  runId = randomUUID(), skillsDirectory, execute = executeAgent, readHistory = toolMaitianXHistory, onNode = () => {}, checkRunnable = () => {} }) {
+  runId = randomUUID(), skillsDirectory, execute = executeAgent, readHistory = toolMaitianXHistory, onNode = () => {}, checkRunnable = () => {}, replay }) {
   const graph = workflow.graph ?? linearWorkflow(workflow.agentNodes.map(agent => agent.id));
   const agents = new Map(workflow.agentNodes.map(agent => [agent.id, agent]));
   if (!graph.nodes.length || graph.nodes.some(node => !agents.has(node.agentId) || agents.get(node.agentId).builtin))
     throw Error('先配置工作流的执行 Agent');
   const ordered = orderedWorkflow(graph), results = new Map();
+  // A node test reruns one node on the recorded results of its parents. Other nodes are neither run nor recorded.
+  const tested = replay && ordered.find(node => node.id === replay.nodeId);
+  if (replay && !tested) throw Error('要测试的节点不在工作流里');
+  const upstream = replay ? new Map(replay.records.map(record => [record.id, record])) : results;
   const optionalNodes = new Set(ordered.filter(node => node.optional).map(node => node.id));
   function record(node, state, detail = {}) {
     const previous = results.get(node.id);
@@ -141,41 +145,43 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
     results.set(node.id, result);
     onNode(result);
   }
-  ordered.forEach(node => record(node, 'waiting'));
-  for (const node of ordered) {
-    if (node.awaitingConnection && !node.parents.length) {
-      record(node, node.optional ? 'skipped' : 'failed', { output: '上游已断开，此节点未执行。请重新连线，或在节点设置中将其设为独立起点。' });
-      continue;
-    }
-    const stopped = node.parents.map(id => results.get(id)).filter(parent => parent.stop);
-    const blocked = node.parents.map(id => results.get(id)).filter(parent => parent.state !== 'finished' || parent.stop);
-    if (stopped.length) {
-      record(node, 'skipped', { output: '上游判定本轮不继续：' + stopped.map(parent => parent.name).join('、'), stop: true });
-      continue;
-    }
-    if (blocked.length) {
-      record(node, 'skipped', { output: '上游未完成：' + blocked.map(parent => parent.name).join('、') });
-      continue;
-    }
-    const incoming = graph.edges.filter(edge => edge.to === node.id);
-    const preview = !schedule && incoming.some(edge => results.get(edge.from).fields?.state === 'preview'
-      && edge.require?.some(condition => condition.field === 'state' && ['published','awaiting-user-review'].includes(condition.equals)));
-    if (preview) {
-      record(node, 'skipped', { output: '本轮仅预览，跳过发帖后的处理。' });
-      continue;
-    }
-    const unmet = incoming.flatMap(edge =>
-      (edge.require ?? []).map(rule => unmetRequirement(results.get(edge.from), rule)).filter(Boolean));
-    if (unmet.length) {
-      record(node, node.optional ? 'skipped' : 'failed', { output: unmet.join('；') + '。本步未执行。' });
-      continue;
+  if (!replay) ordered.forEach(node => record(node, 'waiting'));
+  for (const node of replay ? [tested] : ordered) {
+    if (!replay) {
+      if (node.awaitingConnection && !node.parents.length) {
+        record(node, node.optional ? 'skipped' : 'failed', { output: '上游已断开，此节点未执行。请重新连线，或在节点设置中将其设为独立起点。' });
+        continue;
+      }
+      const stopped = node.parents.map(id => results.get(id)).filter(parent => parent.stop);
+      const blocked = node.parents.map(id => results.get(id)).filter(parent => parent.state !== 'finished' || parent.stop);
+      if (stopped.length) {
+        record(node, 'skipped', { output: '上游判定本轮不继续：' + stopped.map(parent => parent.name).join('、'), stop: true });
+        continue;
+      }
+      if (blocked.length) {
+        record(node, 'skipped', { output: '上游未完成：' + blocked.map(parent => parent.name).join('、') });
+        continue;
+      }
+      const incoming = graph.edges.filter(edge => edge.to === node.id);
+      const preview = !schedule && incoming.some(edge => results.get(edge.from).fields?.state === 'preview'
+        && edge.require?.some(condition => condition.field === 'state' && ['published','awaiting-user-review'].includes(condition.equals)));
+      if (preview) {
+        record(node, 'skipped', { output: '本轮仅预览，跳过发帖后的处理。' });
+        continue;
+      }
+      const unmet = incoming.flatMap(edge =>
+        (edge.require ?? []).map(rule => unmetRequirement(results.get(edge.from), rule)).filter(Boolean));
+      if (unmet.length) {
+        record(node, node.optional ? 'skipped' : 'failed', { output: unmet.join('；') + '。本步未执行。' });
+        continue;
+      }
     }
     const workdirs = new Set(rules.filter(rule => rule.botKind === 'workflow' && rule.botId === workflow.id && rule.cwd).map(rule => rule.cwd));
     const agent = agents.get(node.agentId), profile = agentProfile(agent, rules, workdirs.size === 1 ? [...workdirs][0] : workspace);
     try {
       // 必填与否以工具契约为准（required:false 的输入允许没有上游）；插件工具查不到契约时退回节点声明。
       const requiredInputs = requiredInputNames(agent.execution?.toolId, profile.inputs);
-      const inputs = upstreamInputs(graph, node, results, requiredInputs);
+      const inputs = upstreamInputs(graph, node, upstream, requiredInputs);
       const outputs = outputFieldSpecs(graph, node, agents);
       let history;
       if (node.researchDraft) {
@@ -232,7 +238,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
   const list = [...results.values()], failures = list.filter(node => node.state === 'failed');
   const failed = failures.filter(node => !optionalNodes.has(node.id));
   const stoppers = list.filter(node => node.stop && node.state === 'finished' && !optionalNodes.has(node.id));
-  const notTerminal = new Set(graph.edges.map(edge => edge.from));
+  // A tested node is this round's result even when the saved graph has steps after it.
+  const notTerminal = replay ? new Set() : new Set(graph.edges.map(edge => edge.from));
   const conclusions = list.filter(node => node.state === 'finished' &&
     (!notTerminal.has(node.id) || ['published', 'preview', 'awaiting-user-review'].includes(node.fields?.state)) &&
     (!node.stop || !optionalNodes.has(node.id)));
@@ -250,8 +257,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
 }
 
 export async function runStudioConversation({ kind, bot, prompt, inputs = {}, provided, preset, history, automation, sessionId, runId = randomUUID(),
-  workspace, cwd, rules = [], directoryFor, onNode, workflowRun, skillsDirectory, checkRunnable = () => {} }) {
-  if (workflowRun || kind === 'workflow') return runStudioWorkflow({ workflow: bot, runId, directoryFor, onNode, workspace, rules, skillsDirectory, checkRunnable });
+  workspace, cwd, rules = [], directoryFor, onNode, workflowRun, skillsDirectory, checkRunnable = () => {}, replay }) {
+  if (workflowRun || kind === 'workflow') return runStudioWorkflow({ workflow: bot, runId, directoryFor, onNode, workspace, rules, skillsDirectory, checkRunnable, replay });
   const profile = agentProfile(bot, rules, workspace);
   const task = preset ? [profile.task, provided && '本轮用户提供的材料：\n' + provided,
     Object.keys(inputs).length && '本轮输入：\n' + JSON.stringify(inputs)].filter(Boolean).join('\n\n')

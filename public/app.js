@@ -2559,7 +2559,8 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       if (!current()) return;
       const recovered = retryId && runs.find(entry => entry.id === retryId + '/bot');
       if (recovered) { selectedRun = recovered.id; retryId = null; }
-      const latest = selectedRun ? runs.find(entry => entry.id === selectedRun) : runs[0];
+      // The canvas keeps showing the last full round; a node test is followed in its node's history.
+      const latest = selectedRun ? runs.find(entry => entry.id === selectedRun) : runs.find(entry => entry.label !== '单节点测试') ?? runs[0];
       activeRun = runs.some(entry => entry.id.endsWith('/bot') && activeStates.has(entry.state)); updateRunButton();
       if (retryId) return;
       if (latest) {
@@ -3227,6 +3228,15 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
   const olderRow = node('div', { class: 'actions history-more' }, older);
   const visible = () => dialog.open && $('#workflow-node-thread') === thread;
   let cursor, loading = false, loadedOlder = false, lastView, timer;
+  // Reruns this node on the inputs of its last run.
+  const testButton = workflow && button('用上一轮输入测试', async () => {
+    testButton.disabled = true;
+    try {
+      await api('/api/studio/workflow-node-run', { botId: workflow.id, id: newId(), nodeId: item.id, revision: workflow.updated_at });
+      void load();
+    } catch (cause) { notice.textContent = cause.message; notice.hidden = false; }
+    finally { testButton.disabled = false; }
+  });
   function drawEntries() {
     const ordered = [...entries.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
     const next = JSON.stringify(ordered);
@@ -3271,7 +3281,8 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
     if (!agent) { showDialogError('请先选择引用的全局 Agent。'); return; }
     openAgentConversation(agent, undefined, () => openWorkflowNodeThread(workflow, item, getAgent, buildEditor, false, inputsSummary));
   });
-  openBotWorkspace(title, node('section', { class: 'bot-chat' }, inputsSummary?.(), globalChat && node('div', { class: 'actions' }, globalChat), thread, notice, olderRow),
+  openBotWorkspace(title, node('section', { class: 'bot-chat' }, inputsSummary?.(),
+    (testButton || globalChat) && node('div', { class: 'actions' }, testButton, globalChat), thread, notice, olderRow),
     buildEditor, { scope: '节点', editing });
   if (workflow) void load();
 }

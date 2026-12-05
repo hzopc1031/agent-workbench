@@ -146,7 +146,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       next: rows.length > pageSize ? last.at + '|' + last.id : null };
   }
 
-  async function send({ kind, botId, id, prompt, background, revision, preset = false, inputs }, workflowRun = false) {
+  async function send({ kind, botId, id, prompt, background, revision, preset = false, inputs, replay }, workflowRun = false) {
     if (typeof id !== 'string' || !uuid.test(id)) throw failure(400, '请求编号无效');
     const bot = find(kind, botId);
     assertAvailable(kind, botId);
@@ -163,7 +163,8 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       if (Object.values(inputs).includes(prompt)) prompt = '';
     } else if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 16000) throw failure(400, '请输入 1 至 16000 字');
     const cli = kind === 'agent' ? bot.cli : 'workflow';
-    const message = workflowRun ? safeText(bot.description || '按已保存的节点配置执行工作流。')
+    // History lists read these leading words and label the round 单节点测试.
+    const message = workflowRun ? safeText(replay ? '单节点测试：' + replay.name : bot.description || '按已保存的节点配置执行工作流。')
       : preset ? ['运行预设任务', prompt, ...Object.entries(inputs).map(([name,value]) => name + '：'
         + (typeof value === 'string' ? value : JSON.stringify(value)))].filter(Boolean).join('\n') : safeText(prompt.trim());
     const previous = workflowRun || preset ? [] : conversationTurns(kind, botId)
@@ -182,7 +183,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
           capture(await autoloop.status());
           automatic = store.chatAutomations(kind, botId).find(item => !running.has(item.state) && item.text);
         }
-        const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun,
+        const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun, replay,
           workspace, skillsDirectory, rules, preset, inputs, provided: preset ? prompt : undefined,
           checkRunnable: agentId => {
             store.assertBotRunnable(kind, botId);
@@ -218,6 +219,22 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     return { id, state: 'running' };
   }
 
-  return { get, send, capture, nodes, nodeHistory, verifyNode,
+  // The inputs come from the last round in which the node ran with its parents recorded; a node test records only the tested node.
+  async function runNode({ botId, id, nodeId, revision }) {
+    const bot = find('workflow', botId);
+    const node = bot.graph.nodes.find(item => item.id === nodeId);
+    if (!node) throw failure(404, '工作流节点不存在');
+    const parents = bot.graph.edges.filter(edge => edge.to === nodeId).map(edge => edge.from);
+    for (const entry of store.workflowNodeHistory(botId, nodeId, null, null, 50)) {
+      if (!['finished', 'failed'].includes(JSON.parse(entry.detail).state)) continue;
+      const records = store.workflowNodes(botId, entry.id);
+      if (!parents.every(parent => records.some(record => record.id === parent))) continue;
+      return send({ kind: 'workflow', botId, id, revision, background: true,
+        replay: { nodeId, name: node.name || bot.agentNodes.find(agent => agent.id === node.agentId)?.name || nodeId, records } }, true);
+    }
+    throw failure(409, '这个节点还没有运行记录，请先运行一次工作流');
+  }
+
+  return { get, send, capture, nodes, nodeHistory, verifyNode, runNode,
     runWorkflow: ({ botId, id, revision }) => send({ kind: 'workflow', botId, id, revision, background: true }, true) };
 }
