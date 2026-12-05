@@ -43,8 +43,8 @@ function readResult(cli, stdout) {
   return { text: typeof text === 'string' ? text.trim() : JSON.stringify(text), sessionId: sessionId ?? null };
 }
 
-export function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId, onInvocation }) {
-  if (cli === 'zcode') return runZcode({ cwd, prompt, directory, model, sessionId, onInvocation });
+export function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId, onInvocation, timeoutMs }) {
+  if (cli === 'zcode') return runZcode({ cwd, prompt, directory, model, sessionId, onInvocation, timeoutMs });
   const program = findBackgroundCli(cli, directory);
   if (!program) throw Error('未找到 ' + backgroundClis[cli] + '，请检查安装目录。');
   if ([model, sessionId].some(value => value && !/^[a-z0-9][\w./:@\[\]-]{0,159}$/i.test(value))) throw Error('模型或会话编号无效');
@@ -56,17 +56,17 @@ export function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId
   const file = shim ? (process.env.ComSpec || 'cmd.exe') : program;
   const args = shim ? ['/d', '/v:off', '/s', '/c', '""%WORKBENCH_BACKGROUND_CLI%" ' + flags.join(' ') + '"'] : flags;
   if (shim) env.WORKBENCH_BACKGROUND_CLI = program;
-  const timeoutMs = 5 * 60 * 1000;
+  const limit = timeoutMs ?? 5 * 60 * 1000;
   return new Promise((resolve, reject) => {
     const child = execFile(file, args, { cwd, env, windowsHide: true, windowsVerbatimArguments: shim,
-      encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      encoding: 'utf8', timeout: limit, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
       const invocation = watched.finish({ exitCode: error ? error.code ?? null : 0, signal: error?.signal ?? null, stdout, stderr });
       try {
         if (error) throw Error(backgroundClis[cli] + (error.killed ? ' 执行超时。' : ' 执行失败，请检查安装、登录和运行记录。'));
         resolve({ ...readResult(cli, stdout), invocation });
       } catch (cause) { reject(Object.assign(cause, { invocation })); }
     });
-    const watched = watchChild(child, { file, args, cwd, env, stdin: prompt, timeoutMs, windowsVerbatim: shim, role: backgroundClis[cli] },
+    const watched = watchChild(child, { file, args, cwd, env, stdin: prompt, timeoutMs: limit, windowsVerbatim: shim, role: backgroundClis[cli] },
       { onUpdate: recorded => { try { onInvocation?.(recorded); } catch (error) { child.kill(); reject(error); } } });
     child.stdin.on('error', () => {});
     child.stdin.end(prompt, 'utf8');

@@ -117,11 +117,11 @@ export function agentResult(raw, expected = []) {
   return { text, fields, ...(typeof primary !== 'string' && { value: primary }) };
 }
 
-export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, sessionId, onInput, placement }) {
+export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, sessionId, onInput, placement, cliTimeoutMs }) {
   if (agent.execution?.editorialDraft && agent.cli !== 'agy') throw Error('纯文本定稿模式需要 Antigravity CLI');
   if (isBackgroundCli(agent.cli)) {
     const { text, ...receipt } = await runBackgroundCli({ cli: agent.cli, cwd, prompt: input, directory: cliDirectory,
-      model: agent.model, sessionId, onInvocation: onInput });
+      model: agent.model, sessionId, onInvocation: onInput, timeoutMs: cliTimeoutMs });
     return { ...agentResult(text, outputs), ...receipt };
   }
   if (agent.cli === 'agy') {

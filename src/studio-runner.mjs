@@ -211,6 +211,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       const next = relevant.length === 1 && graph.nodes.find(item => item.id === relevant[0].to);
       const nextTool = next && !relevantEdges(next.id).length && agents.get(next.agentId)?.execution?.toolId;
       const value = await execute({ agent, profile, prompt: task, input, skillText, outputs, runId: runId + ':' + node.id,
+        // A node test is followed by hand, so it may outlast the limit of a scheduled run.
+        cliTimeoutMs: replay ? 15 * 60 * 1000 : undefined,
         inputs: Object.fromEntries(inputs.map(item => [item.input, item.value])),
         // Whether each input was produced by a tool node or by a model, so plugins can refuse model-chosen write targets.
         inputSources: Object.fromEntries(inputs.map(item => [item.input,
