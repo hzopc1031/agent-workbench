@@ -21,7 +21,7 @@ import {
 import { homedir } from "node:os";
 import path from "node:path";
 import { HubError, type Hub } from "../protocol/client.ts";
-import { HOME } from "../host/home.ts";
+import { HOME, RULES_FILE } from "../host/home.ts";
 import { commandLine, processCommand } from "../host/command.ts";
 import type { Job } from "../protocol/job.ts";
 import { addUsage, dateTime, type Notice, type Result } from "../protocol/validate.ts";
@@ -105,6 +105,8 @@ function agentEnvironment(entry: Entry) {
   return {
     ...env,
     AGENT_AUTOLOOP_HOME: HOME,
+    // The runner reads the same rules file the hub does; without it a stale copy in HOME wins.
+    AGENT_AUTOLOOP_RULES: RULES_FILE,
     AGENT_AUTOLOOP_RUN: String(entry.run),
     AGENT_AUTOLOOP_CONTEXT: path.join(entry.dir, "context.json"),
   };
