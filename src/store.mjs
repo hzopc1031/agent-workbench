@@ -371,6 +371,7 @@ export function openStore(file, { readOnly = false } = {}) {
   // 没记录归属的 Agent 和工作流归 AI类（默认类型）。
   const studioAgentRow = agent => ({ ...agent, ...pauseFlags('agent',agent.id), scope: 'global', builtin: agent.id === eggBotId,
     account_group: studioSetting('account_group/agent/' + agent.id) ?? DEFAULT_GROUP,
+    category: studioSetting('category/agent/' + agent.id) ?? '',
     execution: agentDefinition(JSON.parse(studioSetting('agent_execution/' + agent.id) ?? '{}'), { allowUnavailableTool: true }),
     presetContext: JSON.parse(studioSetting('agent_context/' + agent.id) ?? 'null') });
 
@@ -407,7 +408,7 @@ export function openStore(file, { readOnly = false } = {}) {
       .map(studioAgentRow).filter(agent => !group || agent.builtin || agent.account_group === group);
   }
 
-  function writeStudioAgent({ id, name, provider, description, cli, model, execution, accountGroup }) {
+  function writeStudioAgent({ id, name, provider, description, cli, model, execution, accountGroup, category }) {
     const previous = id ? studioAgent(id) : null;
     if (!previous && !model) model=cliModel(cli || defaultAgentCli());
     const duplicate = q('SELECT id FROM studio_agents WHERE name=?').get(name);
@@ -417,6 +418,7 @@ export function openStore(file, { readOnly = false } = {}) {
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,provider=excluded.provider,
        description=excluded.description,updated_at=excluded.updated_at`).run(key, name, provider, description, now());
     if (!previous && accountGroup) setStudioSetting('account_group/agent/' + key, accountGroup);
+    if (category !== undefined) setStudioSetting('category/agent/' + key, category);
     q(`INSERT INTO studio_agent_cli VALUES (?,?) ON CONFLICT(agent_id)
       DO UPDATE SET cli=excluded.cli`).run(key, cli || previous?.cli || defaultAgentCli());
     if (model !== undefined) {
@@ -450,6 +452,7 @@ export function openStore(file, { readOnly = false } = {}) {
       if (agent) definitions.set(agent.id, agent);
     }
     return { ...workflow, ...pauseFlags('workflow',workflow.id), account_group: studioSetting('account_group/workflow/' + workflow.id) ?? DEFAULT_GROUP,
+      category: studioSetting('category/workflow/' + workflow.id) ?? '',
       agentNodes: [...definitions.values()], graph };
   }
 
@@ -604,7 +607,7 @@ export function openStore(file, { readOnly = false } = {}) {
     return withAgentRefs(workflow);
   }
 
-  function writeStudioWorkflow({ id, name, description, agentIds, graph, revision, shareNodes = [], lenientBindings = false, accountGroup }) {
+  function writeStudioWorkflow({ id, name, description, agentIds, graph, revision, shareNodes = [], lenientBindings = false, accountGroup, category }) {
     const current = id ? studioWorkflow(id) : null;
     if (current && revision !== undefined && revision !== current.updated_at)
       throw failure(409, '工作流已更新，请重新打开编辑');
@@ -656,6 +659,7 @@ export function openStore(file, { readOnly = false } = {}) {
         updated_at=excluded.updated_at`).run(key, name, description,
           current ? new Date(Math.max(Date.now(), Date.parse(current.updated_at) + 1)).toISOString() : now());
     if (!current && accountGroup) setStudioSetting('account_group/workflow/' + key, accountGroup);
+    if (category !== undefined) setStudioSetting('category/workflow/' + key, category);
     q('DELETE FROM workflow_agents WHERE workflow_id=?').run(key);
     const insert = q('INSERT INTO workflow_agents VALUES (?,?,?)');
     references.forEach((agentId, position) => insert.run(key, agentId, position));

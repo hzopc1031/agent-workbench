@@ -584,8 +584,8 @@ export async function application({
         }
         if (key === '/api/studio/columns') {
           const file = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url));
-          try { return send(res, 200, { columns: JSON.parse(fs.readFileSync(file, 'utf8')) }); }
-          catch { return send(res, 200, { columns: {} }); }
+          try { return send(res, 200, { columns: JSON.parse(readFileSync(file, 'utf8')) }); }
+          catch (error) { return send(res, 200, { columns: {}, error: safeText(error.message) }); }
         }
         if (key === '/api/studio/contract') return send(res, 200, {
           creation: studioCreation, egg: { cli: store.eggCli() }, defaultAgentCli: store.defaultAgentCli(),
@@ -670,7 +670,8 @@ export async function application({
           id, name: value(input, 'name', studioLimits.name), provider: choice(input, 'provider', agents),
           cli: choice(input, 'cli', executionClis, true),
           model: input.model !== undefined ? modelName(input, 'model') : undefined,
-          description: value(input, 'description', studioLimits.description, true), execution: input.execution, accountGroup: group
+          description: value(input, 'description', studioLimits.description, true), execution: input.execution, accountGroup: group,
+          category: value(input, 'category', 60, true)
         });
         if (id) {
           // Scheduled skill runs use the same runner that reads the Agent definition on each run.
@@ -777,7 +778,7 @@ export async function application({
       if (key === '/api/studio/workflows') {
         const id = value(input, 'id', 80, true);
         if (id) assertAvailable('workflow', id);
-        const options = { id, name: value(input, 'name', studioLimits.name), description: value(input, 'description', studioLimits.description, true), accountGroup: group };
+        const options = { id, name: value(input, 'name', studioLimits.name), description: value(input, 'description', studioLimits.description, true), accountGroup: group, category: value(input, 'category', 60, true) };
         if (input.graph !== undefined) {
           // Editors without binding controls send bare { from, to } edges; keep what the saved graph already has.
           options.lenientBindings = Array.isArray(input.graph?.edges) && input.graph.edges.some(edge => edge && edge.bindings === undefined);

@@ -89,7 +89,7 @@ const model = {
   question: '', projectId: '', agent: '', result: null, querying: false, syncing: false, reportKind: '',
   reportSearch: '', unreadOnly: false, loaded: false, loadError: '', step: null, projectSearch: '', projectSource: '',
   runsSearch: '', dirTaskFilter: '', autoRunFilter: '',
-  studioKind: 'all', studioSort: 'recent', studioSearch: '', zoom: 100, workflowError: '', workflowId: '', editingGraph: false,
+  studioKind: 'all', studioSort: 'recent', studioSearch: '', studioCat: '', columnLibrary: [], zoom: 100, workflowError: '', workflowId: '', editingGraph: false,
   automation: null, resumedRules: new Map()
 };
 const steps = {
@@ -285,6 +285,9 @@ function openXReplyLink() {
 }
 async function load() {
   model.desk = await api('/api/desk');
+  // 分类库与发布共用：直接读麦田栏目清单（根路径接口，不走带 /agents 前缀的相对 fetch），失败时只影响分类下拉和筛选行。
+  try { model.columnLibrary = (await (await fetch('/api/prep/contract')).json()).columns.map(item => item.name); }
+  catch { model.columnLibrary = []; }
   if (model.desk.studio?.botRules?.some(rule => rule.paused && !rule.pauseReason)) {
     try { model.automation = await api(autoEndpoint); } catch { /* Keep the scoped pause label when the hub is offline. */ }
   }
@@ -645,6 +648,12 @@ function agentSkillPicker(agent, onEdit) {
     read: () => changed ? [...selected] : agent?.execution?.skills };
 }
 
+// 分类下拉：选项来自麦田栏目清单；bot 已存但清单里没有的旧值也保留显示。
+function categoryOptions(current) {
+  const names = [...new Set([...(model.columnLibrary ?? []), ...(current ? [current] : [])])];
+  return [['', '未分类'], ...names.map(name => [name, name])];
+}
+
 function agentSettingsFields(agent, onEdit) {
   const fieldName = name => onEdit ? 'local-agent-' + name : name;
   const name = input(fieldName('name'), { required: true, maxlength: 100, placeholder: '例如：项目进度巡查' });
@@ -667,6 +676,7 @@ function agentSettingsFields(agent, onEdit) {
   const description = node('textarea', { name: fieldName('description'), maxlength: 600 });
   description.value = agent?.description ?? '';
   const canConfigure = studioData().agentNodeExecution;
+  const category = onEdit ? null : select(categoryOptions(agent?.category), agent?.category ?? '', { name: fieldName('category') });
   const skills = studioData().canConfigureSkills ? agentSkillPicker(agent, () => onEdit?.(read())) : null;
   const task = node('textarea', { rows: 3, maxlength: 8000, placeholder: '留空时执行职责说明' });
   task.value = agent?.execution?.task ?? '';
@@ -700,6 +710,7 @@ function agentSettingsFields(agent, onEdit) {
     return { name: name.value.trim(), provider: provider.value, cli: cli.value,
       ...(!tool.value && (modelPicker.control.value || agent?.model) ? { model: modelPicker.control.value } : {}),
       description: description.value.trim(),
+      ...(!onEdit && { category: category.value }),
       ...(canConfigure && { execution: { task: task.value.trim(), inputs: list(required), outputs: list(outputs),
         ...(tool.value && { toolId: tool.value }), ...(textOnly.checked && { textOnly: true }),
         ...(minutes.value && { timeoutMinutes: Number(minutes.value) }),
@@ -715,7 +726,7 @@ function agentSettingsFields(agent, onEdit) {
   tool.addEventListener('change', syncModelField);
   syncModelField();
   return { read, fields: [
-    node('div', { class: 'bot-fields' }, field('名称', name), studioData().canRunAgents && field('执行 CLI', cli)),
+    node('div', { class: 'bot-fields' }, field('名称', name), !onEdit && field('分类', category), studioData().canRunAgents && field('执行 CLI', cli)),
     modelField,
     foldField('职责说明', description),
     canConfigure && foldField('预设任务', task),
@@ -1347,6 +1358,7 @@ function editStudioWorkflow(workflow) {
   name.value = workflow?.name ?? '';
   const description = node('textarea', { name: 'description', maxlength: 600 });
   description.value = workflow?.description ?? '';
+  const category = select(categoryOptions(workflow?.category), workflow?.category ?? '', { name: 'category' });
   const selected = new Set(workflow?.agentNodes.map(agent => agent.id));
   const options = studioData().agents.filter(agent => !agent.builtin || selected.has(agent.id));
   const refs = node('fieldset', { class: 'agent-reference-list' }, node('legend', {}, '引用全局 Agent'),
@@ -1355,10 +1367,10 @@ function editStudioWorkflow(workflow) {
       agent.name + ' · ' + formatAgent(agent.provider)))
       : text('还没有全局 Agent。可以先保存工作流，再到 Agent 分类创建。'));
   openDialog(workflow ? '编辑工作流' : '新建工作流项目', workflow && studioPinControl('workflow', workflow), dialogForm('保存工作流', [
-    field('名称', name), field('说明', description), refs
+    field('名称', name), field('说明', description), field('分类', category), refs
   ], async form => {
     await api('/api/studio/workflows', {
-      name: form.get('name'), description: form.get('description'), agentIds: form.getAll('agentId'),
+      name: form.get('name'), description: form.get('description'), category: form.get('category'), agentIds: form.getAll('agentId'),
       ...(workflow ? { id: workflow.id } : {})
     });
     if (!workflow) revealStudioCreation('workflow');
@@ -1470,6 +1482,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   const description = node('textarea', { name: 'description', maxlength: 600, rows: 2, placeholder: '补充工作流用途与触发场景…' });
   name.value = workflow?.name ?? '';
   description.value = workflow?.description ?? '';
+  const category = select(categoryOptions(workflow?.category), workflow?.category ?? '', { name: 'category' });
   const titleEl = node('h2', { id: 'workflow-title' }, workflow?.name ?? '新建工作流');
   const rename = button('改名', () => {
     const draft = input('name', { required:true, maxlength:100, 'aria-label':'新的工作流名称' });
@@ -1966,6 +1979,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     markDirty();
   });
   description.addEventListener('input', markDirty);
+  category.addEventListener('change', markDirty);
 
   // A tool node takes its inputs from the tool's definition: the new edge starts bound to the first unused one.
   function toolBinding(link) {
@@ -2528,7 +2542,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   }
   const configuration = node('details', { class: 'graph-config', open: showSettings }, node('summary', {}, '编辑工作流'),
     node('div', { class: 'stack' }, workflow && studioPinControl('workflow', workflow),
-      field('工作流名称', name), field('说明', description)));
+      field('工作流名称', name), field('说明', description), field('分类', category)));
   const statusElements = new Map(), durationElements = new Map(), nodeRunStates = new Map();
   const runStatus = node('span', { id: 'graph-run-status', class: 'muted', role: 'status' });
   const activeStates = new Set(['running', 'queued', 'claimed']);
@@ -2685,7 +2699,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       if (!name.value.trim()) throw Error('请先在画布的「编辑工作流」中填写工作流名称。');
       if (nodes.some(item => item.scope === 'local' && !item.localAgent.name.trim())) throw Error('请填写每个局部 Agent 的名称');
       if (nodes.some(item => !item.agentId)) throw Error('请为全局引用节点选择 Agent');
-      const savedWorkflow = await api('/api/studio/workflows', { name: name.value.trim(), description: description.value.trim(), graph, edgeMode:'replace',
+      const savedWorkflow = await api('/api/studio/workflows', { name: name.value.trim(), description: description.value.trim(), category: category.value, graph, edgeMode:'replace',
         ...(shareNodes.size && { shareNodes: [...shareNodes] }),
         ...(workflow ? { id: workflow.id, revision: workflow.updated_at } : {}) });
       if (!workflow) revealStudioCreation('workflow');
@@ -3622,6 +3636,7 @@ function studioCards() {
   };
   const agentCards = agents.map(agent => ({
     id: agent.id, title: agent.name, botKind: 'agent', builtin: agent.builtin, paused: !!agent.paused, pausePending: agent.pausePending,
+    category: agent.category ?? '',
     type: agent.builtin ? eggCliLabel(eggData().cli) : canRunAgents ? eggCliLabel(agent.cli) : formatAgent(agent.provider),
     model: agent.builtin ? eggData().model : agent.model,
     icon: agent.builtin ? 'egg' : agent.cli === 'agy' ? 'agy' : agent.provider,
@@ -3633,6 +3648,7 @@ function studioCards() {
   }));
   const workflowCards = workflows.map(flow => ({
     id: flow.id, title: flow.name, botKind: 'workflow', pinnedAt: flow.pinned_at, paused: !!flow.paused, pausePending: flow.pausePending,
+    category: flow.category ?? '',
     rules: bound('workflow', flow.id),
     type: flow.agentNodes.length ? (flow.graph?.nodes.length ?? flow.agentNodes.length) + ' 个节点' : '未配置 Agent',
     body: flow.description || flow.agentNodes.map(agent => agent.name).join('、'),
@@ -3663,7 +3679,7 @@ function renderStudioCard(card, startsNewRow) {
     : node('span', { class: 'studio-card-icon workflow-icon', 'aria-hidden': 'true' }),
   node('strong', {}, card.title), badge(botKind === 'agent' ? 'Agent' : '工作流', 'studio-type studio-type-' + botKind)),
   node('span', { class: 'studio-card-body', title: card.body }, card.body),
-  node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), badge(card.type, 'dim'),
+  node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), card.category && badge(card.category, 'dim'), badge(card.type, 'dim'),
     card.model && badge(card.model),
     card.paused && badge(card.pausePending ? '任务已锁定 · 定时待同步' : '任务已暂停', 'warning'),
     pinned && node('span', { class: 'badge studio-pin-state' }, '已置顶'),
@@ -3738,7 +3754,9 @@ async function deleteStudioCard(card) {
 function drawStudioCards(gallery) {
   const term = model.studioSearch.trim().toLocaleLowerCase();
   const kind = model.studioKind;
-  const all = studioCards().filter(card => kind === 'all' || card.botKind === kind);
+  const cat = model.studioCat ?? '';
+  const all = studioCards().filter(card => (kind === 'all' || card.botKind === kind)
+    && (cat === '' || (cat === '__none__' ? !card.category : card.category === cat)));
   const cards = all.filter(card => !term || (card.title + ' ' + card.body).toLocaleLowerCase().includes(term));
   cards.sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '')
     || (model.studioSort === 'name' ? a.title.localeCompare(b.title, 'zh-CN') : (b.at ?? '').localeCompare(a.at ?? '')));
@@ -3748,6 +3766,13 @@ function drawStudioCards(gallery) {
     return;
   }
   gallery.replaceChildren(...cards.map((card, i) => renderStudioCard(card, !card.pinnedAt && Boolean(cards[i - 1]?.pinnedAt))));
+}
+
+// The scheduler keeps its last valid rules when the rules file is wrong, so the saved times are not the ones in effect.
+function rulesProblemCallout() {
+  const problem = model.automation?.rulesProblem;
+  return problem && node('div', { class: 'callout warning', role: 'alert' },
+    node('strong', {}, '定时规则文件无效，调度器仍在沿用旧规则：'), text(problem));
 }
 
 function overview() {
@@ -3780,6 +3805,23 @@ function overview() {
     for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.getAttribute('data-studio-kind') === id));
     drawStudioCards(gallery);
   };
+  // 分类筛选行：只列已有 bot 的分类（按麦田清单顺序）+ 未分类；没有分类时整行不显示。
+  const cardsAll = studioCards();
+  const catNames = [...(model.columnLibrary ?? []).filter(name => cardsAll.some(card => card.category === name)),
+    ...[...new Set(cardsAll.map(card => card.category).filter(Boolean))].filter(name => !(model.columnLibrary ?? []).includes(name))];
+  const noneCount = cardsAll.filter(card => !card.category).length;
+  const catPills = [['', '全部分类'], ...catNames.map(name => [name, name]), ...(noneCount ? [['__none__', '未分类']] : [])];
+  let catTabs = null;
+  if (catPills.length > 2) {
+    const catButtons = catPills.map(([id, label]) => node('button', { type: 'button', class: 'studio-tab', 'data-studio-cat': id,
+      'aria-pressed': String((model.studioCat ?? '') === id), onclick: () => {
+        model.studioCat = id;
+        for (const tab of catButtons) tab.setAttribute('aria-pressed', String(tab.getAttribute('data-studio-cat') === id));
+        drawStudioCards(gallery);
+      } }, label, node('span', { class: 'tab-count' },
+        cardsAll.filter(card => id === '' ? true : id === '__none__' ? !card.category : card.category === id).length)));
+    catTabs = node('div', { class: 'studio-tabs', role: 'group', 'aria-label': '按分类筛选 Bot' }, catButtons);
+  }
   const pulseStrip = node('div', { class: 'kpi-strip compact studio-pulse', 'aria-label': '工作室概览指标' },
     node('button', { type: 'button', class: 'kpi-card' + (model.studioKind === 'agent' ? ' is-active' : ''), onclick: () => switchTab(model.studioKind === 'agent' ? 'all' : 'agent') },
       node('span', { class: 'kpi-label' }, '全局 Agent'), node('strong', { class: 'kpi-value' }, counts.agent)),
@@ -3791,12 +3833,13 @@ function overview() {
       node('span', { class: 'kpi-label' }, '活跃会话'), node('strong', { class: 'kpi-value' }, convCount)));
   return [
     heading('工作室', '', button('新建 Bot', newStudioProject, 'primary')),
+    rulesProblemCallout(),
     pulseStrip,
     node('div', { class: 'studio-navigation' }, node('div', { class: 'studio-tabs', role: 'group', 'aria-label': '筛选 Bot 类型' }, tabs),
       node('div', { class: 'studio-utilities' }, text('内置工具'),
         node('button', { type: 'button', class: 'button secondary', id: 'builtin-query', onclick: () => openWorkflow() }, '统一询问'),
         button('目录规划下发', dispatchDialog), node('a', { href: '#directories' }, '管理工作目录'))),
-    node('div', { class: 'studio-toolbar' }, node('label', { class: 'filter-control' }, '排序', sort), search),
+    node('div', { class: 'studio-toolbar' }, catTabs, node('label', { class: 'filter-control' }, '排序', sort), search),
     gallery
   ];
 }
@@ -4352,6 +4395,7 @@ function autoloopPage() {
   return [heading('自动化', online ? 'Autoloop 在线 · ' + state.timezone : note,
     button('刷新', loadAutoloop), online && button('发送事件', sendAutoEvent),
     (studioData().agents.some(agent => !agent.builtin) || studioData().workflows.length > 0) && button('新建规则', () => editAutoRule(), 'primary')),
+  rulesProblemCallout(),
   kpis,
   node('div', { class: 'stack' },
     cards.length > 0 && panel('待决定与通知', cardRows),
