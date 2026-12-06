@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fileDigest, loadToolPlugins, packageDigest, readManifest } from '../src/tool-plugins.mjs';
 import { runPluginTool } from '../src/tool-plugin-host.mjs';
-import { studioTool, studioTools, toolPluginStatus } from '../src/studio-tool-catalog.mjs';
+import { studioPluginGuides, studioTool, studioTools, toolPluginStatus } from '../src/studio-tool-catalog.mjs';
 import { agentDefinition } from '../src/workflow-graph.mjs';
 import { runStudioWorkflow } from '../src/studio-runner.mjs';
 
@@ -124,4 +124,24 @@ test('workflow passes plugin fields downstream and marks tool-bound inputs', asy
   const last = nodes.filter(n => n.id === 'n2').at(-1);
   assert.equal(last.fields.saved, 't-1|素材|wf:n2');
   assert.match(nodes.filter(n => n.id === 'n2' && n.inputSent).at(-1).input, /"tool":\s*"demo.save"/);
+});
+
+test('a plugin can carry RULES.md, and Egg Bot gets it in whole', () => {
+  const dir = path.join(pkg, 'ruled');
+  mkdirSync(path.join(dir, 'plugin'), { recursive: true });
+  writeFileSync(path.join(dir, 'plugin', 'tool.cjs'), `const fs = require('node:fs'); JSON.parse(fs.readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify({ ok: true, text: '已生成', fields: { saved: '1' } }));`);
+  const rules = '# 规则\n\n用到 ruled.make 之前先读这一条。\n';
+  writeFileSync(path.join(dir, 'RULES.md'), rules);
+  const file = path.join(dir, 'plugin', 'plugin.json');
+  writeFileSync(file, JSON.stringify({ schemaVersion: 1, id: 'ruled', name: '带规则的测试插件', version: '0.0.1',
+    package: { root: '..', files: ['plugin/plugin.json', 'plugin/tool.cjs', 'RULES.md'] },
+    command: { program: process.execPath, args: ['${pluginDir}/tool.cjs'], cwd: '${packageRoot}' },
+    tools: [tool('ruled.make')] }, null, 2));
+  const done = register('add', file, '--confirm');
+  assert.equal(done.status, 0, done.stderr);
+  const guides = studioPluginGuides();
+  assert.equal(guides.find(g => g.pluginId === 'ruled').rules, rules.trim());
+  assert.equal(guides.find(g => g.pluginId === 'demo').rules, undefined);
+  assert.equal(toolPluginStatus().plugins.find(p => p.id === 'ruled').rules, 'RULES.md');
 });

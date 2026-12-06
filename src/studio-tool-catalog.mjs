@@ -3,7 +3,7 @@
 // (see src/tool-plugins.mjs and scripts/tool-plugin.mjs).
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { loadToolPlugins } from './tool-plugins.mjs';
+import { loadToolPlugins, pluginRulesFile } from './tool-plugins.mjs';
 
 export const builtinTools = [{
   id: 'maitian.x-draft', name: '麦田 · 保存 X 草稿',
@@ -56,6 +56,7 @@ export function requiredInputNames(toolId, names) {
 
 // What each registered plugin says about itself (manifest description plus a short README excerpt),
 // so Egg Bot can understand a project from its own documents instead of from rules built into the prompt.
+// The plugin's own RULES.md goes in whole: it must be read before using the plugin's tools.
 export function studioPluginGuides() {
   const seen = new Set(), guides = [];
   for (const { loaded } of loadToolPlugins().tools) {
@@ -63,10 +64,11 @@ export function studioPluginGuides() {
     if (seen.has(manifest.id)) continue;
     seen.add(manifest.id);
     const readme = manifest.package.files.find(file => /^readme(\.\w+)?$/i.test(file.split(/[\\/]/).pop()));
-    let excerpt = '';
-    if (readme) try { excerpt = readFileSync(path.resolve(packageRoot, readme), 'utf8').slice(0, 1500); } catch { /* optional */ }
+    const text = file => { try { return readFileSync(path.resolve(packageRoot, file), 'utf8'); } catch { return ''; } };
+    const excerpt = readme ? text(readme).slice(0, 1500) : '';
+    const rules = pluginRulesFile(manifest) ? text(pluginRulesFile(manifest)).trim() : '';
     guides.push({ pluginId: manifest.id, name: manifest.name, version: manifest.version,
-      description: String(manifest.description ?? '').slice(0, 600), ...(excerpt && { readmeExcerpt: excerpt }) });
+      description: String(manifest.description ?? '').slice(0, 600), ...(excerpt && { readmeExcerpt: excerpt }), ...(rules && { rules }) });
   }
   return guides;
 }

@@ -123,6 +123,11 @@ function publicTool(t, loaded) {
   };
 }
 
+// 插件自带的规则：包根目录的 RULES.md，列在 package.files 里。用到该插件的工具前必须读。
+export function pluginRulesFile(manifest) {
+  return manifest.package.files.find(file => /^rules\.md$/i.test(file.split(/[\\/]/).pop()));
+}
+
 // Loads every enabled, digest-matching plugin. Problems never throw: they are
 // reported so one broken plugin cannot take the workbench down.
 export function loadToolPlugins(file = registryFile()) {
@@ -136,7 +141,8 @@ export function loadToolPlugins(file = registryFile()) {
       if (entry.id && entry.id !== loaded.manifest.id) throw Error('清单 id 与登记不一致');
       const { digest } = packageDigest(loaded);
       for (const t of loaded.manifest.tools) tools.push({ ...publicTool(t, loaded), spec: t, loaded, digest });
-      plugins.push({ id: loaded.manifest.id, version: loaded.manifest.version, state: 'ok', tools: loaded.manifest.tools.map(t => t.id) });
+      plugins.push({ id: loaded.manifest.id, version: loaded.manifest.version, state: 'ok', rules: pluginRulesFile(loaded.manifest) ?? '',
+        tools: loaded.manifest.tools.map(t => t.id) });
     } catch (error) {
       plugins.push({ id: entry.id, state: 'error', error: error.message });
       errors.push({ plugin: entry.id, error: error.message });
