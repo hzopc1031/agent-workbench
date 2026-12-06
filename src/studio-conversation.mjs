@@ -66,7 +66,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     capture(upstream);
     const automatic = store.chatAutomations(kind, id);
     const withNodes = kind === 'workflow' ? new Set(store.workflowNodeRuns(id).map(row => row.run_id)) : new Set();
-    const all = [...messages, ...automatic].sort((a, b) => a.at.localeCompare(b.at))
+    const all = [...messages, ...automatic].sort((a, b) => b.at.localeCompare(a.at))
       .map(message => withNodes.has(message.id) ? { ...message, hasNodes: true } : message);
     return { kind, bot: { id: bot.id, name: bot.name }, messages: all,
       active: messages.some(item => item.state === 'running') || (upstream.online && automatic.some(item => running.has(item.state))) };
