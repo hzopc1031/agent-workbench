@@ -1,4 +1,5 @@
-# 读取 zcode 存在 Windows 凭据管理器里的凭据加密密钥（目标名 = sha256(凭据文件路径).ZCode Credential Encryption）
+# Read the credential-encryption key zcode stores in Windows Credential Manager.
+# Target name = sha256(credentials file path) + '.ZCode Credential Encryption'
 param([string]$Path)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
