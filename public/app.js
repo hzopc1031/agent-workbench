@@ -3444,8 +3444,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
     exportBtn);
   searchBox.addEventListener('input', () => { searchTerm = searchBox.value.trim().toLocaleLowerCase(); renderThread(false); });
   messages.addEventListener?.('scroll', () => {
-    const distance = (messages.scrollHeight ?? 0) - (messages.scrollTop ?? 0) - (messages.clientHeight ?? 0);
-    jumpBottomBtn.hidden = distance < 64;
+    jumpBottomBtn.hidden = (messages.scrollTop ?? 0) < 64;
   });
 
   function matchesFilter(item) {
@@ -3488,7 +3487,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
       items.push(chatMessage(item, history, onRetry));
     }
     messages.replaceChildren(...items);
-    messages.scrollTop = follow ? messages.scrollHeight : prevTop;
+    messages.scrollTop = follow ? 0 : prevTop;
     if (follow) jumpBottomBtn.hidden = true;
   }
 
@@ -3509,7 +3508,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
       }
       if (nextView !== lastView) {
         const top = messages.scrollTop ?? 0;
-        const follow = lastView === undefined || (messages.scrollHeight ?? 0) - top - (messages.clientHeight ?? 0) < 48;
+        const follow = lastView === undefined || top < 48;
         lastView = nextView;
         lastData = data;
         renderThread(follow, top);
