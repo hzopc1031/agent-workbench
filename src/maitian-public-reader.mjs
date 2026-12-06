@@ -7,7 +7,7 @@ import { canonicalPostText, visiblePostTokens } from '../maitian/src/x-publicati
 export { canonicalPostText };
 
 export async function readMaitianPublicPost({account,manuscript,imageCount,url,submissionIntentAt}) {
-  const base=process.env.MAITIAN_REPO?pathToFileURL(path.resolve(process.env.MAITIAN_REPO,'src')+path.sep):new URL('../../AI自媒体工作台/repo/src/',import.meta.url);
+  const base=process.env.MAITIAN_REPO?pathToFileURL(path.resolve(process.env.MAITIAN_REPO,'src')+path.sep):new URL('../maitian/src/',import.meta.url);
   const load=name=>import(new URL(name+'.mjs',base));
   const [{sharedXRoute},{withSharedXBrowser},{xPublishedCards,expandXPost,publicationMatches},{visibleXIdentity}]=
     await Promise.all(['x-shared-routes','x-shared-browser','x-publication-proof','l1-x-dom'].map(load));

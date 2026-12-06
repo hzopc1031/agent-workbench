@@ -6,7 +6,7 @@ const x = 'https://x.com';
 const home = x + '/home';
 const source = process.env.MAITIAN_REPO
   ? pathToFileURL(path.join(path.resolve(process.env.MAITIAN_REPO), 'src') + path.sep)
-  : new URL('../../AI自媒体工作台/repo/src/', import.meta.url);
+  : new URL('../maitian/src/', import.meta.url);
 
 function permittedReplies() {
   const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
