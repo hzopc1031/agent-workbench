@@ -3168,6 +3168,7 @@ dialog.workflow-dialog {
 .cli-card-titles h3 { margin: 0; font-size: 15.5px; font-weight: 700; }
 .cli-card-badges { display: flex; flex-wrap: wrap; gap: 5px; }
 .cli-card-path, .cli-card-models { display: grid; gap: 5px; }
+.cli-card-quota { display: grid; gap: 5px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; }
 .cli-path-label {
   font-size: 11px;
   font-weight: 660;

@@ -1273,6 +1273,29 @@ function confirmCliModel(cli, selected) {
   form.querySelector('.actions').append(button('取消',()=>dialog.close()));
   openDialog('确认更换 '+cli.label+' 的模型',form);
 }
+const cliQuotaCache = {};
+function quotaText(quota) {
+  return quota.items.map(item => item.label + ' 剩 ' + item.percent + '%'
+    + (item.resetAt ? '（' + new Date(item.resetAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 重置）' : '')).join('；');
+}
+async function refreshCliQuota(cli, extra = {}) {
+  try {
+    cliQuotaCache[cli.id] = await api('/api/cli/quota', { cli: cli.id, ...extra });
+    render();
+  } catch (error) {
+    if (cli.id === 'zcode' && /API Key/.test(error.message)) askZcodeKey(cli);
+    else notify('额度查询失败：' + error.message, true);
+  }
+}
+function askZcodeKey(cli) {
+  openDialog('填入智谱 API Key', dialogForm('保存并查询', [
+    text('登录 bigmodel.cn 控制台，在「API Keys」复制后粘贴。只保存在本机 .local 目录。'),
+    field('API Key', input('key', { required: true, maxlength: 120 }))
+  ], async form => {
+    cliQuotaCache[cli.id] = await api('/api/cli/quota', { cli: cli.id, key: form.get('key').trim() });
+    dialog.close(); render();
+  }));
+}
 function cliSettingsPage() {
   const choices = eggData().choices ?? [];
   const readyCount = choices.filter(c => c.available).length;
@@ -1296,6 +1319,7 @@ function cliSettingsPage() {
               cli.id==='zcode' && cli.account && zcodeBadge(cli.account),
               badge(cli.directory ? '手动指定' : '自动查找', 'dim')))),
         node('div',{class:'actions'},cliAccountButton(cli),
+          ['agy','codex','zcode'].includes(cli.id) && button('刷新额度', () => refreshCliQuota(cli), 'secondary'),
           button('设置目录', () => editCliDirectory(cli), 'secondary'))),
       node('div', { class: 'cli-card-path' },
         node('span', { class: 'cli-path-label' }, '启动路径'),
@@ -1309,7 +1333,10 @@ function cliSettingsPage() {
               'aria-pressed':String(cli.appliedModel===m),onclick:()=>confirmCliModel(cli,m)},m)),
             models.length>6 && node('button',{type:'button',class:'cli-model-pill is-more','aria-expanded':String(expanded),
               onclick:()=>{if(expanded)expandedCliModels.delete(cli.id);else expandedCliModels.add(cli.id);render();}},expanded?'收起':'+'+(models.length-6)))
-          : text(cli.available ? '使用该 CLI 默认模型配置' : '配置可用启动目录后自动检测模型列表', 'muted')));
+          : text(cli.available ? '使用该 CLI 默认模型配置' : '配置可用启动目录后自动检测模型列表', 'muted')),
+      cliQuotaCache[cli.id] && node('div', { class: 'cli-card-quota' },
+        node('span', { class: 'cli-path-label' }, '额度（' + new Date(cliQuotaCache[cli.id].fetchedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + ' 查询）'),
+        text(quotaText(cliQuotaCache[cli.id]))));
   });
   const kpi = node('div', { class: 'kpi-strip compact cli-kpi' },
     node('div', { class: 'kpi-card static is-success' }, node('span', { class: 'kpi-label' }, '就绪引擎'), node('strong', { class: 'kpi-value' }, readyCount + ' / ' + choices.length)),
