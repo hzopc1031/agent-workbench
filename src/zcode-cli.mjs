@@ -121,7 +121,8 @@ export async function runZcode({ cwd, prompt, directory, model, sessionId, onInv
       ...personal.config, defaultModelSelection: zcodeSelection(model) } }));
     const bundle = /\.cjs$/i.test(program), shim = process.platform === 'win32' && /\.cmd$/i.test(program);
     const head = zcodeBundleArgs(program);
-    const flags = (text, extra = []) => ['-p', text, '--mode', 'plan', '--disallowedTools', disallowedTools, '--json',
+    // 计划模式会让模型去调 ExitPlanMode，无人批准时整轮零正文（见 tests 与 12-06 对照记录）；工具禁用清单已挡住副作用。
+    const flags = (text, extra = []) => ['-p', text, '--disallowedTools', disallowedTools, '--json',
       ...(sessionId ? ['--resume', sessionId] : []), ...extra];
     const file = bundle ? process.execPath : shim ? (process.env.ComSpec || 'cmd.exe') : program;
     // The prompt is a command line value. Leave room for the Windows limit; a .cmd shim cannot carry it safely.
