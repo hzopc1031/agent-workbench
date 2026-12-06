@@ -675,10 +675,14 @@ function openColumnLibraryDialog() {
         button('重命名', () => renameColumn(col)),
         button('删除', () => removeColumn(col), 'danger')));
     const name = input('column-name', { maxlength: 40, placeholder: '栏目名称' });
-    const description = input('column-description', { maxlength: 500, placeholder: '说明（给写稿 AI 看的定位）' });
+    const description = input('column-description', { maxlength: 500, placeholder: '说明（必填，给写稿 AI 看的定位）' });
     box.replaceChildren(...rows,
       node('div', { class: 'column-library-row column-library-new' }, name, description,
-        button('添加栏目', () => call({ action: 'create', name: name.value.trim(), description: description.value.trim() }).catch(() => {}))));
+        button('添加栏目', () => {
+          const column = name.value.trim(), text = description.value.trim();
+          if (!column || !text) { notify('栏目名称和说明都要填，说明是给写稿 AI 看的定位', true); return; }
+          call({ action: 'create', name: column, description: text }).catch(() => {});
+        })));
   }
   async function renameColumn(col) {
     const draft = input('column-rename', { maxlength: 40, required: true });

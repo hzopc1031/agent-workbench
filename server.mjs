@@ -649,10 +649,11 @@ export async function application({
         }
         const name = value(input, 'name', 40), description = value(input, 'description', 500, true);
         const maitianOrigin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
-        const made = await (await fetch(maitianOrigin + '/api/prep/columns', { method: 'POST', headers: {
+        const response = await fetch(maitianOrigin + '/api/prep/columns', { method: 'POST', headers: {
           Origin: origin, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: action, id: input.id, revision: input.revision, input: { name, description } }) })).json();
-        if (made.ok === false) throw failure(400, made.error ?? '麦田拒绝了这个栏目');
+          body: JSON.stringify({ type: action, id: input.id, revision: input.revision, input: { name, description } }) });
+        const made = await response.json();
+        if (!response.ok || made.ok === false) throw failure(response.status === 409 ? 409 : 400, made.error ?? '麦田拒绝了这次栏目修改');
         // 栏目跟着发起请求的账户类型走：在哪个类型下管理就归哪个类型，没有「两边」。
         store.setColumnGroup(made.column.name, group);
         if (action === 'edit' && typeof input.previousName === 'string' && input.previousName && input.previousName !== made.column.name)
