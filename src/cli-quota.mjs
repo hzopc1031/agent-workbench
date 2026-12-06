@@ -16,16 +16,18 @@ const fetchJson = async (url, headers) => {
   return body;
 };
 
-// agy usage --json：同组模型共享周池与 5 小时池，组名带出组内模型方便对照。
+// agy usage --json：同组模型共享周池与 5 小时池，组名带出组内模型（只在每组第一条标注）。
 const AGY_GROUP_ZH = {
   'Gemini Models': 'Gemini 模型（含 neon/carbon/hydrogen/编排器）',
   'Claude and GPT models': 'Claude/GPT 模型（含 opus/sonnet 5.5）'
 };
 export function parseAgyUsage(body) {
   return (body?.command?.data?.groups ?? []).flatMap(group => {
-    const name = AGY_GROUP_ZH[group.name] ?? group.name;
-    return (group.buckets ?? []).map(bucket => ({
-      label: name + (bucket.window === 'weekly' ? '·周额度' : '·5小时额度'),
+    const full = AGY_GROUP_ZH[group.name] ?? group.name;
+    const colon = full.indexOf('（');
+    const short = colon > 0 ? full.slice(0, colon) : full;
+    return (group.buckets ?? []).map((bucket, index) => ({
+      label: (index === 0 ? full : short) + (bucket.window === 'weekly' ? '·周额度' : '·5小时额度'),
       percent: Math.round((bucket.remaining_fraction ?? 0) * 100),
       resetAt: bucket.reset_time
     }));
