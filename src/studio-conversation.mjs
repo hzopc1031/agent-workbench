@@ -58,7 +58,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
   async function get(kind, id) {
     const bot = find(kind, id);
     const messages = conversationTurns(kind, id).flatMap(turn => [
-      { id: turn.id + '/user', role: 'user', at: turn.created_at, text: turn.prompt },
+      ...(turn.prompt?.startsWith('运行任务') ? [] : [{ id: turn.id + '/user', role: 'user', at: turn.created_at, text: turn.prompt }]),
       { id: turn.id + '/bot', role: 'bot', at: turn.updated_at, text: turn.output, state: turn.state, label: 'AI',
         ...(turn.invocation && { invocation: JSON.parse(turn.invocation) }) }
     ]);

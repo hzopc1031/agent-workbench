@@ -3449,7 +3449,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
   }
 
   function renderThread(follow, prevTop = 0) {
-    const filtered = lastData.filter(item => !(item.role === 'user' && /^运行(预设)?任务/.test(item.text || ''))).filter(matchesFilter);
+    const filtered = lastData.filter(matchesFilter);
     countBadge.textContent = lastData.length
       ? (filtered.length === lastData.length ? '共 ' + lastData.length + ' 条' : '匹配 ' + filtered.length + ' / ' + lastData.length) : '';
     if (!lastData.length) { messages.replaceChildren(text('发一条消息开始会话。')); jumpBottomBtn.hidden = true; return; }
