@@ -3662,7 +3662,7 @@ function renderStudioCard(card, startsNewRow) {
   node('span', { class: 'studio-card-head' }, botKind === 'agent' ? botAvatar(card.icon, 'studio-card-icon')
     : node('span', { class: 'studio-card-icon workflow-icon', 'aria-hidden': 'true' }),
   node('strong', {}, card.title), badge(botKind === 'agent' ? 'Agent' : '工作流', 'studio-type studio-type-' + botKind)),
-  node('span', { class: 'studio-card-body' }, card.body),
+  node('span', { class: 'studio-card-body', title: card.body }, card.body),
   node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), badge(card.type, 'dim'),
     card.model && badge(card.model),
     card.paused && badge(card.pausePending ? '任务已锁定 · 定时待同步' : '任务已暂停', 'warning'),
