@@ -1338,6 +1338,7 @@ function confirmCliModel(cli, selected) {
   openDialog('确认更换 '+cli.label+' 的模型',form);
 }
 const cliQuotaCache = {};
+let cliQuotaAutoLoaded = false;
 function quotaText(quota) {
   return quota.items.map(item => item.label + ' 剩 ' + item.percent + '%'
     + (item.resetAt ? '（' + new Date(item.resetAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 重置）' : '')).join('；');
@@ -1352,6 +1353,8 @@ async function refreshAllQuotas() {
   render();
 }
 function cliSettingsPage() {
+  // 额度进页面自动拉一次，不再要求手动点「刷新额度」才显示。
+  if (!cliQuotaAutoLoaded) { cliQuotaAutoLoaded = true; void refreshAllQuotas(); }
   const choices = eggData().choices ?? [];
   const readyCount = choices.filter(c => c.available).length;
   const totalModels = choices.reduce((sum, c) => sum + (c.models?.length ?? 0), 0);
