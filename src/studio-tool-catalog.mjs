@@ -8,9 +8,10 @@ import { loadToolPlugins } from './tool-plugins.mjs';
 export const builtinTools = [{
   id: 'maitian.x-draft', name: '麦田 · 保存 X 草稿',
   description: '将完整的纯文字定稿交给麦田。执行 CLI 按稿件主旨选择现有栏目，麦田在 Peanut（@PeanutPair）保存普通 X 草稿并读回。适用于已完成的 AI 稿件。',
-  inputs: ['manuscript'], outputs: ['postId', 'preparationId', 'state'],
+  inputs: ['manuscript'], outputs: ['postId', 'preparationId', 'state', 'reviewText'],
   inputSpecs: [{ name: 'manuscript', type: 'string', required: true, source: 'any', description: '完整的纯文字定稿' }],
   outputSpecs: ['postId', 'preparationId', 'state'].map(name => ({ name, type: 'string', required: true, description: '' }))
+    .concat([{ name: 'reviewText', type: 'string', required: true, description: '草稿标题与稿件编号，供微信通知' }])
 }, {
   id: 'maitian.x-history', name: '麦田 · 读取 X 发帖与草稿',
   description: '用麦田默认 X 账号的专用浏览器读取近期可见已发帖及原生草稿摘要，附账号和覆盖范围。仅用于选题查重。',

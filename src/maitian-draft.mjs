@@ -136,7 +136,7 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
       receipt = { postId, preparationId, state: x.state };
       if (x.state === 'draft_saved' && x.record.evidence?.savedAsDraft === true && x.record.evidence?.submitted === false) {
         return { text: '已存入 @' + handle + ' 的 X 草稿箱。\n' + post.master.title + '\n麦田栏目：' + post.column + '\n麦田稿件：' + postId,
-          fields: receipt };
+          fields: { ...receipt, reviewText: post.master.title + '\n麦田稿件：' + postId } };
       }
       if (x.state === 'unknown') {
         const operations = x.record.operations ?? [];
@@ -147,7 +147,8 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
             if (proof.account !== handle || proof.textMatches !== true || proof.imageCount !== 0) throw Error('本篇全文或附件未核实');
             return { text: '已在 @' + handle + ' 的 X 草稿箱重开原稿，全文和附件核对一致。\n' + post.master.title
               + '\n麦田栏目：' + post.column + '\n麦田稿件：' + postId + '\n麦田原回执：待核验。',
-              fields: { ...receipt, state: 'draft_saved', maitianState: x.state, verifiedAt: proof.checkedAt } };
+              fields: { ...receipt, state: 'draft_saved', maitianState: x.state, verifiedAt: proof.checkedAt,
+                reviewText: post.master.title + '\n麦田稿件：' + postId } };
           } catch (error) {
             throw Error('麦田已接稿，X 草稿待核验。' + (error.code === 'ERR_MODULE_NOT_FOUND'
               ? '本机未找到麦田的草稿核验组件。' : error.message));

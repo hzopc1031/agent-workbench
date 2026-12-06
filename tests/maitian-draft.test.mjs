@@ -49,7 +49,7 @@ test('X draft keeps the complete manuscript, records a verified receipt, and reu
   const results = await Promise.allSettled([f.run(), f.run()]);
   assert.ok(results.some(result => result.status === 'fulfilled'));
   const receipt = await f.run();
-  assert.deepEqual(receipt.fields, { postId:'m-1', preparationId:'prep-1', state:'draft_saved' });
+  assert.deepEqual(receipt.fields, { postId:'m-1', preparationId:'prep-1', state:'draft_saved', reviewText:'产品更新\n麦田稿件：m-1' });
   // A fresh local ledger reconciles the original by its remote content marker.
   await mkdir(path.join(f.dir, 'second'));
   assert.deepEqual((await f.run({ receiptFile:path.join(f.dir,'second','receipts.db') })).fields, receipt.fields);
