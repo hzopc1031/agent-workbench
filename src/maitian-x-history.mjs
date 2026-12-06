@@ -31,7 +31,7 @@ async function readPage(page, selector, argument, message) {
   for (let attempt = 0; attempt < 16; attempt++) {
     const data = await page.evaluate(selector, argument);
     if (data) return data;
-    await delay(400);
+    await delay(1000);
   }
   throw Error(message);
 }
