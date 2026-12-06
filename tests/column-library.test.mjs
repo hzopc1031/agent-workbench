@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { application, registryFollows } from '../server.mjs';
 import { createAutoloop } from '../src/autoloop.mjs';
@@ -100,6 +101,50 @@ test('旧结构的栏目表启动时自动换成按账户类型，没有工作�
   initPrepColumns(db);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM publish_columns').get().n, 1);
   db.close();
+});
+
+test('在工作室改任务分类或给栏目改名，定时发布登记一起改（走完整接口）', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'agent-workbench-rename-')), dbFile = path.join(dir, 'test.sqlite'), registryFile = path.join(dir, 'maitian-columns.json');
+  // 顶替麦田的栏目接口，只记下收到的请求。
+  const asked = [];
+  const maitian = createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      const { type, input } = JSON.parse(body);
+      asked.push({ url: req.url, type, name: input.name });
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, column: { id: 'c1', name: input.name, account_group: 'ai' } }));
+    });
+  });
+  await new Promise(resolve => maitian.listen(0, '127.0.0.1', resolve));
+  const previousOrigin = process.env.MAITIAN_ORIGIN;
+  process.env.MAITIAN_ORIGIN = 'http://127.0.0.1:' + maitian.address().port;
+  const getSource = async agent => ({ agent, check: { state: 'partial', checkedAt: '2026-12-05T00:00:00.000Z', note: 'fixture' }, projects: [] });
+  const app = await application({ port: 0, workspace: dir, dbFile, getSource, autoloop: createAutoloop({ home: dir }), registryFile });
+  t.after(async () => {
+    if (app.server.listening) await new Promise(resolve => app.server.close(resolve));
+    await new Promise(resolve => maitian.close(resolve));
+    if (previousOrigin === undefined) delete process.env.MAITIAN_ORIGIN; else process.env.MAITIAN_ORIGIN = previousOrigin;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const base = await app.listen();
+  const post = (url, body) => fetch(base + url, { method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json', 'X-Account-Group': 'ai' }, body: JSON.stringify(body) });
+  const workflow = { name: '已登记发布的任务', description: '', agentIds: [] };
+  const { id } = await (await post('/api/studio/workflows', { ...workflow, category: '旧栏目' })).json();
+  // 发布登记按任务编号记，这条任务定时投到「旧栏目」。
+  await writeFile(registryFile, JSON.stringify({ [id]: { column: '旧栏目', times: ['08:00'] } }));
+  const registered = async () => JSON.parse(await readFile(registryFile, 'utf8'))[id].column;
+  const category = async () => (await (await fetch(base + '/api/desk', { headers: { 'X-Account-Group': 'ai' } })).json()).studio.workflows.find(item => item.id === id).category;
+
+  await post('/api/studio/workflows', { ...workflow, id, category: '别的栏目' });
+  assert.equal(await registered(), '别的栏目');
+  assert.equal(await category(), '别的栏目');
+
+  await post('/api/studio/column-library', { action: 'edit', id: 'c1', revision: 1, previousName: '别的栏目', name: '新栏目', description: '说明' });
+  assert.deepEqual(asked.at(-1), { url: '/api/prep/columns?group=ai', type: 'edit', name: '新栏目' });
+  assert.equal(await category(), '新栏目');
+  assert.equal(await registered(), '新栏目');
 });
 
 test('发布登记里的栏目跟着任务分类走，没有登记或未分类的任务不动', async t => {

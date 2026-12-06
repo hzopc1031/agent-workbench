@@ -7,9 +7,6 @@ let activeColumn='全部',lastData=null;
 // The page shell also invokes initialization on resize. Bind each DOM root once;
 // a newly rendered page still gets its own listeners and polling timer.
 const initializedPages=new WeakSet();
-export function columnManager(esc,columns=[]) {
- return `<div class="column-manager-heading"><div><h2 class="h2">栏目管理</h2><p class="note">AI 根据栏目说明选择。修改名称会同步已有记录，稿件内容和发布状态保持不变。</p></div><button class="btn" type="button" data-column-close>收起</button></div><div class="column-manager-grid"><div class="column-list">${columns.map(c=>`<article class="column-definition"><div><h3>${esc(c.name)}</h3><p class="note">${esc(c.description)}</p></div><button class="btn" type="button" data-column-edit="${esc(c.id)}" aria-label="编辑${esc(c.name)}">编辑</button></article>`).join('')}</div><form data-column-form class="column-form"><h3 data-column-form-title>新建栏目</h3><label>栏目名称<input name="name" required maxlength="40" placeholder="如：AI工具分享"></label><label>栏目说明<textarea name="description" required maxlength="500" rows="4" placeholder="说明适合哪些内容，帮助 AI 选择"></textarea></label><p data-column-message class="note" role="status" aria-live="polite"></p><div class="btns"><button class="btn pri" type="submit">保存栏目</button><button class="btn" type="button" data-column-new>取消编辑</button></div></form></div>`;
-}
 export function prepareSections(esc,data) {
   lastData=data;
   // 筛选只列当前账户类型发布记录里出现过的栏目。
@@ -22,7 +19,7 @@ export function prepareSections(esc,data) {
   <section class="panel status-section" aria-labelledby="status-failures-heading"><h2 class="h2" id="status-failures-heading">失败详情</h2><p class="note">未知结果请先核对原平台，避免重复执行。旧记录缺少的报错字段不补造。</p>${data.failures.map(item=>`<details class="status-failure" data-failure-record="${esc(item.recordId??'')}"><summary>${esc(item.title)} · ${esc(item.name)} · ${esc(item.label)} ${reference(esc,item)}</summary><dl>${Object.entries(item.detail).map(([key,value])=>`<dt>${esc(key)}</dt><dd><pre>${esc(value||'未记录')}</pre></dd>`).join('')}</dl></details>`).join('')||'<p class="note">暂无失败或未知记录。</p>'}</section>`;
 }
 export function preparePage(esc,data) {
- return `<main class="publish-page status-page"><header class="publish-heading"><div><h1 class="h1">发布状态</h1><p class="lead">查看稿件进度和待办。</p></div><div class="btns"><a class="btn" href="#/prepare?format=video">视频工程</a><button class="btn" type="button" data-column-manage aria-expanded="false" aria-controls="column-manager">管理栏目</button><a class="btn" href="#/agents/egg">打开 Egg Bot</a></div></header><section id="column-manager" class="panel status-section column-manager" hidden>${columnManager(esc,data.columns)}</section><p id="status-message" class="note" role="status" aria-live="polite">公众号仅存草稿；X 和小红书可按稿件设置直接发布，发布后核对公开链接。</p><div id="status-sections">${prepareSections(esc,data)}</div></main>`;
+ return `<main class="publish-page status-page"><header class="publish-heading"><div><h1 class="h1">发布状态</h1><p class="lead">查看稿件进度和待办。</p></div><div class="btns"><a class="btn" href="#/prepare?format=video">视频工程</a><a class="btn" href="#/agents/egg">打开 Egg Bot</a></div></header><p id="status-message" class="note" role="status" aria-live="polite">公众号仅存草稿；X 和小红书可按稿件设置直接发布，发布后核对公开链接。</p><div id="status-sections">${prepareSections(esc,data)}</div></main>`;
 }
 export function initPreparePage({esc,api,toast}) {
  const root=document.querySelector('.status-page');if(!root||initializedPages.has(root))return;
@@ -53,31 +50,10 @@ export function initPreparePage({esc,api,toast}) {
  };
  focusRecord();
  root.addEventListener('click',async event=>{
-   const panel=root.querySelector('#column-manager');
-   const manage=event.target.closest('[data-column-manage]');
-   if(manage?.dataset.columnManage!==undefined){panel.hidden=!panel.hidden;manage.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)panel.querySelector('input').focus();return;}
-   const close=event.target.closest('[data-column-close]');
-   if(close?.dataset.columnClose!==undefined){panel.hidden=true;root.querySelector('[data-column-manage]').setAttribute('aria-expanded','false');root.querySelector('[data-column-manage]').focus();return;}
-   const edit=event.target.closest('[data-column-edit]');
-   if(edit?.dataset.columnEdit!==undefined){const column=lastData?.columns?.find(c=>c.id===edit.dataset.columnEdit);if(!column)return;const form=panel.querySelector('form');form.dataset.editId=column.id;form.dataset.revision=column.revision;form.elements.namedItem('name').value=column.name;form.elements.namedItem('description').value=column.description;form.querySelector('[data-column-form-title]').textContent='编辑栏目';form.querySelector('[data-column-message]').textContent='';form.elements.namedItem('name').focus();return;}
-   const reset=event.target.closest('[data-column-new]');
-   if(reset?.dataset.columnNew!==undefined){panel.innerHTML=columnManager(esc,lastData?.columns);panel.querySelector('input').focus();return;}
    const button=event.target.closest('[data-status-window]');if(!button||!root.contains(button))return;
    if(!button.dataset.statusWindow)return;
    button.disabled=true;
    try{const response=await fetch('/api/prep',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'window',id:button.dataset.statusWindow})}),result=await response.json();if(!response.ok)throw Error(result.error);toast(result.window?.note||'已切到窗口');}catch(error){toast(error.message);}finally{button.disabled=false;}
- });
- root.addEventListener('submit',async event=>{
-   const form=event.target;if(!form.matches('[data-column-form]'))return;event.preventDefault();
-   const button=form.querySelector('[type=submit]'),message=form.querySelector('[data-column-message]');button.disabled=true;message.textContent='正在保存栏目…';
-   const editing=!!form.dataset.editId;
-   try{
-     const input={name:form.elements.namedItem('name').value,description:form.elements.namedItem('description').value};
-     const response=await fetch('/api/prep/columns?group='+encodeURIComponent(lastData?.group??'ai'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:editing?'edit':'create',input,...(editing?{id:form.dataset.editId,revision:Number(form.dataset.revision)}:{})})}),result=await response.json();
-     if(!response.ok)throw Error(result.error||'栏目保存失败');
-     const data=await api('/api/prep/status');lastData=data;root.querySelector('#status-sections').innerHTML=prepareSections(esc,data);
-     const panel=root.querySelector('#column-manager');panel.innerHTML=columnManager(esc,data.columns);panel.querySelector('[data-column-message]').textContent=editing?`栏目已更新，同步 ${result.updatedRecords} 条记录。`:'栏目已创建，AI 交稿时即可选择。';toast(editing?'栏目已更新':'栏目已创建');
-   }catch(error){message.textContent=error.message;}finally{button.disabled=false;}
  });
  root.addEventListener('click',event=>{
    const chip=event.target.closest('[data-column-filter]');if(!chip)return;
@@ -91,7 +67,7 @@ export function initPreparePage({esc,api,toast}) {
    refreshing=true;
    try{const data=await api('/api/prep/status');if(!root.isConnected)return;
      // 不打断已展开的诊断、键盘焦点或正在置前的按钮。
-     if(!root.querySelector('details[open],button:disabled')&&!root.contains(document.activeElement)&&root.querySelector('#column-manager')?.hidden!==false){lastData=data;root.querySelector('#status-sections').innerHTML=prepareSections(esc,data);const panel=root.querySelector('#column-manager');if(panel)panel.innerHTML=columnManager(esc,data.columns);}
+     if(!root.querySelector('details[open],button:disabled')&&!root.contains(document.activeElement)){lastData=data;root.querySelector('#status-sections').innerHTML=prepareSections(esc,data);}
      root.querySelector('#status-message').textContent='公众号仅存草稿；X 和小红书可按稿件设置直接发布，发布后核对公开链接。状态更新于 '+time(new Date().toISOString());
    }catch{if(root.isConnected)root.querySelector('#status-message').textContent='暂未取得新状态，保留上次记录。';}finally{refreshing=false;}
  },5000);

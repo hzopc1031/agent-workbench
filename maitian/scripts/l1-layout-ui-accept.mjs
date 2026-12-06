@@ -156,11 +156,8 @@ try {
         await wait('!!document.querySelector(".status-page")');
         assert.equal(await js('document.querySelector(".nav-publish").getAttribute("aria-current")'),'page');
         assert.ok(await js('!!document.querySelector("#status-records-heading") && !!document.querySelector(\'a[href="#/agents/egg"]\')'));
-        await js('document.querySelector("[data-column-manage]").click()');
-        assert.equal(await js('document.querySelector("#column-manager").hidden'),false);
-        await capture(width,'publish-columns');
-        await js('document.querySelector("[data-column-close]").click()');
-        assert.equal(await js('document.querySelector("#column-manager").hidden'),true);
+        // 栏目管理已移到 Agent 工作室，发布状态页不再有入口。
+        assert.equal(await js('!!document.querySelector("[data-column-manage]")'),false);
         await send('Page.navigate',{url:base+'/'},sessionId);await wait('!!document.querySelector("[data-platform-management]")');
         assert.equal(await js('document.querySelectorAll(".platform-option, [data-platform-toggle]").length'),0);
         assert.equal(await js('document.querySelector("[data-platform-management]").getAttribute("href")'),'/p#/system/platforms');

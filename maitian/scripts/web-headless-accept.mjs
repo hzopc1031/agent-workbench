@@ -8,7 +8,7 @@ import http from 'node:http';
 import {once,EventEmitter} from 'node:events';
 import {registerHooks} from 'node:module';
 import {spawn} from 'node:child_process';
-const supportedTests = ['unauth','invalid','home','midnight-schedule','traffic','system','prepare','prepare-flow','enabled-system','columns','columns-resize','x-accounts','x-publish-accounts','x-login-notice','x-native-login','x-shared-accounts','x-publication-proof','comments'];
+const supportedTests = ['unauth','invalid','home','midnight-schedule','traffic','system','prepare','prepare-flow','enabled-system','x-accounts','x-publish-accounts','x-login-notice','x-native-login','x-shared-accounts','x-publication-proof','comments'];
 const tests = process.argv.length > 2 ? process.argv.slice(2) : supportedTests;
 if (tests.some(test => !supportedTests.includes(test))) throw new Error('Unknown browser acceptance scenario');
 const output=path.resolve(process.env.MAITIAN_QA_OUT || '_local-headless-accept');
@@ -92,7 +92,7 @@ if(tests.includes('x-native-login')||tests.includes('x-shared-accounts')){
  registerHooks({load(url,context,next){const result=next(url,context);return url.endsWith('/src/l1-web.mjs')?{...result,source:String(result.source).replace('spawnChild = spawn','spawnChild = globalThis.__maitianQaSpawn || spawn')}:result;}});
 }
 const {handle}=await import('../src/web.mjs');
-let current, report, columnWrites=0, accountWrites=0, publishWrites=0, fixturePost, fixtureTarget, commentWrites=0, violations=[];const authTargets=[];
+let current, report, accountWrites=0, publishWrites=0, fixturePost, fixtureTarget, commentWrites=0, violations=[];const authTargets=[];
 // Added only to test responses; the production HTML and handler are unchanged.
 function browserChecks(test, image) {
   const options=JSON.stringify({test,image,width});
@@ -308,31 +308,6 @@ function browserChecks(test, image) {
         check(document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'no overflow with account selector');
         sessionStorage.setItem('qa-account-home','1');location.href='/';return;
       }
-      if(test.startsWith('columns')) {
-        await wait(()=>!!document.querySelector('[data-column-manage]'));
-        if(test==='columns-resize')dispatchEvent(new Event('resize'));
-        document.querySelector('[data-column-manage]').click();
-        const panel=document.querySelector('#column-manager');check(!panel.hidden,'manager opens');
-        if(!sessionStorage.getItem('qa-columns-done')){
-          let form=panel.querySelector('form');form.elements.namedItem('name').value='AI验收栏目';form.elements.namedItem('description').value='隔离界面验收，不涉及平台操作';
-          if(test==='columns-resize'){dispatchEvent(new Event('resize'));dispatchEvent(new Event('resize'));}
-          form.requestSubmit();await wait(()=>panel.textContent.includes('栏目已创建'));
-          const column=(await (await fetch('/api/prep/columns')).json()).columns.find(c=>c.name==='AI验收栏目');check(!!column,'created via page');
-          panel.querySelector('[data-column-edit="'+column.id+'"]').click();form=panel.querySelector('form');check(form.elements.namedItem('name').value===column.name,'edit prefilled');
-          form.elements.namedItem('name').value='AI案例库';form.elements.namedItem('description').value='更新后的栏目说明，验证改名与说明保存';
-          form.requestSubmit();await wait(()=>panel.textContent.includes('栏目已更新'));
-          sessionStorage.setItem('qa-columns-done','1');location.reload();return;
-        }
-        const columns=(await (await fetch('/api/prep/contract')).json()).columns;
-        check(columns.some(c=>c.name==='AI案例库'&&c.description.includes('更新后')),'rename persisted after reload');
-        check(!columns.some(c=>c.name==='AI验收栏目'),'old name removed');
-        check(columns.length===4,'three defaults plus UI-created column');
-        check(document.querySelectorAll('[data-column-filter]').length===5,'empty columns available in filter');
-        const form=panel.querySelector('form');form.elements.namedItem('name').value='轮询时保留';
-        await new Promise(r=>setTimeout(r,5500));check(panel.querySelector('input[name=name]').value==='轮询时保留','poll does not erase open form');form.reset();
-        const input=panel.querySelector('input');check(input.getBoundingClientRect().right<=innerWidth,'form fits viewport');
-        check(document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,'manager has no horizontal overflow');
-      }
       if(test==='home'||test==='traffic') {
         const summary=document.querySelector('.account-summary');check(!!summary,'account summary visible');
         check(summary.innerText.includes('今日发布作品'),'daily cohort heading');
@@ -381,7 +356,7 @@ function browserChecks(test, image) {
         check(!!document.querySelector('a[href="#/agents/egg"]'),'direct Egg Bot entry');
         check(!document.querySelector('[data-copy-prompt]'),'no clipboard handoff');
         check(!document.querySelector('#prep-form'),'retired manual form is not required by current read-only page');
-        check(document.querySelector('[data-column-manage]'),'column management remains reachable');
+        check(!document.querySelector('[data-column-manage]'),'column management lives in the Agent workspace');
       }
       check(!sessionStorage.getItem('qa-error'),'no uncaught JS errors');
       await finish(true,test+'：真实Chrome渲染、表单POST、cookie登录保持、刷新与交互');
@@ -423,7 +398,6 @@ const server=http.createServer(async(req,res)=>{
     if(JSON.parse(body).type!=='create'){violations.push('unexpected skill');res.writeHead(403);res.end();return;}
     req=Object.assign(Object.create(req),{[Symbol.asyncIterator]:async function*(){yield Buffer.from(body);}});
   }
-  if(req.url==='/api/prep/columns'&&req.method==='POST')columnWrites++;
   if(req.url==='/api/l1/x-accounts'&&req.method==='POST')accountWrites++;
   if(current==='x-publish-accounts'&&req.url==='/api/prep/posts'&&req.method==='POST'){
     let raw='';for await(const chunk of req)raw+=chunk;const action=JSON.parse(raw);
@@ -455,7 +429,7 @@ const evidence={at:new Date().toISOString(),mode:'Chrome headless CLI; isolated 
 try {
   if(!binary)throw new Error('Chrome not found');
   for(const test of tests) {
-    current=test;report=null;columnWrites=0;accountWrites=0;publishWrites=0;commentWrites=0;
+    current=test;report=null;accountWrites=0;publishWrites=0;commentWrites=0;
     if(test==='x-shared-accounts'){const {createXAccount}=await import('../src/x-accounts.mjs');sharedSlot=createXAccount(db,{label:'生活账户（隔离样本）'}).id;}
     config.publishPrep.browserExecution=test==='enabled-system';
     if(test==='x-login-notice'){
@@ -503,10 +477,9 @@ try {
     const timer=setTimeout(()=>{timedOut=true;child.kill();},25000);
     const [code]=await once(child,'close');clearTimeout(timer);
     if(test==='prepare')db.prepare('DELETE FROM publish_preparations WHERE id IN (?,?)').run('legacy-wechat-fixture','project-x-fixture');
-    const writesOk=(!test.startsWith('columns')||columnWrites===2)&&(test!=='x-accounts'||accountWrites===2)&&(test!=='x-publish-accounts'||publishWrites===1)&&(test!=='comments'||commentWrites===2)&&(test!=='x-native-login'||nativeFixture.launches===2&&nativeFixture.confirms===2&&nativeFixture.cancels===1&&nativeFixture.open);
-    const result={test,ok:code===0&&!timedOut&&report?.ok===true&&fs.existsSync(shot)&&writesOk,code,requestedTarget:target,authTargets,path:report?.path,detail:!writesOk?`Unexpected write counts columns=${columnWrites}, accounts=${accountWrites}, comments=${commentWrites}; ${report?.detail||'no browser report'}`:report?.detail || 'browser did not confirm assertions',...(test.startsWith('columns')?{columnWrites}:{}),viewport:report?.viewport,screenshot:shot};
+    const writesOk=(test!=='x-accounts'||accountWrites===2)&&(test!=='x-publish-accounts'||publishWrites===1)&&(test!=='comments'||commentWrites===2)&&(test!=='x-native-login'||nativeFixture.launches===2&&nativeFixture.confirms===2&&nativeFixture.cancels===1&&nativeFixture.open);
+    const result={test,ok:code===0&&!timedOut&&report?.ok===true&&fs.existsSync(shot)&&writesOk,code,requestedTarget:target,authTargets,path:report?.path,detail:!writesOk?`Unexpected write counts accounts=${accountWrites}, comments=${commentWrites}; ${report?.detail||'no browser report'}`:report?.detail || 'browser did not confirm assertions',viewport:report?.viewport,screenshot:shot};
     evidence.results.push(result);console.log(JSON.stringify(result));
-    if(test.startsWith('columns'))db.prepare('DELETE FROM publish_columns WHERE name IN (?,?)').run('AI验收栏目','AI案例库');
   }
   if(violations.length)throw new Error('test attempted forbidden operations');
 }catch(e){evidence.results.push({test:'environment',ok:false,detail:e.code || e.message});}

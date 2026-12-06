@@ -32,7 +32,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const html=preparePage(esc,data);
 assert.match(html,/发布记录/);assert.match(html,/待你处理/);assert.match(html,/失败详情/);
 assert.equal((html.match(/data-status-window=/g)||[]).length,1);
-assert.match(html,/data-column-form/);assert.match(html,/栏目说明/);
+assert.doesNotMatch(html,/data-column-form|栏目管理|column-manager/);
 assert.doesNotMatch(html,/<select|data-action=|data-prep=|新建原稿|生成各平台版本|platform-card-grid/);
 assert.match(preparePage(esc,prepStatus()),/暂无发布记录/);
 assert.doesNotMatch(preparePage(esc,prepStatus({records:[{id:'x',platform:'wechat',state:'unknown',title:'<script>unsafe</script>'}]})),/<script>unsafe/);

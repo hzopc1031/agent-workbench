@@ -127,7 +127,7 @@ export async function application({
   dbFile = defaultDbFile(), port = 0,
   getSource = collect, sendCodex = pushCodex, eggPlan = generateEggPlan, listEggClis = eggClis, skillsDirectory,
   studioText = runStudioText, conversationText = runStudioConversation, verifyReceipt, workspace = root, autoloop = createAutoloop(),
-  clawbot, resumeClawbot = false
+  clawbot, resumeClawbot = false, registryFile = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url))
 } = {}) {
   if (dbFile !== ':memory:') await mkdir(path.dirname(dbFile), { recursive: true });
   const store = openStore(dbFile);
@@ -596,8 +596,7 @@ export async function application({
           return send(res, 200, store.eggHistory(Number(before)));
         }
         if (key === '/api/studio/columns') {
-          const file = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url));
-          try { return send(res, 200, { columns: JSON.parse(readFileSync(file, 'utf8')) }); }
+          try { return send(res, 200, { columns: JSON.parse(readFileSync(registryFile, 'utf8')) }); }
           catch (error) { return send(res, 200, { columns: {}, error: safeText(error.message) }); }
         }
         if (key === '/api/studio/contract') return send(res, 200, {
@@ -631,7 +630,7 @@ export async function application({
       if (plugins.handles(key)) return send(res, 200, plugins.post(req, key, input));
       if (key === '/api/studio/columns') {
         // 栏目登记直接可改：账号、栏目、时点、模式、能力开关都在这里，不用手改 JSON。
-        const file = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url));
+        const file = registryFile;
         const columns = input.columns;
         if (!columns || typeof columns !== 'object' || Array.isArray(columns)) throw failure(400, 'columns 需要是对象');
         for (const [workflowId, entry] of Object.entries(columns)) {
@@ -660,7 +659,7 @@ export async function application({
         const made = await response.json();
         if (!response.ok || made.ok === false) throw failure(response.status === 409 ? 409 : 400, made.error ?? '麦田拒绝了这次栏目修改');
         if (action === 'edit' && input.previousName && input.previousName !== made.column.name)
-          registryFollows(store, store.followColumnRename(input.previousName, made.column.name, owner));
+          registryFollows(store, store.followColumnRename(input.previousName, made.column.name, owner), registryFile);
         return send(res, 200, made);
       }
       if (key === '/api/studio/conversation') return send(res, 202, await conversation.send(input));
@@ -842,7 +841,7 @@ export async function application({
           if (new Set(options.agentIds).size !== options.agentIds.length) throw failure(400, '全局 Agent 引用重复');
         }
         const savedFlow = store.saveStudioWorkflow(options);
-        registryFollows(store, [savedFlow.id]);
+        registryFollows(store, [savedFlow.id], registryFile);
         if (id && dbFile !== ':memory:') {
           const workflowCommand = workflowCommandFor(savedFlow.id);
           await autoloop.syncBotAgent?.({ kind: 'workflow', bot: savedFlow, workflowCommand }).catch(() => {});

@@ -411,10 +411,7 @@ export async function handle(req, res, { agentRoute } = {}) {
     if(req.method!=='GET')return send(res,405,{error:'状态汇总仅供读取'},undefined,{allow:'GET'});
     const {group,scope,xId}=requestScope(u.searchParams),owned=scope?new Set(PLATFORM_CATALOG.filter(p=>ownsPlatform(scope,p.id)).map(p=>p.id)):undefined;
     try{if(scope)xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
-    const status=readPrepStatus(db,{config,xAccountId:xId,selected:selectedPlatforms(db,group?.id),allowed:owned,capabilities:prep.publicCapabilities(),secrets:[W.key,W.widgetToken]});
-    // 栏目按账户类型各自一套，页面只列当前类型的。
-    status.columns=status.columns.filter(c=>!group||c.account_group===group.id);
-    return send(res,200,{...status,group:group?.id??DEFAULT_GROUP,xPublishAccounts:xPublishAccounts().filter(a=>ownsXAccount(scope,a.id))});
+    return send(res,200,{...readPrepStatus(db,{config,xAccountId:xId,selected:selectedPlatforms(db,group?.id),allowed:owned,capabilities:prep.publicCapabilities(),secrets:[W.key,W.widgetToken]}),xPublishAccounts:xPublishAccounts().filter(a=>ownsXAccount(scope,a.id))});
   }
   if (u.pathname === '/api/prep/rules-module' && req.method==='GET') return send(res,200,fs.readFileSync(path.join(DIR,'platform-rules.mjs')),'text/javascript; charset=utf-8');
   if (u.pathname === '/api/prep' && req.method === 'GET') return send(res, 200, { capabilities: prep.publicCapabilities(), rules:platformRules(config), records: ageReview.forRecords(prep.list()) });
