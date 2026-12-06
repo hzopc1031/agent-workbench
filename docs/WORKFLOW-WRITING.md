@@ -30,3 +30,5 @@
 ## 变更后自检
 
 每条流程读回：写稿节点 `textOnly:true`、`skills` 只含 `post-writing`、输入为上述六字段；研究节点不含 `post-writing`。
+
+新建工作流或改了节点之后跑 `node scripts/check-writing-nodes.mjs`：要写稿却没挂任何技能的节点会被点名。2026-12-06「AI 新闻 · 每小时一条」的写稿节点就是这样漏挂了 `post-writing`，稿子写成通报之后才被发现。
