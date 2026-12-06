@@ -630,6 +630,34 @@ export async function application({
         writeFileSync(file, JSON.stringify(columns, null, 2) + '\n');
         return send(res, 200, { columns });
       }
+      if (key === '/api/studio/column-library') {
+        // 栏目库增删改：新建和改名改说明走麦田自己的校验接口，删除和归属由工作台处理。
+        const action = choice(input, 'action', ['create', 'edit', 'delete']);
+        if (action === 'delete') {
+          const name = value(input, 'name', 40);
+          const file = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url));
+          let registry = {};
+          try { registry = JSON.parse(readFileSync(file, 'utf8')); } catch { /* 没有登记文件时栏目都能删 */ }
+          const users = Object.entries(registry).filter(([, entry]) => entry?.column === name).map(([id]) => id);
+          if (users.length) {
+            const names = users.map(id => { try { return store.studioWorkflow(id).name; } catch { return id.slice(0, 8); } });
+            throw failure(409, '栏目「' + name + '」正在被定时投递使用（' + names.join('、') + '），先把登记改到其他栏目再删');
+          }
+          store.deletePublishColumn(name);
+          return send(res, 200, { ok: true, deleted: name });
+        }
+        const name = value(input, 'name', 40), description = value(input, 'description', 500, true);
+        const maitianOrigin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
+        const made = await (await fetch(maitianOrigin + '/api/prep/columns', { method: 'POST', headers: {
+          Origin: origin, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: action, id: input.id, revision: input.revision, input: { name, description } }) })).json();
+        if (made.ok === false) throw failure(400, made.error ?? '麦田拒绝了这个栏目');
+        const group = input.group === undefined ? undefined : value(input, 'group', 12, true);
+        if (group !== undefined) store.setColumnGroup(made.column.name, group);
+        if (action === 'edit' && typeof input.previousName === 'string' && input.previousName && input.previousName !== made.column.name)
+          store.renameColumnGroup(input.previousName, made.column.name);
+        return send(res, 200, made);
+      }
       if (key === '/api/studio/conversation') return send(res, 202, await conversation.send(input));
       if (key === '/api/studio/workflow-run') return send(res, 202, await conversation.runWorkflow(input));
       if (key === '/api/studio/workflow-node-run') return send(res, 200, await conversation.testNode(input));

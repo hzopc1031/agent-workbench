@@ -874,6 +874,21 @@ export function openStore(file, { readOnly = false } = {}) {
 
   return {
     close: () => db.close(), project, projects, assertProject, saveSource, sources, task, updateTask,
+    // 栏目库删除与账户类型归属。库本体归麦田，工作台只补麦田没有的删除和归属。
+    deletePublishColumn: name => tx(() => {
+      const row = q('SELECT id FROM publish_columns WHERE name=?').get(name);
+      if (!row) throw failure(404, '栏目不存在：' + name);
+      q('DELETE FROM publish_columns WHERE id=?').run(row.id);
+      q('DELETE FROM studio_settings WHERE key=?').run('column_group/' + name);
+    }),
+    setColumnGroup: (name, group) => group ? setStudioSetting('column_group/' + name, group)
+      : q('DELETE FROM studio_settings WHERE key=?').run('column_group/' + name),
+    renameColumnGroup: (from, to) => {
+      const value = studioSetting('column_group/' + from);
+      if (value === undefined || studioSetting('column_group/' + to) !== undefined) return;
+      setStudioSetting('column_group/' + to, value);
+      q('DELETE FROM studio_settings WHERE key=?').run('column_group/' + from);
+    },
     zcodeReceipt() {
       try { return JSON.parse(studioSetting('zcode_login_receipt') || 'null'); } catch { return null; }
     },

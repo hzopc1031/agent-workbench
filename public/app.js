@@ -286,7 +286,7 @@ function openXReplyLink() {
 async function load() {
   model.desk = await api('/api/desk');
   // 分类库与发布共用：直接读麦田栏目清单（根路径接口，不走带 /agents 前缀的相对 fetch），失败时只影响分类下拉和筛选行。
-  try { model.columnLibrary = (await (await fetch('/api/prep/contract')).json()).columns.map(item => item.name); }
+  try { model.columnLibrary = (await (await fetch('/api/prep/contract')).json()).columns ?? []; }
   catch { model.columnLibrary = []; }
   // The scheduler snapshot also carries a wrong rules file, which the studio page shows on load.
   try { model.automation = await api(autoEndpoint); } catch { /* Keep the scoped pause label when the hub is offline. */ }
@@ -651,9 +651,61 @@ function agentSkillPicker(agent, onEdit) {
 // bot 已存但清单里没有的旧值也保留显示。
 function categoryOptions(current) {
   const groups = studioData().columnGroups ?? {};
-  const names = [...new Set([...(model.columnLibrary ?? []).filter(name => { const g = groups[name]; return !g || g === accountGroup; }),
+  const names = [...new Set([...(model.columnLibrary ?? []).filter(col => { const g = groups[col.name]; return !g || g === accountGroup; }).map(col => col.name),
     ...(current ? [current] : [])])];
   return [['', '未分类'], ...names.map(name => [name, name])];
+}
+
+// 栏目管理：新建、重命名、改说明、删除、改账户类型归属，改的就是发布共用的那份栏目库。
+function openColumnLibraryDialog() {
+  const box = node('div', { class: 'stack column-library' });
+  async function call(body) {
+    try { await api('/api/studio/column-library', body); } catch (error) { notify(error.message, true); throw error; }
+    await load();
+    render();
+    draw();
+  }
+  function draw() {
+    const groups = studioData().columnGroups ?? {};
+    const rows = (model.columnLibrary ?? []).map(col => {
+      const groupSel = select([['', '两边'], ['ai', 'AI类'], ['daily', '日常类']], groups[col.name] ?? '', { 'aria-label': '栏目归属' });
+      groupSel.addEventListener('change', () => call({ action: 'edit', id: col.id, revision: col.revision, name: col.name, description: col.description, group: groupSel.value }));
+      return node('div', { class: 'column-library-row' },
+        node('span', { class: 'column-library-name', title: col.description }, col.name),
+        groupSel,
+        button('重命名', () => renameColumn(col)),
+        button('删除', () => removeColumn(col), 'danger'));
+    });
+    const name = input('column-name', { maxlength: 40, placeholder: '栏目名称' });
+    const description = input('column-description', { maxlength: 500, placeholder: '说明（给写稿 AI 看的定位）' });
+    const groupSel = select([['', '两边'], ['ai', 'AI类'], ['daily', '日常类']], '', { 'aria-label': '新栏目归属' });
+    box.replaceChildren(...rows,
+      node('div', { class: 'column-library-row column-library-new' }, name, description, groupSel,
+        button('添加栏目', () => call({ action: 'create', name: name.value.trim(), description: description.value.trim(), group: groupSel.value }).catch(() => {}))));
+  }
+  async function renameColumn(col) {
+    const draft = input('column-rename', { maxlength: 40, required: true });
+    draft.value = col.name;
+    openDialog('重命名栏目「' + col.name + '」', dialogForm('应用', [field('新名称', draft)], async form => {
+      const name = form.get('name').trim();
+      if (!name || name === col.name) { dialog.close(); openColumnLibraryDialog(); return; }
+      await call({ action: 'edit', id: col.id, revision: col.revision, name, description: col.description, previousName: col.name });
+      dialog.close();
+      openColumnLibraryDialog();
+    }));
+    draft.focus();
+  }
+  function removeColumn(col) {
+    openDialog('删除栏目「' + col.name + '」', dialogForm('删除', [
+      text('删除后使用它的任务变成未分类；正在被定时投递使用的栏目会拒绝删除。')
+    ], async () => {
+      await call({ action: 'delete', name: col.name });
+      dialog.close();
+      openColumnLibraryDialog();
+    }));
+  }
+  draw();
+  openDialog('管理栏目', box);
 }
 
 function agentSettingsFields(agent, onEdit) {
@@ -3681,15 +3733,14 @@ function renderStudioCard(card, startsNewRow) {
     : node('span', { class: 'studio-card-icon workflow-icon', 'aria-hidden': 'true' }),
   node('strong', {}, card.title), badge(botKind === 'agent' ? 'Agent' : '工作流', 'studio-type studio-type-' + botKind)),
   node('span', { class: 'studio-card-body', title: card.body }, card.body),
-  node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), card.category && badge(card.category, 'dim'), badge(card.type, 'dim'),
+  node('span', { class: 'studio-card-tags' }, card.builtin && badge('创建助手', 'dim'), card.category && badge(card.category, 'dim'),
     card.model && badge(card.model),
     card.paused && badge(card.pausePending ? '任务已锁定 · 定时待同步' : '任务已暂停', 'warning'),
-    pinned && node('span', { class: 'badge studio-pin-state' }, '已置顶'),
     card.rules?.length > 0 && node('span', { class: 'studio-schedules' }, card.rules.map(rule =>
-      node('span', { class: 'badge studio-schedule' + (rule.paused ? ' warning' : ''), title: rule.name },
-        (rule.paused ? pauseLabel(rule.pauseReason) + ' · ' : '') + ruleTiming(rule.when, studioData().scheduleTimezone))))),
+      node('span', { class: 'badge studio-schedule' + (rule.paused ? ' warning' : ''), title: rule.name + ' · ' + studioData().scheduleTimezone },
+        (rule.paused ? pauseLabel(rule.pauseReason) + ' · ' : '') + ruleTiming(rule.when, ''))))),
   node('span', { class: 'studio-card-foot' },
-    node('span', { class: 'studio-card-meta' }, [card.at && date(card.at), card.note].filter(Boolean).join(' · ')),
+    node('span', { class: 'studio-card-meta' }, [card.type, card.at && date(card.at), card.note].filter(Boolean).join(' · ')),
     node('span', { class: 'studio-card-cta', 'aria-hidden': 'true' }, botKind === 'workflow' ? '进入画布 →' : '打开会话 →'))),
   !card.builtin && node('div', { class: 'studio-card-actions' },
     button('运行', async event => {
@@ -3809,8 +3860,9 @@ function overview() {
   };
   // 分类筛选行：只列已有 bot 的分类（按麦田清单顺序）+ 未分类；没有分类时整行不显示。
   const cardsAll = studioCards();
-  const catNames = [...(model.columnLibrary ?? []).filter(name => cardsAll.some(card => card.category === name)),
-    ...[...new Set(cardsAll.map(card => card.category).filter(Boolean))].filter(name => !(model.columnLibrary ?? []).includes(name))];
+  const libraryNames = (model.columnLibrary ?? []).map(col => col.name);
+  const catNames = [...libraryNames.filter(name => cardsAll.some(card => card.category === name)),
+    ...[...new Set(cardsAll.map(card => card.category).filter(Boolean))].filter(name => !libraryNames.includes(name))];
   const noneCount = cardsAll.filter(card => !card.category).length;
   const catPills = [['', '全部分类'], ...catNames.map(name => [name, name]), ...(noneCount ? [['__none__', '未分类']] : [])];
   let catTabs = null;
@@ -3841,7 +3893,8 @@ function overview() {
       node('div', { class: 'studio-utilities' }, text('内置工具'),
         node('button', { type: 'button', class: 'button secondary', id: 'builtin-query', onclick: () => openWorkflow() }, '统一询问'),
         button('目录规划下发', dispatchDialog), node('a', { href: '#directories' }, '管理工作目录'))),
-    node('div', { class: 'studio-toolbar' }, catTabs, node('label', { class: 'filter-control' }, '排序', sort), search),
+    node('div', { class: 'studio-toolbar' }, catTabs, button('管理栏目', openColumnLibraryDialog, 'secondary studio-columns-manage'),
+      node('label', { class: 'filter-control' }, '排序', sort), search),
     gallery
   ];
 }
