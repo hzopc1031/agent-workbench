@@ -975,7 +975,8 @@ export function openStore(file, { readOnly = false } = {}) {
     importAgentPresets,
     saveStudioWorkflow: input => tx(() => writeStudioWorkflow(input)),
     studio: group => ({ canRunAgents: true, agents: studioAgents(group), workflows: q(`SELECT w.*,p.pinned_at FROM studio_workflows w
-      LEFT JOIN studio_pins p ON p.workflow_id=w.id ORDER BY w.name`).all().map(withAgentRefs).filter(flow => !group || flow.account_group === group) }),
+      LEFT JOIN studio_pins p ON p.workflow_id=w.id ORDER BY w.name`).all().map(withAgentRefs).filter(flow => !group || flow.account_group === group),
+      columnGroups: Object.fromEntries(q("SELECT key,value FROM studio_settings WHERE key LIKE 'column_group/%'").all().map(row => [row.key.slice('column_group/'.length), row.value])) }),
     accountGroups: () => { const value = accountGroupList(); return Array.isArray(value) ? value : []; },
     dispatchHistory: () => q('SELECT id FROM dispatches ORDER BY created_at DESC,rowid DESC LIMIT 25').all().map(r => readDispatch(r.id))
   };

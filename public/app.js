@@ -647,9 +647,12 @@ function agentSkillPicker(agent, onEdit) {
     read: () => changed ? [...selected] : agent?.execution?.skills };
 }
 
-// 分类下拉：选项来自麦田栏目清单；bot 已存但清单里没有的旧值也保留显示。
+// 分类下拉：选项来自麦田栏目清单，按当前账户类型过滤（没登记归属的栏目两边都显示）；
+// bot 已存但清单里没有的旧值也保留显示。
 function categoryOptions(current) {
-  const names = [...new Set([...(model.columnLibrary ?? []), ...(current ? [current] : [])])];
+  const groups = studioData().columnGroups ?? {};
+  const names = [...new Set([...(model.columnLibrary ?? []).filter(name => { const g = groups[name]; return !g || g === accountGroup; }),
+    ...(current ? [current] : [])])];
   return [['', '未分类'], ...names.map(name => [name, name])];
 }
 
