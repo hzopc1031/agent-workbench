@@ -233,7 +233,13 @@ function browserChecks(test, image) {
           check(!dom.commentComposer('200','other','PeanutPair','','focus',snapshot),'other post photo rejected');
           media.href='https://x.com/other/status/200/photo/1';
           for(const wrong of ['target changed https://pic.x.com/abc123','target https://example.com/abc123']){previewText.innerText=wrong;check(!dom.commentComposer('200','other','PeanutPair','','focus',snapshot),'unrelated text or URL rejected');}
-          media.remove();previewText.innerText='target';
+          media.remove();previewText.innerText='target https://pic.x.com/abc123';
+          const player=document.createElement('div');player.dataset.testid='videoPlayer';player.innerHTML='<div data-testid="videoComponent"><video></video></div>';targetArticle.append(player);
+          check(dom.commentComposer('200','other','PeanutPair','','focus',snapshot)===true,'own video URL suffix accepted');
+          const quote=document.createElement('div');quote.dataset.testid='quoteTweet';targetArticle.append(quote);quote.append(player);
+          check(!dom.commentComposer('200','other','PeanutPair','','focus',snapshot),'quoted video cannot validate a media suffix');
+          quote.remove();check(!dom.commentComposer('200','other','PeanutPair','','focus',snapshot),'no owned media blocks short URL');
+          previewText.innerText='target';
           targetArticle.querySelector('time').closest('a').href='https://x.com/other/status/201';check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'changed background target rejected');targetArticle.querySelector('time').closest('a').href='https://x.com/other/status/200';
           const duplicate=shell.cloneNode(true);fixture.append(duplicate);check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'two actual composers rejected');duplicate.remove();
           shell.querySelector('[contenteditable]').innerText='existing draft';check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'nonempty draft preserved');

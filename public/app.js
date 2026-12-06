@@ -3387,7 +3387,8 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
 
 function chatMessage(message, history, onRetry) {
   const pretty = { finished: '已完成', running: '正在回复…', interrupted: '原回复未确认', ...autoRunState };
-  let body = message.text || message.error || (message.state && pretty[message.state]) || '';
+  const summaryError = message.summaryOnly && message.error;
+  let body = summaryError || message.text || message.error || (message.state && pretty[message.state]) || '';
   if (message.role === 'user') body = body.replace(/^运行预设任务/, '运行任务');
   let fields;
   const delimiter = '\n\n输出字段\n', at = body.lastIndexOf(delimiter);
@@ -3417,7 +3418,7 @@ function chatMessage(message, history, onRetry) {
     message.role === 'bot' && body ? fold('chat/' + message.id, '', body, content,
       message.id === history?.openId) : content,
     fields && outputFieldsView(fields),
-    Boolean(message.summaryOnly) && text('执行方只留有摘要。'),
+    Boolean(message.summaryOnly && !summaryError) && text('执行方只留有摘要。'),
     bot && !message.summaryOnly && (message.invocation
       ? cliInvocationView(message.invocation, message.id + '/cli')
       : message.label === 'AI' && node('p', { class: 'muted' }, '未记录调用详情。')));
