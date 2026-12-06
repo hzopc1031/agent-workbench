@@ -1319,7 +1319,7 @@ function cliSettingsPage() {
               cli.id==='zcode' && cli.account && zcodeBadge(cli.account),
               badge(cli.directory ? '手动指定' : '自动查找', 'dim')))),
         node('div',{class:'actions'},cliAccountButton(cli),
-          ['agy','codex','zcode'].includes(cli.id) && button('刷新额度', () => refreshCliQuota(cli), 'secondary'),
+          ['agy','codex','grok','zcode'].includes(cli.id) && button('刷新额度', () => refreshCliQuota(cli), 'secondary'),
           button('设置目录', () => editCliDirectory(cli), 'secondary'))),
       node('div', { class: 'cli-card-path' },
         node('span', { class: 'cli-path-label' }, '启动路径'),

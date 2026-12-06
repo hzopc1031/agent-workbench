@@ -752,7 +752,7 @@ export async function application({
         return send(res, 200, { cli });
       }
       if (key === '/api/cli/quota') {
-        const cli = choice(input, 'cli', ['agy', 'codex', 'zcode']);
+        const cli = choice(input, 'cli', ['agy', 'codex', 'grok', 'zcode']);
         if (cli === 'zcode' && typeof input.key === 'string' && input.key.trim())
           await saveZcodeKey(quotaKeyFile, input.key.trim());
         const executable = eggSettings().choices.find(option => option.id === cli)?.executable;

@@ -39,6 +39,30 @@ export async function agyQuota(executable) {
   return { items: parseAgyUsage(text) };
 }
 
+export function parseGrokUsage(body) {
+  if (body.status !== 'ok') throw new Error(body.error || 'grok usage 查询失败');
+  return {
+    plan: body.plan,
+    items: [{ label: body.period === 'weekly' ? '周额度' : '额度', percent: Math.round(100 - body.usedPercent), resetAt: body.resetsAt }]
+  };
+}
+
+export async function grokQuota(executable) {
+  const text = await new Promise((resolve, reject) => {
+    const child = spawn(executable, ['usage', '--json'], { windowsHide: true });
+    let out = '';
+    const timer = setTimeout(() => { child.kill(); reject(new Error('grok usage 查询超时')); }, FETCH_TIMEOUT);
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.on('error', error => { clearTimeout(timer); reject(error); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out);
+      else reject(new Error('grok usage 退出码 ' + code + (out.trim() ? '：' + out.trim().slice(0, 200) : '')));
+    });
+  });
+  return parseGrokUsage(JSON.parse(text));
+}
+
 export async function codexQuota(home = os.homedir()) {
   const auth = JSON.parse(await readFile(path.join(home, '.codex', 'auth.json'), 'utf8'));
   if (!auth?.tokens?.access_token || !auth?.tokens?.account_id) throw new Error('未找到 Codex 登录信息，请先在该卡片登录。');
@@ -94,6 +118,7 @@ export async function saveZcodeKey(keyFile, apiKey) {
 export async function cliQuota(cli, executable, keyFile) {
   const quota = cli === 'agy' ? await agyQuota(executable ?? '')
     : cli === 'codex' ? await codexQuota()
+    : cli === 'grok' ? await grokQuota(executable ?? '')
     : await zcodeQuota(keyFile);
   return { cli, fetchedAt: new Date().toISOString(), ...quota,
     items: quota.items.map(item => epochZero(item.resetAt) ? { ...item, resetAt: undefined } : item) };

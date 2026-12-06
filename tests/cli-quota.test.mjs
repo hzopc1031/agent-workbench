@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,mkdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {parseAgyUsage,codexQuota,parseZcodeQuota,zcodeQuota,saveZcodeKey,cliQuota} from '../src/cli-quota.mjs';
+import {parseAgyUsage,codexQuota,parseZcodeQuota,zcodeQuota,saveZcodeKey,cliQuota,parseGrokUsage} from '../src/cli-quota.mjs';
+
+test('normalizes grok usage json',()=>{
+  const {items,plan}=parseGrokUsage({status:'ok',plan:'Premium',period:'weekly',usedPercent:5.612,resetsAt:'2026-12-12T10:50:44Z'});
+  assert.equal(plan,'Premium');
+  assert.deepEqual(items,[{label:'周额度',percent:94,resetAt:'2026-12-12T10:50:44Z'}]);
+  assert.throws(()=>parseGrokUsage({status:'error',error:'boom'}),/boom/);
+});
 
 test('parses agy usage lines and drops epoch resets',()=>{
   const items=parseAgyUsage('Gemini Models\tWeekly Limit Remaining\t92%\t2026-12-12T23:00:26Z\nGemini Models\tFive Hour Limit Remaining\t70%\t2026-12-06T04:00:26Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n');
@@ -56,7 +63,7 @@ test('serves quota over http and saves zcode key',async t=>{
   const dir=await mkdtemp(path.join(tmpdir(),'quota-http-'));
   const app=await application({dbFile:path.join(dir,'desk.sqlite'),workspace:dir,
     quotaKeyFile:path.join(dir,'zcode-quota.json'),
-    listEggClis:()=>['agy','codex','zcode'].map(id=>({id,available:id==='agy',executable:id==='agy'?process.execPath:null}))});
+    listEggClis:()=>['agy','codex','grok','zcode'].map(id=>({id,available:id==='agy',executable:id==='agy'?process.execPath:null}))});
   const base=await app.listen();
   t.after(async()=>{await new Promise(r=>app.server.close(r));await rm(dir,{recursive:true,force:true})});
   const req=async(p,data)=>{const r=await fetch(base+p,{method:'POST',headers:{Origin:base,'content-type':'application/json'},body:JSON.stringify(data)});return [r.status,await r.json()]};
