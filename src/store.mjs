@@ -642,13 +642,17 @@ export function openStore(file, { readOnly = false } = {}) {
         };
         const bindingRules = loadEggRules().filter(rule => rule.scope === 'workflow.binding');
         if (lenientBindings) fillDefaultBindings(graph, describe);
+        // Saves that leave every edge's bindings exactly as stored cannot fix binding rules
+        // (the visual editor cannot edit bindings), so those violations downgrade to warnings.
+        const bindingSig = edges => JSON.stringify(edges.map(edge => [edge.from, edge.to, edge.bindings ?? null]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+        const bindingsUnchanged = Boolean(current && bindingSig(graph.edges) === bindingSig(current.graph.edges));
         try {
           assertToolInputSources(graph, describe, bindingRules.filter(rule => rule.requirement.type === 'input-source-binding'));
           assertOutputFieldRules(graph, describe, bindingRules.filter(rule => rule.requirement.type === 'agent-to-agent-full-output'
             || rule.requirement.type === 'tool-input-contract' || rule.requirement.type === 'tool-output-fields'));
         } catch (error) {
           // The visual editor cannot edit field bindings; its saves keep the graph and report the rule as a warning.
-          if (!lenientBindings || error.status) throw error;
+          if (!(lenientBindings || bindingsUnchanged) || error.status) throw error;
           warnings.push(error.message);
         }
       } catch (error) { throw failure(error.status ?? 422, error.message); }
