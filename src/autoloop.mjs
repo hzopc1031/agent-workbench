@@ -106,11 +106,12 @@ export function createAutoloop({ home = autoloopHome, request = fetch, base = au
   }
 
   async function status() {
-    let configuration;
-    try { configuration = definitions(); }
-    catch { configuration = null; }
-    try { return { online: true, configuration, state: await call('/v1/state') }; }
-    catch (error) { return { online: false, configuration, note: error.message }; }
+    // A wrong rules file leaves the scheduler on its last valid rules, so the page says so instead of showing times that are not in effect.
+    let configuration = null, rulesProblem;
+    try { configuration = definitions(); await validateAutoloopRules(readRules()); }
+    catch (error) { rulesProblem = error.message; }
+    try { return { online: true, configuration, rulesProblem, state: await call('/v1/state') }; }
+    catch (error) { return { online: false, configuration, rulesProblem, note: error.message }; }
   }
 
   let saving = Promise.resolve();

@@ -288,9 +288,8 @@ async function load() {
   // 分类库与发布共用：直接读麦田栏目清单（根路径接口，不走带 /agents 前缀的相对 fetch），失败时只影响分类下拉和筛选行。
   try { model.columnLibrary = (await (await fetch('/api/prep/contract')).json()).columns.map(item => item.name); }
   catch { model.columnLibrary = []; }
-  if (model.desk.studio?.botRules?.some(rule => rule.paused && !rule.pauseReason)) {
-    try { model.automation = await api(autoEndpoint); } catch { /* Keep the scoped pause label when the hub is offline. */ }
-  }
+  // The scheduler snapshot also carries a wrong rules file, which the studio page shows on load.
+  try { model.automation = await api(autoEndpoint); } catch { /* Keep the scoped pause label when the hub is offline. */ }
   model.loaded = true;
 }
 function route() {

@@ -119,8 +119,7 @@ test('a run passes the selection in a personal provider config, keeps desktop ho
   assert.equal(result.invocation.processes[0].role, 'ZCode CLI（智谱）');
   const [first] = await calls();
   assert.deepEqual(first.selection, selection(zai, 'GLM-5.4', 'high'));
-  // Plan tools are withheld: with no one to approve a plan, ExitPlanMode ends the turn without text.
-  assert.deepEqual(first.args, ['-p', '只回复两个字', '--mode', 'plan', '--disallowedTools', 'Bash,Edit,Write,mcp__node_repl__js,ExitPlanMode,EnterPlanMode', '--json', '--resume', 'sess-fixture']);
+  assert.deepEqual(first.args, ['-p', '只回复两个字', '--mode', 'plan', '--disallowedTools', 'Bash,Edit,Write,mcp__node_repl__js', '--json', '--resume', 'sess-fixture']);
   assert.deepEqual(first.env, ['ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE', 'ZCODE_BUILTIN_PROVIDER_CONFIG_FILE', 'ZCODE_DATA_BASE_DIR', 'ZCODE_PERSONAL_PROVIDER_CONFIG_FILE']);
   // Without a cached catalog the CLI gets a scratch copy of the bundled one that it may refresh.
   assert.deepEqual(first.builtin, catalog.config);
