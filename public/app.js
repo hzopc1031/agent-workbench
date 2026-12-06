@@ -204,7 +204,7 @@ function cliInvocationView(invocation, key = 'cli') {
   const raw = cliRawText(layer);
   const others = layers.map((item, i) => ({ item, i })).filter(entry => entry.i !== index);
   return node('details', { class: 'cli-invocation' },
-    node('summary', {}, flex(node('span', {}, '查看输入'), raw ? copyTextButton(raw) : null)),
+    node('summary', {}, '查看输入'),
     raw !== '' && node('pre', { class: 'preline cli-pre cli-raw-pre' }, raw),
     node('details', { class: 'cli-details' },
       node('summary', {}, '调用明细'),
@@ -3330,6 +3330,7 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
 function chatMessage(message, history, onRetry) {
   const pretty = { finished: '已完成', running: '正在回复…', interrupted: '原回复未确认', ...autoRunState };
   let body = message.text || message.error || (message.state && pretty[message.state]) || '';
+  if (message.role === 'user') body = body.replace(/^运行预设任务/, '运行任务');
   let fields;
   const delimiter = '\n\n输出字段\n', at = body.lastIndexOf(delimiter);
   if (message.role === 'bot' && at >= 0) try {
@@ -3577,9 +3578,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
     chatMeta,
     chatToolbar,
     canRunPreset && requiredInputs.length > 0 && presetFields,
-    (canRunPreset || rules.length > 0 || backToNode) && node('div', { class: 'bot-chat-tools actions' },
-      rules.length >= (canRunPreset ? 1 : 2) && ruleSelect, (canRunPreset || rules.length > 0) && startRule,
-      backToNode && button('返回节点历史', backToNode)),
+    backToNode && node('div', { class: 'bot-chat-tools actions' }, button('返回节点历史', backToNode)),
     stage, feedback, bot.paused ? text('任务已暂停。可以查看历史或编辑配置，在工作室卡片上恢复运行。') : form), () => [studioPinControl('agent', bot),
     agentSettingsForm(bot, updated => openAgentConversation(updated, ruleSelect.value, backToNode,
       { prompt: prompt.value, inputs: inputValues() })), model.desk.autoloop && agentSchedulePreview(bot)]);
