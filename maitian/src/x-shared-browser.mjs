@@ -25,6 +25,15 @@ export async function withLaunchedXBrowser(route,fn,{driver,connect,wait=delay,o
   connect||=(await import('./x-draft-editor.mjs')).connectDedicatedBrowser;
   browser=await connect(route.profile,route.port);
   if(browser.pid!==started.pid)throw Error('X共享浏览器连接身份变化');
+  // 全新启动要留一个常驻页（最后一个页面一关浏览器就退出）：把启动占位页导航到 X 主页，任务再自建自关工作页。
+  if(started.reused===false){
+   const matches=(await browser.send('Target.getTargets')).targetInfos.filter(target=>target.type==='page'&&target.url===startUrl);
+   if(matches.length===1){
+    const {sessionId}=await browser.send('Target.attachToTarget',{targetId:matches[0].targetId,flatten:true});
+    await browser.send('Page.enable',{},sessionId);
+    await browser.send('Page.navigate',{url:'https://x.com/home'},sessionId);
+   }
+  }
   return await fn(browser);
  }finally{
   // 启动页留给全新启动的 Chrome 常驻：关掉最后一个页面浏览器会退出，
