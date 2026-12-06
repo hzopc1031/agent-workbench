@@ -3685,6 +3685,17 @@ function renderStudioCard(card, startsNewRow) {
     node('span', { class: 'studio-card-meta' }, [card.at && date(card.at), card.note].filter(Boolean).join(' · ')),
     node('span', { class: 'studio-card-cta', 'aria-hidden': 'true' }, botKind === 'workflow' ? '进入画布 →' : '打开会话 →'))),
   !card.builtin && node('div', { class: 'studio-card-actions' },
+    botKind === 'agent' && button('运行', async event => {
+      const control = event.currentTarget || event.target;
+      if (control.disabled) return;
+      control.disabled = true;
+      try {
+        await api('/api/studio/conversation', { kind: 'agent', botId: card.id, id: newId(), preset: true, inputs: {}, background: true });
+        notify('已提交运行');
+        await load(); render();
+      } catch (error) { notify(error.message, true); }
+      finally { control.disabled = false; }
+    }),
     studioData().canPauseBots && button(card.paused ? '恢复任务' : '暂停任务', async event => {
       const control = event.currentTarget || event.target;
       if (control.disabled) return;
