@@ -3685,12 +3685,14 @@ function renderStudioCard(card, startsNewRow) {
     node('span', { class: 'studio-card-meta' }, [card.at && date(card.at), card.note].filter(Boolean).join(' · ')),
     node('span', { class: 'studio-card-cta', 'aria-hidden': 'true' }, botKind === 'workflow' ? '进入画布 →' : '打开会话 →'))),
   !card.builtin && node('div', { class: 'studio-card-actions' },
-    botKind === 'agent' && button('运行', async event => {
+    button('运行', async event => {
       const control = event.currentTarget || event.target;
       if (control.disabled) return;
+      if (card.paused) { notify('任务已暂停，先恢复再运行', true); return; }
       control.disabled = true;
       try {
-        await api('/api/studio/conversation', { kind: 'agent', botId: card.id, id: newId(), preset: true, inputs: {}, background: true });
+        if (botKind === 'agent') await api('/api/studio/conversation', { kind: 'agent', botId: card.id, id: newId(), preset: true, inputs: {}, background: true });
+        else await api('/api/studio/workflow-run', { botId: card.id, id: newId(), revision: card.updated_at });
         notify('已提交运行');
         await load(); render();
       } catch (error) { notify(error.message, true); }
