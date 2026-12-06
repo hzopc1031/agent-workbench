@@ -30,7 +30,7 @@ export function openCommentTarget(targetId,targetHandle){
  if(buttons.length!==1)return false;
  buttons[0].scrollIntoView({block:'center'});buttons[0].click();return true;
 }
-export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget){
+export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget,submitBy){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const reject=reason=>action==='diagnose'?{ready:false,reason}:null;
  const menu=document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
@@ -74,6 +74,6 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
  const ready=text===content&&buttons.length===1&&!buttons[0].disabled&&buttons[0].getAttribute('aria-disabled')!=='true';
  if(action==='diagnose')return text.trim()?reject('existing_draft'):{ready:true,reason:'focus_not_confirmed'};
  if(action==='focus'){if(text.trim())return null;editor.focus();return document.activeElement===editor;}
- if(action==='submit'){if(!ready)return null;buttons[0].click();return true;}
+ if(action==='submit'){if(!ready)return null;if(submitBy&&Date.now()>Date.parse(submitBy))return 'expired';buttons[0].click();return true;}
  return {empty:!text.trim(),ready,text};
 }

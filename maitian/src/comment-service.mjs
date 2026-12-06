@@ -17,7 +17,7 @@ export function commentUrl(value){
  return {url:`https://x.com/${m[1].toLowerCase()}/status/${m[2]}`,handle:m[1].toLowerCase(),id:m[2]};
 }
 export function normalizeComment(input,config,db){
- if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['platform','accountId','rootUrl','targetUrl','content','requestId','column'].includes(k))||input.platform!=='x')fail('INVALID_INPUT','仅接受X账户、原帖、直接回复对象、正文、栏目和任务编号，不接受命令、凭据或submit');
+ if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['platform','accountId','rootUrl','targetUrl','content','requestId','column','submitBy'].includes(k))||input.platform!=='x')fail('INVALID_INPUT','仅接受X账户、原帖、直接回复对象、正文、栏目和任务编号，不接受命令、凭据或submit');
  if(typeof input.accountId!=='string')fail('INVALID_INPUT','必须明确选择已登录账户');
  accountId(input.accountId);const scoped=xAccountConfig(config,input.accountId,db),account=l1Account(scoped,'x');
  if(typeof input.content!=='string'||input.content.length>100000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(input.content))fail('INVALID_INPUT','评论须为纯文字，不含控制字符');
@@ -26,7 +26,9 @@ export function normalizeComment(input,config,db){
  if(typeof input.requestId!=='string'||! /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,159}$/.test(input.requestId))fail('INVALID_INPUT','请提供稳定且唯一的requestId');
  const root=commentUrl(input.rootUrl),target=commentUrl(input.targetUrl);
  if(root.id===target.id&&root.handle!==target.handle)fail('INVALID_INPUT','同一statusId的原帖与回复对象作者不一致');
- return {platform:'x',accountId:input.accountId,account,root,target,content,requestId:input.requestId};
+ const deadline=input.submitBy;
+ if(deadline!==undefined&&(typeof deadline!=='string'||!Number.isFinite(Date.parse(deadline))||new Date(deadline).toISOString()!==deadline))fail('INVALID_INPUT','submitBy 须为 UTC ISO 时间');
+ return {platform:'x',accountId:input.accountId,account,root,target,content,requestId:input.requestId,...(deadline&&{submitBy:deadline})};
 }
 export function createCommentService({db,config,home,canUseAccount=()=>false,isExternalBusy=()=>false,execute,verify,secrets=[],clock=()=>new Date()}){
  db.exec(`CREATE TABLE IF NOT EXISTS comment_jobs(id TEXT PRIMARY KEY,semantic_key TEXT UNIQUE NOT NULL,state TEXT NOT NULL,record TEXT NOT NULL);
@@ -47,6 +49,7 @@ export function createCommentService({db,config,home,canUseAccount=()=>false,isE
  let pumping=false;
  const busy=()=>pumping||!!db.prepare("SELECT 1 FROM comment_jobs WHERE state='running'").get();
  const preflight=r=>{
+  if(r.submitBy&&clock().getTime()>Date.parse(r.submitBy))fail('COMMENT_EXPIRED','已超过本条评论的截止时间，未发送');
   const scoped=xAccountConfig(config,r.accountId,db);
   if(l1Account(scoped,'x').toLowerCase()!==r.account.toLowerCase())fail('ACCOUNT_MISMATCH','任务账户身份已变化，未执行');
   if(!canUseAccount(r.accountId))fail('ACCOUNT_LOGIN_REQUIRED','所选账户尚未确认登录或已失效，请先登录');
@@ -85,7 +88,7 @@ export function createCommentService({db,config,home,canUseAccount=()=>false,isE
     beforeSubmit:()=>{if(r.submissionIntentAt)fail('REPEAT_BLOCKED','同一任务只能提交一次');preflight(r);r.submissionIntentAt=at();r.mayHaveSent=true;r.progress='submitting';r.updatedAt=at();save(r);}
    });
    const url=checkedReceipt(r,receipt);markSent(r,receipt,url);r.finishedAt=at();
-  }catch(error){Object.assign(r,{state:!r.submissionIntentAt&&error.safeBeforeSubmit===true?'failed':'unknown',mayHaveSent:!!r.submissionIntentAt,code:error.code||'EXECUTION_UNCONFIRMED',error:clean(error),finishedAt:at(),updatedAt:at()});}
+  }catch(error){Object.assign(r,{state:error.safeBeforeSubmit===true&&(!r.submissionIntentAt||error.code==='COMMENT_EXPIRED')?'failed':'unknown',mayHaveSent:!!r.submissionIntentAt&&error.code!=='COMMENT_EXPIRED',code:error.code||'EXECUTION_UNCONFIRMED',error:clean(error),finishedAt:at(),updatedAt:at()});}
   finally{r.attempts=[...(r.attempts||[]),{startedAt:r.startedAt,finishedAt:at(),state:r.state,code:r.code||null,error:r.error||null,submissionIntentAt:r.submissionIntentAt||null,resumedBy:r.resumedBy||null}];try{save(r);}finally{pumping=false;}}
  }
  function enqueue(input,caller){

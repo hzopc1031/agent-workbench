@@ -131,7 +131,9 @@ export async function executeXComment(task,{folder,beforeSubmit,onStage=()=>{},o
   await until(async()=>{const v=await page.evaluate(commentComposer,...args,'read',target);return v?.ready;},'未读回完整评论正文或发送控件不可用');
   await identity();await page.screenshot(path.join(folder,'before.png'));
   await beforeSubmit();intent=true;onStage('submitting');
-  if(!await page.evaluate(commentComposer,...args,'submit',target))throw Error('提交前回复对象、身份或正文变化，结果未确认');
+  const submitted=await page.evaluate(commentComposer,...args,'submit',target,task.submitBy??null);
+  if(submitted==='expired')throw Object.assign(Error('已超过截止时间，未点击发送'),{code:'COMMENT_EXPIRED',safeBeforeSubmit:true});
+  if(!submitted)throw Error('提交前回复对象、身份或正文变化，结果未确认');
   await page.screenshot(path.join(folder,'submitted.png')).catch(()=>{});
   onStage('verifying');let candidate;
   for(let i=0;i<24&&!candidate;i++){

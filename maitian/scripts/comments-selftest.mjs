@@ -39,6 +39,9 @@ try{
  assert.throws(()=>service.enqueue(input('bad'),undefined));signed=false;assert.throws(()=>service.enqueue(input('loggedout'),actor),/登录/);signed=true;
  assert.throws(()=>service.enqueue({...input('no-column'),column:undefined},actor),{code:'COLUMN_REQUIRED'});
  assert.throws(()=>service.enqueue({...input('bad-column'),column:'任意自造栏目'},actor),/栏目/);
+ const past={...input('expired'),submitBy:'2000-01-01T00:00:00.000Z'};
+ assert.throws(()=>service.enqueue(past,actor),{code:'COMMENT_EXPIRED'});
+ assert.throws(()=>service.enqueue({...past,submitBy:'invalid'},actor),{code:'INVALID_INPUT'});
  const first=service.enqueue(input('one'),actor),same=service.enqueue(input('one'),other),alias=service.enqueue(input('two'),other);
  assert.equal(first.id,same.id);assert.equal(first.id,alias.id);assert.equal(alias.actor.runtime,'codex');assert.equal(alias.deduplicated,true);assert.equal(calls.length,0);
  assert.equal(first.columnId,'ai-tools');assert.equal(first.column,'AI工具分享');
