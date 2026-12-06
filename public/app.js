@@ -672,7 +672,7 @@ function openColumnLibraryDialog() {
     const rows = (model.columnLibrary ?? []).filter(col => groups[col.name] === accountGroup).map(col =>
       node('div', { class: 'column-library-row' },
         node('span', { class: 'column-library-name', title: col.description }, col.name),
-        button('重命名', () => renameColumn(col)),
+        button('编辑', () => editColumn(col)),
         button('删除', () => removeColumn(col), 'danger')));
     const name = input('column-name', { maxlength: 40, placeholder: '栏目名称' });
     const description = input('column-description', { maxlength: 500, placeholder: '说明（必填，给写稿 AI 看的定位）' });
@@ -684,17 +684,20 @@ function openColumnLibraryDialog() {
           call({ action: 'create', name: column, description: text }).catch(() => {});
         })));
   }
-  async function renameColumn(col) {
-    const draft = input('column-rename', { maxlength: 40, required: true });
-    draft.value = col.name;
-    openDialog('重命名栏目「' + col.name + '」', dialogForm('应用', [field('新名称', draft)], async form => {
-      const name = form.get('name').trim();
-      if (!name || name === col.name) { dialog.close(); openColumnLibraryDialog(); return; }
-      await call({ action: 'edit', id: col.id, revision: col.revision, name, description: col.description, previousName: col.name });
+  function editColumn(col) {
+    const name = input('name', { maxlength: 40, required: true });
+    name.value = col.name;
+    const description = node('textarea', { name: 'description', maxlength: 500, required: true });
+    description.value = col.description;
+    openDialog('编辑栏目「' + col.name + '」', dialogForm('保存', [field('名称', name), field('说明', description)], async form => {
+      const newName = form.get('name').trim(), newDesc = form.get('description').trim();
+      if (!newName || !newDesc) { notify('名称和说明都要填', true); return; }
+      if (newName === col.name && newDesc === col.description) { dialog.close(); openColumnLibraryDialog(); return; }
+      await call({ action: 'edit', id: col.id, revision: col.revision, name: newName, description: newDesc, previousName: col.name });
       dialog.close();
       openColumnLibraryDialog();
     }));
-    draft.focus();
+    name.focus();
   }
   function removeColumn(col) {
     openDialog('删除栏目「' + col.name + '」', dialogForm('删除', [
