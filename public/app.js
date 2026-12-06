@@ -2786,7 +2786,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         canvasAccount,
         dirtyBadge),
       workflow && runStatus,
-      node('div', { class: 'workflow-actions' }, workflow && runButton, workflow && button('运行记录', () => openWorkflowRunLog(workflow)),
+      node('div', { class: 'workflow-actions' }, workflow && button('运行记录', () => openWorkflowRunLog(workflow)),
         workflow && model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
         save, closeGraphBtn)),
     error, node('div', { class: 'graph-editor wf-studio-body' },
@@ -3509,7 +3509,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
   }
 
   let presetId, lastPresetInputs;
-  const startRule = node('button', { type: 'button', class: 'button secondary', onclick: async () => {
+  const startRule = node('button', { type: 'button', class: 'button secondary', hidden: true, onclick: async () => {
     if (startRule.disabled || (!canRunPreset && !ruleSelect.value)) return;
     startRule.disabled = true;
     try {
