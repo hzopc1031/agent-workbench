@@ -1,18 +1,40 @@
-// Platform-owned editorial columns. The submitting AI selects by the main reader benefit.
+// Platform-owned editorial columns, names unique per account group (ai/daily each
+// own a column space; the same name may exist under both). The submitting AI selects
+// by the main reader benefit.
 import {normalizePrepAgent} from './prep-agent.mjs';
 import {randomUUID} from 'node:crypto';
 export const prepColumns=Object.freeze([
-  Object.freeze({id:'ai-news',name:'AI热点新闻',description:'报道AI新消息、模型或产品更新、人物与公司动向及影响；主要回答发生了什么、为什么值得关注。',revision:1}),
-  Object.freeze({id:'ai-practice',name:'AI实战详解',description:'深入讲解完整操作步骤、实践案例、工作流、排错过程和方法取舍；主要回答具体怎样做、怎样验证。',revision:1}),
-  Object.freeze({id:'ai-tools',name:'AI工具分享',description:'分享GitHub项目、Skill、AI工具和插件，介绍用途、能力、适用场景与限制；重点帮助发现和选择工具，完整教程归AI实战详解。',revision:1}),
+  Object.freeze({id:'ai-news',name:'AI热点新闻',account_group:'ai',description:'报道AI新消息、模型或产品更新、人物与公司动向及影响；主要回答发生了什么、为什么值得关注。',revision:1}),
+  Object.freeze({id:'ai-practice',name:'AI实战详解',account_group:'ai',description:'深入讲解完整操作步骤、实践案例、工作流、排错过程和方法取舍；主要回答具体怎样做、怎样验证。',revision:1}),
+  Object.freeze({id:'ai-tools',name:'AI工具分享',account_group:'ai',description:'分享GitHub项目、Skill、AI工具和插件，介绍用途、能力、适用场景与限制；重点帮助发现和选择工具，完整教程归AI实战详解。',revision:1}),
 ]);
 const invalid=message=>Object.assign(Error(message),{code:'INVALID_INPUT'});
 export function initPrepColumns(db) {
   const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publish_columns'").get();
-  if(exists)return;
+  if(!exists){
+    db.exec('BEGIN IMMEDIATE');
+    try{db.exec('CREATE TABLE publish_columns(id TEXT PRIMARY KEY,account_group TEXT NOT NULL,name TEXT NOT NULL,record TEXT NOT NULL,UNIQUE(account_group,name))');
+      for(const c of prepColumns)db.prepare('INSERT INTO publish_columns VALUES (?,?,?,?)').run(c.id,c.account_group,c.name,JSON.stringify(c));
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e;}
+    return;
+  }
+  // 名称从全库唯一改为按账户类型唯一：补 account_group 列并重建表，旧记录按工作台归属映射。
+  const perType=db.prepare("PRAGMA table_info(publish_columns)").all().some(c=>c.name==='account_group');
+  if(perType)return;
   db.exec('BEGIN IMMEDIATE');
-  try{db.exec('CREATE TABLE publish_columns(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,record TEXT NOT NULL)');
-    for(const c of prepColumns)db.prepare('INSERT INTO publish_columns VALUES (?,?,?)').run(c.id,c.name,JSON.stringify(c));
+  try{
+    const groupOf=name=>{const kv=db.prepare("SELECT value FROM studio_settings WHERE key='column_group/"+name.replaceAll("'","''")+"'").get();return kv?.value??'ai';};
+    const rows=db.prepare('SELECT id,name,record FROM publish_columns').all().map(r=>{
+      const record=JSON.parse(r.record),group=record.account_group??groupOf(r.name);
+      record.account_group=group;
+      return {id:r.id,group,name:r.name,record:JSON.stringify(record)};
+    });
+    db.exec('ALTER TABLE publish_columns RENAME TO publish_columns_legacy');
+    db.exec('CREATE TABLE publish_columns(id TEXT PRIMARY KEY,account_group TEXT NOT NULL,name TEXT NOT NULL,record TEXT NOT NULL,UNIQUE(account_group,name))');
+    const insert=db.prepare('INSERT INTO publish_columns VALUES (?,?,?,?)');
+    for(const r of rows)insert.run(r.id,r.group,r.name,r.record);
+    db.exec('DROP TABLE publish_columns_legacy');
     db.exec('COMMIT');
   }catch(e){db.exec('ROLLBACK');throw e;}
 }
@@ -30,7 +52,7 @@ function columnInput(input){
   if(typeof input.description!=='string'||!input.description.trim()||input.description.trim().length>500||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(input.description))throw invalid('请填写1–500字栏目说明，供AI选择');
   return {name:input.name.trim(),description:input.description.trim()};
 }
-export function managePrepColumn(db,{type,id,input,revision,actor}) {
+export function managePrepColumn(db,{type,id,input,revision,actor},accountGroup='ai') {
   const fields=columnInput(input),who=actor===undefined?null:normalizePrepAgent(actor),at=new Date().toISOString();
   if(!['create','edit'].includes(type))throw invalid('栏目操作只支持新建和编辑');
   db.exec('BEGIN IMMEDIATE');
@@ -38,10 +60,13 @@ export function managePrepColumn(db,{type,id,input,revision,actor}) {
     const columns=readPrepColumns(db),old=type==='edit'?columns.find(c=>c.id===id):null;
     if(type==='edit'&&!old)throw Object.assign(Error('栏目不存在'),{code:'NOT_FOUND'});
     if(old&&old.revision!==revision)throw Object.assign(Error('栏目已被其他操作修改，请刷新后重试'),{code:'CONFLICT'});
-    if(columns.some(c=>c.name===fields.name&&c.id!==old?.id))throw Object.assign(Error('该栏目名称已存在'),{code:'CONFLICT'});
-    const column={...(old??{id:randomUUID(),createdAt:at}),...fields,revision:(old?.revision??0)+1,updatedAt:at,operations:[...(old?.operations??[]),{kind:type,actor:who,origin:who?'agent':'page',at,before:old?{name:old.name,description:old.description}:null}]};
+    // 同名只在本账户类型内冲突；另一类型有同名栏目互不影响。
+    if(columns.some(c=>c.name===fields.name&&c.account_group===accountGroup&&c.id!==old?.id))throw Object.assign(Error('本账户类型已有同名栏目'),{code:'CONFLICT'});
+    const column={...(old??{id:randomUUID(),createdAt:at,account_group:accountGroup}),...fields,account_group:old?.account_group??accountGroup,revision:(old?.revision??0)+1,updatedAt:at,operations:[...(old?.operations??[]),{kind:type,actor:who,origin:who?'agent':'page',at,before:old?{name:old.name,description:old.description}:null}]};
     let updatedRecords=0;
-    if(old&&old.name!==column.name)for(const table of ['publish_posts','publish_preparations'])for(const row of db.prepare(`SELECT record FROM ${table}`).all()){
+    // 另一类型存在同名栏目时，历史稿无法按名字区分归属，改名不回填历史稿。
+    const nameShared=columns.some(c=>c.name===old?.name&&c.account_group!==column.account_group);
+    if(old&&old.name!==column.name&&!nameShared)for(const table of ['publish_posts','publish_preparations'])for(const row of db.prepare(`SELECT record FROM ${table}`).all()){
       const r=JSON.parse(row.record),previous=table==='publish_posts'?r.column:r.column??r.source?.column;
       if(previous!==old.name)continue;
       r.column=column.name;if(table==='publish_preparations'&&r.source)r.source={...r.source,column:column.name};
@@ -49,8 +74,8 @@ export function managePrepColumn(db,{type,id,input,revision,actor}) {
       if(table==='publish_posts')r.revision=(r.revision??0)+1;
       db.prepare(`UPDATE ${table} SET record=? WHERE id=?`).run(JSON.stringify(r),r.id);updatedRecords++;
     }
-    if(old)db.prepare('UPDATE publish_columns SET name=?,record=? WHERE id=?').run(column.name,JSON.stringify(column),column.id);
-    else db.prepare('INSERT INTO publish_columns VALUES (?,?,?)').run(column.id,column.name,JSON.stringify(column));
+    if(old)db.prepare('UPDATE publish_columns SET account_group=?,name=?,record=? WHERE id=?').run(column.account_group,column.name,JSON.stringify(column),column.id);
+    else db.prepare('INSERT INTO publish_columns VALUES (?,?,?,?)').run(column.id,column.account_group,column.name,JSON.stringify(column));
     db.exec('COMMIT');return {ok:true,column,updatedRecords};
   }catch(e){db.exec('ROLLBACK');throw e;}
 }

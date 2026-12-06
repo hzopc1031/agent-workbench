@@ -424,7 +424,7 @@ export async function handle(req, res, { agentRoute } = {}) {
       let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>16384)return send(res,413,{error:'请求过大'});}
       const a=JSON.parse(body);if(!a||Object.keys(a).some(k=>!['type','id','input','revision','actor'].includes(k)))throw Object.assign(Error('栏目管理字段不对'),{code:'INVALID_INPUT'});
       if(actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'当前有操作运行，请稍后再管理栏目'});
-      return send(res,200,managePrepColumn(db,a));
+      return send(res,200,managePrepColumn(db,a,req.headers['x-account-group']==='daily'?'daily':'ai'));
     }catch(e){return send(res,e.code==='CONFLICT'?409:e.code==='NOT_FOUND'?404:400,{code:e.code??'INVALID_INPUT',error:redactL1(e.message,[W.key,W.widgetToken])});}
   }
   if (u.pathname === '/api/prep/ai-prompt' && req.method === 'GET') {

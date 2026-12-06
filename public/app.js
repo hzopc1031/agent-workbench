@@ -647,11 +647,10 @@ function agentSkillPicker(agent, onEdit) {
     read: () => changed ? [...selected] : agent?.execution?.skills };
 }
 
-// 分类下拉：选项来自麦田栏目清单，只显示当前账户类型的栏目；
+// 分类下拉：选项来自麦田栏目清单，只显示当前账户类型的栏目（栏目自带归属）；
 // bot 已存但清单里没有的旧值也保留显示。
 function categoryOptions(current) {
-  const groups = studioData().columnGroups ?? {};
-  const names = [...new Set([...(model.columnLibrary ?? []).filter(col => groups[col.name] === accountGroup).map(col => col.name),
+  const names = [...new Set([...(model.columnLibrary ?? []).filter(col => col.account_group === accountGroup).map(col => col.name),
     ...(current ? [current] : [])])];
   return [['', '未分类'], ...names.map(name => [name, name])];
 }
@@ -668,8 +667,7 @@ function openColumnLibraryDialog() {
     draw();
   }
   function draw() {
-    const groups = studioData().columnGroups ?? {};
-    const rows = (model.columnLibrary ?? []).filter(col => groups[col.name] === accountGroup).map(col =>
+    const rows = (model.columnLibrary ?? []).filter(col => col.account_group === accountGroup).map(col =>
       node('div', { class: 'column-library-row' },
         node('span', { class: 'column-library-name', title: col.description }, col.name),
         button('编辑', () => editColumn(col)),

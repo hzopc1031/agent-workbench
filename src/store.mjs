@@ -885,7 +885,7 @@ export function openStore(file, { readOnly = false } = {}) {
       const row = q('SELECT record FROM publish_columns WHERE name=?').get(name);
       if (!row) return null;
       const record = JSON.parse(row.record);
-      return { id: record.id, revision: record.revision, group: studioSetting('column_group/' + name) ?? '' };
+      return { id: record.id, revision: record.revision, group: record.account_group ?? studioSetting('column_group/' + name) ?? '' };
     },
     setColumnGroup: (name, group) => group ? setStudioSetting('column_group/' + name, group)
       : q('DELETE FROM studio_settings WHERE key=?').run('column_group/' + name),
@@ -996,8 +996,7 @@ export function openStore(file, { readOnly = false } = {}) {
     importAgentPresets,
     saveStudioWorkflow: input => tx(() => writeStudioWorkflow(input)),
     studio: group => ({ canRunAgents: true, agents: studioAgents(group), workflows: q(`SELECT w.*,p.pinned_at FROM studio_workflows w
-      LEFT JOIN studio_pins p ON p.workflow_id=w.id ORDER BY w.name`).all().map(withAgentRefs).filter(flow => !group || flow.account_group === group),
-      columnGroups: Object.fromEntries(q("SELECT key,value FROM studio_settings WHERE key LIKE 'column_group/%'").all().map(row => [row.key.slice('column_group/'.length), row.value])) }),
+      LEFT JOIN studio_pins p ON p.workflow_id=w.id ORDER BY w.name`).all().map(withAgentRefs).filter(flow => !group || flow.account_group === group) }),
     accountGroups: () => { const value = accountGroupList(); return Array.isArray(value) ? value : []; },
     dispatchHistory: () => q('SELECT id FROM dispatches ORDER BY created_at DESC,rowid DESC LIMIT 25').all().map(r => readDispatch(r.id))
   };

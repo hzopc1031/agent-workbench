@@ -648,14 +648,13 @@ export async function application({
           return send(res, 200, { ok: true, deleted: name });
         }
         const name = value(input, 'name', 40), description = value(input, 'description', 500, true);
-        // 重名检查是全库的，而弹窗只显示当前类型的栏目：撞名时直接说清属于哪个类型。
+        // 同名只在本账户类型内冲突；栏目归属跟着发起请求的账户类型走，没有「两边」。
         const owner = store.publishColumnOwner(name);
-        if (owner && !(action === 'edit' && input.id === owner.id))
-          throw failure(409, '「' + name + '」已经是' + ({ ai: 'AI类', daily: '日常类' }[owner.group] ?? '其他账户类型') +
-            '的栏目，切到该账户类型可管理，或换个名字');
+        if (owner && owner.group === group && !(action === 'edit' && input.id === owner.id))
+          throw failure(409, '「' + name + '」当前账户类型已有同名栏目，换个名字');
         const maitianOrigin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
         const response = await fetch(maitianOrigin + '/api/prep/columns', { method: 'POST', headers: {
-          Origin: origin, 'Content-Type': 'application/json' },
+          Origin: origin, 'Content-Type': 'application/json', 'X-Account-Group': group },
           body: JSON.stringify({ type: action, id: input.id, revision: input.revision, input: { name, description } }) });
         const made = await response.json();
         if (!response.ok || made.ok === false) throw failure(response.status === 409 ? 409 : 400, made.error ?? '麦田拒绝了这次栏目修改');
