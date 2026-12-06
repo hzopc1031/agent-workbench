@@ -107,7 +107,7 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
     }
     let post = await get(), x = edition(post);
     // 微信通知和其他栏目流程同一个格式：「任务 · 栏目」、标题、草稿箱链接。
-    const reviewText = () => xDraftReviewNotice(postId, { content: manuscript }, post.column, placement?.name).reviewText;
+    const reviewText = async () => (await xDraftReviewNotice(postId, { content: manuscript }, post.column, placement?.name)).reviewText;
     if (!x.preparationId) {
       if (originalPostId) throw Error('麦田原稿尚无可核对的准备记录');
       const checked = await send({ type: 'check', id: postId, platform: 'x', actor });
@@ -139,7 +139,7 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
       receipt = { postId, preparationId, state: x.state };
       if (x.state === 'draft_saved' && x.record.evidence?.savedAsDraft === true && x.record.evidence?.submitted === false) {
         return { text: '已存入 @' + handle + ' 的 X 草稿箱。\n' + post.master.title + '\n麦田栏目：' + post.column + '\n麦田稿件：' + postId,
-          fields: { ...receipt, reviewText: reviewText() } };
+          fields: { ...receipt, reviewText: await reviewText() } };
       }
       if (x.state === 'unknown') {
         const operations = x.record.operations ?? [];
@@ -151,7 +151,7 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
             return { text: '已在 @' + handle + ' 的 X 草稿箱重开原稿，全文和附件核对一致。\n' + post.master.title
               + '\n麦田栏目：' + post.column + '\n麦田稿件：' + postId + '\n麦田原回执：待核验。',
               fields: { ...receipt, state: 'draft_saved', maitianState: x.state, verifiedAt: proof.checkedAt,
-                reviewText: reviewText() } };
+                reviewText: await reviewText() } };
           } catch (error) {
             throw Error('麦田已接稿，X 草稿待核验。' + (error.code === 'ERR_MODULE_NOT_FOUND'
               ? '本机未找到麦田的草稿核验组件。' : error.message));

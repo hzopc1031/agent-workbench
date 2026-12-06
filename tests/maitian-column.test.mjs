@@ -67,7 +67,7 @@ test('交稿 HTTP 超时后只读回同一稿件的回执', async t => {
   assert.equal(result.fields.state, 'published');
   assert.deepEqual(f.writes.map(call => call.type), ['create', 'check', 'fill']);
 });
-test('核验入箱后发送 X 草稿箱与来源原帖回复，按稿件编号去重',async t=>{
+test('核验入箱后发送 X 草稿箱与来源原帖短链、预填回复短链，按稿件编号去重',async t=>{
   const id='0a672973-8ab6-4e4d-9ab4-ef5ff985cdb7';
   const f=setup(t,'draft',id);
   const site='https://review.example.test:80';
@@ -76,14 +76,19 @@ test('核验入箱后发送 X 草稿箱与来源原帖回复，按稿件编号�
   const reply='原帖中的对照实验很有意思。';
   f.opts.inputs.submission.sourceUrls.push(sourceUrl);
   f.opts.inputs.submission.sourceReply={url:sourceUrl,conversationId:'2030771823151853938',draft:reply};
-  const result=await deliverColumn(f.opts);
+  const made=[];
+  const short=async url=>{ made.push(url); return 'https://is.gd/s'+made.length; };
+  const result=await deliverColumn({...f.opts,short});
   assert.equal(result.fields.state,'awaiting-user-review');
   assert.equal(result.fields.reviewKey,'x-draft:'+id);
-  const [taskLine, titleLine, draftsUrl, replyLine] = result.fields.reviewText.split('\n');
+  const [taskLine, titleLine, draftsUrl, postLine, replyLine] = result.fields.reviewText.split('\n');
   assert.equal(taskLine, '专栏');
   assert.match(titleLine, /^原稿/);
   assert.equal(draftsUrl, 'https://x.com/compose/post/unsent/drafts');
-  const intent = new URL(replyLine.replace(/^回复来源原帖 /, ''));
+  assert.equal(postLine, '原帖 https://is.gd/s1');
+  assert.equal(replyLine, '回复 https://is.gd/s2');
+  assert.equal(made[0], sourceUrl);
+  const intent = new URL(made[1]);
   assert.equal(intent.origin + intent.pathname, 'https://x.com/intent/tweet');
   assert.equal(intent.searchParams.get('in_reply_to'),'2030771823151853938');
   assert.equal(intent.searchParams.get('text'),reply);

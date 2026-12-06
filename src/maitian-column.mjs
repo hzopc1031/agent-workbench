@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync, statS
 import { setTimeout as delay } from 'node:timers/promises';
 import { readMaitianXDraft, verifyMaitianXDraftRetained } from './maitian-draft-reader.mjs';
 import { readMaitianPublicPost } from './maitian-public-reader.mjs';
-import { xDraftsUrl, xDraftReviewNotice } from './x-links.mjs';
+import { xDraftsUrl, xDraftReviewNotice, shortXLink } from './x-links.mjs';
 
 const policyFile = fileURLToPath(new URL('../.local/maitian-columns.json', import.meta.url));
 const origin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
@@ -48,7 +48,7 @@ export function deliveryFolder(policy, at, now = Date.now) {
 // Only the native scheduler supplies placement.schedule. None of the publishing
 // authority (account, mode, time, destination directory) comes from model output.
 export async function deliverColumn({ inputs, placement, runId, policies, request = api, readDraft = readMaitianXDraft,
-  verifyRetention = verifyMaitianXDraftRetained, readPublic = readMaitianPublicPost, now = Date.now, pause = delay }) {
+  verifyRetention = verifyMaitianXDraftRetained, readPublic = readMaitianPublicPost, now = Date.now, pause = delay, short = shortXLink }) {
   const { submission: s, decision } = inputs ?? {};
   // 是否值得发由工作流自己决定。这里只挡明确否定的结果（核稿判 nothing/blocked）；
   // 没有 decision 字段或 approved 都放行，避免为了过这道字段再补一个假节点。
@@ -197,7 +197,7 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
         }
       }
       const state = draft ? 'awaiting-user-review' : 'published';
-      const { reviewUrl, replyUrl, ...notice } = draft && p.reviewOrigin ? xDraftReviewNotice(id,saved.submission,p.column,placement?.name) : noNotice;
+      const { reviewUrl, replyUrl, ...notice } = draft && p.reviewOrigin ? await xDraftReviewNotice(id,saved.submission,p.column,placement?.name,short) : noNotice;
       saved.stage = state; saved.evidence = readback ?? e; saved.maitianState = x.state;
       if (reviewUrl) saved.reviewUrl = reviewUrl;
       if (replyUrl) saved.replyUrl = replyUrl;

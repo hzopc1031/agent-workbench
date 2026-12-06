@@ -35,12 +35,13 @@ export function xSourceReplyUrl(submission) {
   return xReplyUrl(postId, draft);
 }
 
-export function xDraftReviewNotice(id, submission, name, task) {
+export async function xDraftReviewNotice(id, submission, name, task, short = shortXLink) {
   const replyUrl = xSourceReplyUrl(submission);
   const firstLine = submission.content.trim().split(/\r?\n/, 1)[0];
   const excerpt = [...firstLine];
   const locator = excerpt.slice(0, 36).join('') + (excerpt.length > 36 ? '…' : '');
   const lines = [[task, name].filter(Boolean).join(' · ') || 'X 草稿', locator, xDraftsUrl];
-  if (replyUrl) lines.push('回复来源原帖 ' + replyUrl);
+  // 有回复来源原帖时，原帖和预填回复都发短链。
+  if (replyUrl) lines.push('原帖 ' + await short(submission.sourceReply.url), '回复 ' + await short(replyUrl));
   return { reviewUrl: xDraftsUrl, replyUrl, reviewText: lines.join('\n'), reviewKey: 'x-draft:' + id };
 }
