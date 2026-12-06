@@ -187,7 +187,11 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       // A tested research node rewrites on the record of its last full round instead of researching again.
       const inputs = replay?.material ? [{ input: 'research', node: '上一轮的研究记录和已交稿', nodeId: node.id, field: 'value', value: replay.material }]
         : upstreamInputs(graph, node, upstream, requiredInputs);
-      const outputs = outputFieldSpecs(graph, node, agents);
+      // 节点声明、且被下游连线用到的输出也要交给模型并核验：下游是 Agent 节点时没有工具契约可查，
+      // 否则模型自创字段名、下游按声明的名字取不到。
+      const bound = outputFieldSpecs(graph, node, agents);
+      const wired = new Set(graph.edges.filter(edge => edge.from === node.id).flatMap(edge => (edge.bindings ?? []).map(binding => binding.output)));
+      const outputs = [...bound, ...profile.outputs.filter(name => typeof name === 'string' && wired.has(name) && !bound.some(field => field.name === name)).map(name => ({ name }))];
       let history;
       // 研究与写稿分开的流程另有 write 节点：研究节点只读取 X 历史、只交研究字段（docs/WORKFLOW-WRITING.md）。
       const drafting = node.researchDraft && !graph.nodes.some(item => item.id === 'write' && item.id !== node.id);
