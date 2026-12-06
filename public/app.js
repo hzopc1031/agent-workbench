@@ -1114,8 +1114,7 @@ function openEggBot(draft = '', replyTo) {
     node('div', { class: 'row-label egg-chat-head' },
       node('div', { class: 'egg-chat-title' },
         node('h3', {}, consult ? '对话记录' : '创建对话'),
-        badge('生成 CLI · ' + label + (eggModel ? ' · ' + eggModel : ''), 'dim')),
-      older), stage, form),
+        badge('生成 CLI · ' + label + (eggModel ? ' · ' + eggModel : ''), 'dim'))), stage, older, form),
     () => [egg && studioPinControl('agent', egg), eggSettingsForm(() => openEggBot(prompt.value, replyTo))]);
   void refresh();
 }
