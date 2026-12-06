@@ -72,8 +72,32 @@ export async function queryDedicatedXBrowserOwner(expectedProfile,browserPort=93
   return owner;
 }
 
+async function portIdle(port) {
+  const { Socket } = await import('node:net');
+  return new Promise(resolve => {
+    const socket = new Socket();
+    const done = value => { socket.destroy(); resolve(value); };
+    socket.setTimeout(1500);
+    socket.once('error', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.connect(port, '127.0.0.1', () => done(false));
+  });
+}
+
 export async function connectDedicatedBrowser(expectedProfile,browserPort=9336) {
-  const owner = await queryDedicatedXBrowserOwner(expectedProfile,browserPort);
+  let owner;
+  try {
+    owner = await queryDedicatedXBrowserOwner(expectedProfile,browserPort);
+  } catch (error) {
+    // 电脑重启或专用窗口被关后端口无监听：按登记路由拉起常驻共享 Chrome 再核对，
+    // 否则所有只连接不启动的流程（X 历史、草稿核验、投递）都会报「进程归属检查未通过」。
+    if (!await portIdle(browserPort)) throw error;
+    const route = matchesSharedXRoute(expectedProfile,browserPort);
+    if (!route) throw error;
+    const driver = await (await import('./x-shared-browser.mjs')).sharedXDriver();
+    await driver.launch({ port: browserPort, profile: expectedProfile, proxy: route.proxy, startUrl: 'about:blank' });
+    owner = await queryDedicatedXBrowserOwner(expectedProfile,browserPort);
+  }
   const response = await fetch(`http://127.0.0.1:${browserPort}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('X 专用 Chrome 调试入口不可用');
   const version = await response.json();

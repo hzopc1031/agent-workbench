@@ -17,7 +17,7 @@ export async function withLaunchedXBrowser(route,fn,{driver,connect,wait=delay,o
  const marker=path.join(os.tmpdir(),'maitian-x-startup-'+randomUUID()+'.html');
  fs.writeFileSync(marker,'<!doctype html><meta charset="utf-8">',{flag:'wx'});
  const startUrl=pathToFileURL(marker).href;
- let browser,startup;
+ let browser;
  try{
   const started=await driver.launch({port:route.port,profile:route.profile,proxy:route.proxy,startUrl});
   const owner=await driver.verifyBrowserProfile(route.port,route.profile);
@@ -25,32 +25,12 @@ export async function withLaunchedXBrowser(route,fn,{driver,connect,wait=delay,o
   connect||=(await import('./x-draft-editor.mjs')).connectDedicatedBrowser;
   browser=await connect(route.profile,route.port);
   if(browser.pid!==started.pid)throw Error('X共享浏览器连接身份变化');
-  if(started.reused===false){
-   for(let i=0;i<12;i++){
-    const matches=(await browser.send('Target.getTargets')).targetInfos.filter(target=>target.type==='page'&&target.url===startUrl);
-    if(matches.length===1){startup=matches[0].targetId;break;}
-    if(matches.length>1)break;
-    await wait(200);
-   }
-  }
-  return await fn(browser,startup);
+  return await fn(browser);
  }finally{
-  try{
-   if(startup){
-    let closed=false,error;
-    try{await closeOwnedXTarget(browser,startup,{wait});closed=true;}catch(failure){
-     // Chrome can exit when the last window closes, ending the CDP connection.
-     error=failure.message;
-     const current=await driver.verifyBrowserProfile(route.port,route.profile,{allowAbsent:true}).catch(()=>null);
-     closed=current?.listening===false;
-    }
-    onCleanup({kind:'startup',targetId:startup,closed,...(closed?{}:{error})});
-    if(!closed)console.warn('X 本次启动页清理未确认：'+error);
-   }
-  }finally{
-   browser?.close();
-   try{fs.unlinkSync(marker);}catch(error){console.warn('X 任务临时页文件清理失败：'+error.code);}
-  }
+  // 启动页留给全新启动的 Chrome 常驻：关掉最后一个页面浏览器会退出，
+  // 之后只连接不启动的流程（X 历史、草稿、投递）都会失败；复用场景本来就不碰别人的窗口。
+  browser?.close();
+  try{fs.unlinkSync(marker);}catch(error){console.warn('X 任务临时页文件清理失败：'+error.code);}
  }
 }
 
