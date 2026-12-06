@@ -225,6 +225,16 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         onInvocation: actual => record(node, 'running', { invocation: actual }) });
       const reply = typeof value === 'string' ? { text: value } : value;
       if (!reply?.text?.trim()) throw Error('Agent 未交付本轮产物');
+      if (history && node.researchDraft && !reply.failed && !reply.stop) {
+        const s=reply.fields?.submission;
+        if (!s || s.reviewOnly!==true || s.format!=='post' || !Array.isArray(s.images) || s.images.length ||
+            !Array.isArray(s.titleCandidates) || s.titleCandidates.length!==3 || new Set(s.titleCandidates).size!==3 ||
+            !s.titleCandidates.every(t=>typeof t==='string' && t.trim()) || s.titleCandidates[0]!==s.title ||
+            typeof s.content!=='string' || s.content.trimStart().split(/\r?\n/)[0].trim()!==s.title.trim() ||
+            typeof s.author!=='string' || !s.author.trim() || !Array.isArray(s.sourceUrls) || !s.sourceUrls.some(url=>typeof url==='string' && /^https?:\/\//.test(url) && s.content.includes(url)))
+          throw Error('研究写稿节点未返回完整的 X 草稿及来源');
+        reply.value={submission:s,sourceBrief:reply.value ?? reply.text,xHistory:history};
+      }
       const required = outputs.map(item => item?.name ?? item);
       const missing = reply.stop ? [] : required.filter(key => !Object.hasOwn(reply.fields ?? {}, key) || reply.fields[key] == null);
       const output = (missing.length && !reply.failed ? '缺少必填输出：' + missing.join('、') + '\n' : '') + safeText(reply.text);

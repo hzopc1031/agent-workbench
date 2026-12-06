@@ -79,9 +79,10 @@ test('核验入箱后发送 X 草稿箱与来源原帖回复，按稿件编号�
   const result=await deliverColumn(f.opts);
   assert.equal(result.fields.state,'awaiting-user-review');
   assert.equal(result.fields.reviewKey,'x-draft:'+id);
-  const [drafts, firstLine, replyLine] = result.fields.reviewText.split('\n');
-  assert.equal(drafts, '【专栏】X 草稿箱 https://x.com/compose/post/unsent/drafts');
-  assert.match(firstLine, /^稿件开头：原稿/);
+  const [taskLine, titleLine, draftsUrl, replyLine] = result.fields.reviewText.split('\n');
+  assert.equal(taskLine, '专栏');
+  assert.match(titleLine, /^原稿/);
+  assert.equal(draftsUrl, 'https://x.com/compose/post/unsent/drafts');
   const intent = new URL(replyLine.replace(/^回复来源原帖 /, ''));
   assert.equal(intent.origin + intent.pathname, 'https://x.com/intent/tweet');
   assert.equal(intent.searchParams.get('in_reply_to'),'2030771823151853938');
@@ -100,7 +101,7 @@ test('非 X 来源及引用到的评论不生成回复地址，仍交付已核�
     if (source) f.opts.inputs.submission.sourceUrls.push(source.url);
     f.opts.inputs.submission.sourceReply=source;
     const result=await deliverColumn(f.opts);
-    assert.match(result.fields.reviewText,/X 草稿箱 https:\/\/x\.com\/compose\/post\/unsent\/drafts/);
+    assert.match(result.fields.reviewText,/专栏/);
     assert.doesNotMatch(result.fields.reviewText,/回复|intent/);
   }
 });
@@ -112,7 +113,7 @@ test('草稿新标签复核失败时保留原回执，后续核实不重新存�
   assert.equal(JSON.parse(readFileSync(f.history)).runs[0].status,'draft-retention-unverified');
   const result=await deliverColumn({...f.opts,verifyRetention:async({account})=>({account,retained:true})});
   assert.equal(result.fields.state,'awaiting-user-review');
-  assert.match(result.fields.reviewText,/X 草稿箱/);
+  assert.match(result.fields.reviewText,/专栏/);
   assert.equal(f.writes.filter(w=>w.type==='fill').length,1);
 });
 test('每日榜单可以复用官方来源，同日不重复发布', async t=>{

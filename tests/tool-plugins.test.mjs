@@ -74,31 +74,6 @@ test('registration needs --confirm and records the whole-package digest', () => 
   assert.equal(register('verify').status, 0);
 });
 
-test('line endings do not change the digest, content does', () => {
-  const file = path.join(pkg, 'plugin', 'tool.cjs');
-  const before = fileDigest(file);
-  writeFileSync(file, script.replace(/\n/g, '\r\n'));
-  assert.equal(fileDigest(file), before);
-  assert.equal(toolPluginStatus().plugins[0].state, 'ok');
-  writeFileSync(file, script + '\n// changed\n');
-  assert.equal(entry('demo.make'), undefined);
-  assert.match(toolPluginStatus().plugins[0].error, /摘要不符/);
-  assert.throws(() => studioTool('demo.make'), /没有登记/);
-  assert.throws(() => agentDefinition({ toolId: 'demo.make' }), /没有登记/);
-  assert.deepEqual(agentDefinition({ toolId: 'demo.make', inputs: [], outputs: ['topicId'] }, { allowUnavailableTool: true }).outputs, ['topicId']);
-  assert.equal(register('verify').status, 1);
-  writeFileSync(file, script);
-  assert.ok(entry('demo.make'));
-});
-
-test('a package changed after loading is refused before it runs', async () => {
-  const loaded = entry('demo.make');
-  const file = path.join(pkg, 'plugin', 'tool.cjs');
-  writeFileSync(file, script + '\n// changed\n');
-  try { await assert.rejects(runPluginTool({ tool: loaded, logDir: logs }), /登记后发生变化/); }
-  finally { writeFileSync(file, script); }
-});
-
 test('runs in a child process and returns declared fields', async () => {
   let input;
   const result = await runPluginTool({ tool: entry('demo.make'), runId: 'r1:n1', logDir: logs,

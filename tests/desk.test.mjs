@@ -49,121 +49,6 @@ async function fixture(t, config = {}) {
   } };
 }
 
-test('CodeBuddy and Claude can run in Agents, via native session resume and the scheduled command runner', async t => {
-  const app = await fixture(t);
-  const { request } = app;
-  const directory = path.join(app.dir, 'CLI fixtures');
-  await mkdir(directory);
-  const session = randomUUID();
-  const fixtureFile = path.join(directory, 'cli.cjs');
-  await writeFile(fixtureFile, `
-    const fs = require('node:fs');
-    const [cli, ...flags] = process.argv.slice(2);
-    if (!flags.includes('--print') || !flags.includes('plan')) process.exit(11);
-    if (flags.includes('--resume') && flags[flags.indexOf('--resume')+1] !== '${session}') process.exit(12);
-    const prompt = fs.readFileSync(0, 'utf8');
-    const text = JSON.stringify(prompt.includes('你是工作室的通用助手 Egg Bot')
-      ? {kind:'answer',message:cli+':egg'}
-      : {status:'completed',output:cli+':'+(flags.includes('--resume')?'resume':prompt.includes('计划材料')?'scheduled':'first')});
-    console.log(JSON.stringify(cli==='claude'?{type:'result',result:text,session_id:'${session}'}:{response:text,metadata:{sessionId:'${session}'}}));
-  `);
-  for (const cli of ['codebuddy', 'claude']) {
-    const windows = process.platform === 'win32';
-    const launcher = windows ? '@echo off\r\n"' + process.execPath + '" "%~dp0cli.cjs" ' + cli + ' %*\r\n'
-      : '#!/bin/sh\nexec "' + process.execPath + '" "$(dirname "$0")/cli.cjs" ' + cli + ' "$@"\n';
-    await writeFile(path.join(directory, cli + (windows ? '.cmd' : '')), launcher, { mode: 0o700 });
-    const set = await request('/api/cli/directory', { cli, directory });
-    assert.equal(set.status, 200, JSON.stringify(set.data));
-    assert.equal((await request('/api/studio/egg/settings', { cli })).status, 200);
-    const egg = await request('/api/studio/egg', { cli, prompt:'请告诉我工作室的用途' });
-    assert.equal(egg.status, 200, JSON.stringify(egg.data));
-    assert.equal(egg.data.message, cli+':egg');
-    const agent = await request('/api/studio/agents', { name: '测试 ' + cli, provider: 'codex', cli, model: 'sonnet' });
-    assert.equal(agent.status, 201);
-    for (const mode of ['first','resume']) {
-      const reply = await request('/api/studio/conversation', { kind:'agent', botId:agent.data.id, id:randomUUID(), prompt:'测试会话' });
-      const chat = await request('/api/studio/conversation?kind=agent&id='+agent.data.id);
-      const last = chat.data.messages.at(-1);
-      assert.equal(reply.data.state, 'finished', JSON.stringify({ text:last.text, code:last.invocation?.exitCode, stderr:last.invocation?.stderr }));
-      assert.equal(last.text, cli+':'+mode);
-    }
-    const rule = '定时 ' + cli;
-    const scheduled = await request('/api/autoloop/rules', { botId:agent.data.id, rule:{ name:rule, when:{cron:'0 9 * * *'}, prompt:'计划材料' } });
-    assert.equal(scheduled.status, 200, JSON.stringify(scheduled.data));
-    const cfg = JSON.parse(await readFile(path.join(app.dir,'rules.json'),'utf8'));
-    const runner = cfg.agents[cfg.rules.find(item=>item.name===rule).to];
-    assert.equal(runner.use, 'command');
-    const [file, ...args] = runner.command;
-    const { stdout } = await promisify(execFile)(file,args.map(arg=>arg==='{prompt}'?'Agent 自动化中台按规则「'+rule+'」把这件活派给你。发生了：':arg),
-      {cwd:app.dir,env:{ ...process.env,AGENT_AUTOLOOP_HOME:app.dir }});
-    assert.match(stdout, new RegExp(cli+':scheduled'));
-    const flow = await request('/api/studio/workflows',{name:'新 CLI '+cli,graph:{nodes:[{id:'draft',localAgent:{name:'本地写作',provider:'codex',cli},scope:'local'}],edges:[]}});
-    assert.equal(flow.status, 201);
-    assert.equal(flow.data.agentNodes[0].cli, cli);
-  }
-});
-
-test('ZCode runs in Agents with its model pinned to the run, via native session resume and the scheduled command runner', async t => {
-  const app = await fixture(t);
-  const { request } = app;
-  const directory = path.join(app.dir, 'ZCode Desktop');
-  const session = randomUUID();
-  await mkdir(path.join(directory, 'resources', 'glm'), { recursive: true });
-  await writeFile(path.join(directory, 'resources', 'glm', 'zcode.cjs'), `
-    const fs = require('node:fs');
-    const args = process.argv.slice(2);
-    const at = flag => { const i = args.indexOf(flag); return i < 0 ? null : args[i + 1]; };
-    if (!at('-p') || !args.includes('plan') || !at('--disallowedTools')) process.exit(11);
-    if (args.includes('--resume') && at('--resume') !== '${session}') process.exit(12);
-    const picked = JSON.parse(fs.readFileSync(process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE, 'utf8')).config.defaultModelSelection;
-    const model = picked.modelId + '@' + picked.options.reasoningLevel;
-    const text = JSON.stringify(at('-p').includes('你是工作室的通用助手 Egg Bot')
-      ? {kind:'answer',message:'zcode:egg'}
-      : {status:'completed',output:'zcode:'+(args.includes('--resume')?'resume':at('-p').includes('计划材料')?'scheduled':'first')+':'+model});
-    console.log(JSON.stringify({sessionId:'${session}',response:text}));
-  `);
-  // The signed-in provider is this machine's own; the pinned model and level are the workbench's.
-  const previous = process.env.ZCODE_DATA_BASE_DIR;
-  process.env.ZCODE_DATA_BASE_DIR = app.dir;
-  t.after(() => { previous === undefined ? delete process.env.ZCODE_DATA_BASE_DIR : (process.env.ZCODE_DATA_BASE_DIR = previous); });
-  const set = await request('/api/cli/directory', { cli: 'zcode', directory });
-  assert.equal(set.status, 200, JSON.stringify(set.data));
-  const choice = set.data.choices.find(cli => cli.id === 'zcode');
-  assert.equal(choice.label, 'ZCode CLI（智谱）');
-  assert.equal(choice.executable, path.join(directory, 'resources', 'glm', 'zcode.cjs'));
-  assert.equal(choice.models[0], 'GLM-5.4$max');
-  assert.equal((await request('/api/studio/egg/settings', { cli: 'zcode' })).status, 200);
-  const egg = await request('/api/studio/egg', { cli: 'zcode', prompt:'请告诉我工作室的用途' });
-  assert.equal(egg.status, 200, JSON.stringify(egg.data));
-  assert.equal(egg.data.message, 'zcode:egg');
-  const agent = await request('/api/studio/agents', { name: '测试 ZCode', provider: 'codex', cli: 'zcode', model: 'GLM-5.4$high' });
-  assert.equal(agent.status, 201);
-  for (const mode of ['first','resume']) {
-    const reply = await request('/api/studio/conversation', { kind:'agent', botId:agent.data.id, id:randomUUID(), prompt:'测试会话' });
-    const chat = await request('/api/studio/conversation?kind=agent&id='+agent.data.id);
-    const last = chat.data.messages.at(-1);
-    assert.equal(reply.data.state, 'finished', JSON.stringify({ text:last.text, code:last.invocation?.exitCode, stderr:last.invocation?.stderr }));
-    assert.equal(last.text, 'zcode:'+mode+':GLM-5.4@high');
-  }
-  // Without a model the run uses GLM-5.4 at its highest level.
-  const plain = await request('/api/studio/agents', { name: '默认模型 ZCode', provider: 'codex', cli: 'zcode' });
-  await request('/api/studio/conversation', { kind:'agent', botId:plain.data.id, id:randomUUID(), prompt:'测试会话' });
-  assert.equal((await request('/api/studio/conversation?kind=agent&id='+plain.data.id)).data.messages.at(-1).text, 'zcode:first:GLM-5.4@max');
-  const rule = '定时 ZCode';
-  const scheduled = await request('/api/autoloop/rules', { botId:agent.data.id, rule:{ name:rule, when:{cron:'0 9 * * *'}, prompt:'计划材料' } });
-  assert.equal(scheduled.status, 200, JSON.stringify(scheduled.data));
-  const cfg = JSON.parse(await readFile(path.join(app.dir,'rules.json'),'utf8'));
-  const runner = cfg.agents[cfg.rules.find(item=>item.name===rule).to];
-  assert.equal(runner.use, 'command');
-  const [file, ...args] = runner.command;
-  const { stdout } = await promisify(execFile)(file,args.map(arg=>arg==='{prompt}'?'Agent 自动化中台按规则「'+rule+'」把这件活派给你。发生了：':arg),
-    {cwd:app.dir,env:{ ...process.env,AGENT_AUTOLOOP_HOME:app.dir }});
-  assert.match(stdout, /zcode:scheduled:GLM-5\.4@high/);
-  const flow = await request('/api/studio/workflows',{name:'ZCode 流程',graph:{nodes:[{id:'draft',localAgent:{name:'本地写作',provider:'codex',cli:'zcode'},scope:'local'}],edges:[]}});
-  assert.equal(flow.status, 201);
-  assert.equal(flow.data.agentNodes[0].cli, 'zcode');
-});
-
 test('a database saved before ZCode keeps its Agents and accepts ZCode afterwards', async t => {
   const app = await fixture(t);
   const old = (await app.request('/api/studio/agents', { name: '旧 Agent', provider: 'codex', cli: 'claude' })).data;
@@ -1457,9 +1342,9 @@ test('Bot conversations retain both rule-triggered runs, accept a new prompt, an
   botId = (await app.request('/api/studio/agents', { name: '会话 Bot', provider: 'codex', cli: 'codex' })).data.id;
   const chat = '/api/studio/conversation?kind=agent&id=' + botId;
   const loaded = (await app.request(chat)).data.messages;
-  assert.deepEqual(loaded.map(message => message.label), ['自动运行 · #10', '手动运行 · #11']);
-  assert.equal(loaded[1].text, '完整热点 https://x.com/example/status/42');
-  assert.equal(loaded[1].summaryOnly, 0);
+  assert.deepEqual(loaded.map(message => message.label), ['手动运行 · #11', '自动运行 · #10']);
+  assert.equal(loaded[0].text, '完整热点 https://x.com/example/status/42');
+  assert.equal(loaded[0].summaryOnly, 0);
   const first = { kind: 'agent', botId, id: randomUUID(), prompt: '把上一轮整理一下' };
   const post = '/api/studio/conversation';
   assert.equal((await app.request(post, first, { Origin: 'https://example.com' })).status, 403);

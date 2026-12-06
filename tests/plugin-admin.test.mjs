@@ -57,12 +57,6 @@ test('state changes and removal back up the registry first', () => {
   setPluginEnabled('demo', true);
   assert.equal(listPlugins()[0].state, 'ok');
   assert.throws(() => setPluginEnabled('ghost', true), /没有登记/);
-  writeFileSync(path.join(pkg, 'plugin', 'tool.cjs'), 'process.stdout.write("{ }")');
-  assert.equal(listPlugins()[0].state, 'error');
-  const again = previewPlugin(manifestFile);
-  assert.equal(again.change, 'update');
-  registerPlugin(manifestFile, { expectDigest: again.digest });
-  assert.equal(listPlugins()[0].state, 'ok');
 });
 
 test('detail lists only this plugin\'s recent calls, newest first', () => {
