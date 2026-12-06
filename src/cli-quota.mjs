@@ -16,19 +16,27 @@ const fetchJson = async (url, headers) => {
   return body;
 };
 
-// 输出行形如 `Gemini Models\tWeekly Limit Remaining\t92%\t2026-12-12T23:00:26Z`，用完的行重置时间是 1970 纪元。
-export function parseAgyUsage(text) {
-  return text.split(/\r?\n/).filter(line => line.includes('\t')).map(line => {
-    const [model, window, percent, reset] = line.split('\t');
-    return { label: model + '·' + String(window).replace(' Limit Remaining', ''), percent: parseInt(percent, 10), resetAt: reset };
-  }).filter(item => Number.isFinite(item.percent));
+// agy usage --json：同组模型共享周池与 5 小时池，组名带出组内模型方便对照。
+const AGY_GROUP_ZH = {
+  'Gemini Models': 'Gemini 模型（含 neon/carbon/hydrogen/编排器）',
+  'Claude and GPT models': 'Claude/GPT 模型（含 opus/sonnet 5.5）'
+};
+export function parseAgyUsage(body) {
+  return (body?.command?.data?.groups ?? []).flatMap(group => {
+    const name = AGY_GROUP_ZH[group.name] ?? group.name;
+    return (group.buckets ?? []).map(bucket => ({
+      label: name + (bucket.window === 'weekly' ? '·周额度' : '·5小时额度'),
+      percent: Math.round((bucket.remaining_fraction ?? 0) * 100),
+      resetAt: bucket.reset_time
+    }));
+  });
 }
 
 const epochZero = resetAt => !resetAt || /^1970-01-01T00:00/.test(resetAt);
 
 export async function agyQuota(executable) {
   const text = await new Promise((resolve, reject) => {
-    const child = spawn(executable, ['usage'], { windowsHide: true });
+    const child = spawn(executable, ['usage', '--json'], { windowsHide: true });
     let out = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error('agy usage 查询超时')); }, FETCH_TIMEOUT);
     child.stdout.on('data', chunk => { out += chunk; });
@@ -39,7 +47,11 @@ export async function agyQuota(executable) {
       else reject(new Error('agy usage 退出码 ' + code + (out.trim() ? '：' + out.trim().slice(0, 200) : '')));
     });
   });
-  return { items: parseAgyUsage(text) };
+  let body;
+  try { body = JSON.parse(text); }
+  catch { throw new Error('agy usage 返回不是 JSON：' + text.trim().slice(0, 120)); }
+  if (body.status !== 'SUCCESS') throw new Error(body.error || 'agy usage 查询失败');
+  return { items: parseAgyUsage(body) };
 }
 
 export function parseGrokUsage(body) {

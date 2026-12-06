@@ -13,11 +13,17 @@ test('normalizes grok usage json',()=>{
   assert.throws(()=>parseGrokUsage({status:'error',error:'boom'}),/boom/);
 });
 
-test('parses agy usage lines and drops epoch resets',()=>{
-  const items=parseAgyUsage('Gemini Models\tWeekly Limit Remaining\t92%\t2026-12-12T23:00:26Z\nGemini Models\tFive Hour Limit Remaining\t70%\t2026-12-06T04:00:26Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n');
-  assert.deepEqual(items,[{label:'Gemini Models·Weekly',percent:92,resetAt:'2026-12-12T23:00:26Z'},
-    {label:'Gemini Models·Five Hour',percent:70,resetAt:'2026-12-06T04:00:26Z'},
-    {label:'Claude and GPT models·Weekly',percent:100,resetAt:'1970-01-01T00:00:00Z'}]);
+test('parses agy usage groups into chinese labels',()=>{
+  const items=parseAgyUsage({status:'SUCCESS',command:{data:{groups:[
+    {name:'Gemini Models',buckets:[
+      {id:'gemini-weekly',window:'weekly',remaining_fraction:0.8783,reset_time:'2026-12-12T23:00:26Z'},
+      {id:'gemini-5h',window:'5h',remaining_fraction:0.5446,reset_time:'2026-12-06T04:00:26Z'}]},
+    {name:'Claude and GPT models',buckets:[
+      {id:'3p-weekly',window:'weekly',remaining_fraction:1,reset_time:'1970-01-01T00:00:00Z'}]}]}}});
+  assert.deepEqual(items,[
+    {label:'Gemini 模型（含 neon/carbon/hydrogen/编排器）·周额度',percent:88,resetAt:'2026-12-12T23:00:26Z'},
+    {label:'Gemini 模型（含 neon/carbon/hydrogen/编排器）·5小时额度',percent:54,resetAt:'2026-12-06T04:00:26Z'},
+    {label:'Claude/GPT 模型（含 opus/sonnet 5.5）·周额度',percent:100,resetAt:'1970-01-01T00:00:00Z'}]);
 });
 
 test('normalizes codex usage response',async()=>{
