@@ -11,7 +11,8 @@ export const xHistoryHeader = 'x-workbench-private-x-history';
 export async function readMaitianXHistoryWithRetry() {
   try { return await readMaitianXHistory(); }
   catch (error) {
-    if (!/响应超时.*Page\.navigate|X 草稿箱未出现可读条目或空状态/.test(error.message)) throw error;
+    // A profile timeline or drafts box that X served without its rows is read once more from a new page.
+    if (!/响应超时.*Page\.navigate|X 草稿箱未出现可读条目或空状态|无法读取账号主页可见的已发帖/.test(error.message)) throw error;
     await delay(1500);
     return readMaitianXHistory();
   }
@@ -33,7 +34,10 @@ async function readPage(page, selector, argument, message) {
     if (data) return data;
     await delay(1000);
   }
-  throw Error(message);
+  // What X showed instead of the rows, so a refused timeline can be told from a slow one.
+  const shown = await page.evaluate(() => ({ path: location.pathname, tweets: document.querySelectorAll('article[data-testid="tweet"]').length,
+    notice: [...document.querySelectorAll('[data-testid="emptyState"],[role="alert"]')].map(el => el.innerText).join(' ').replace(/\s+/g, ' ').slice(0, 120) }));
+  throw Error(message + '（页面：' + JSON.stringify(shown) + '）');
 }
 
 function postRows(handle) {

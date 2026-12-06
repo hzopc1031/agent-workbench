@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { githubDailySubmission, githubDailyEntries } from '../src/github-daily.mjs';
+import { githubDailySubmission, githubDailyEntries, clipCardText } from '../src/github-daily.mjs';
 
 const row = (repo, stars, { desc = 'A useful repo', lang = 'TypeScript', total = '31,655' } = {}) =>
   `<article class="Box-row"><h2 class="h3"><a href="/${repo}">${repo}</a></h2>` +
@@ -61,6 +61,24 @@ test('定时触发时把前十和中文文案渲染成四张本轮目录内的�
   assert.equal(rendered.input.projects[9].repo, 'org/r10');
   assert.equal(rendered.input.projects[9].rank, 10);
   assert.deepEqual(result.fields.submission.images, [1, 2, 3, 4].map(n => path.join(rendered.folder, 'x_gh_20261204_' + n + '.png')));
+});
+
+test('卡片文字超宽时按句读截到上限，不交给渲染器报错', async () => {
+  const long = '今日十席九席沾AI，重心明显在下沉：本地跑模型的项目同榜，门槛卷到了菜单栏和消费级硬件。另一条线是agent工具层在抢标准。';
+  assert.equal(clipCardText(long, 60), '今日十席九席沾AI，重心明显在下沉：本地跑模型的项目同榜，门槛卷到了菜单栏和消费级硬件。');
+  assert.equal(clipCardText('前端在抢标准，生成式界面规范同日上榜，谁定标准谁拿生态', 14), '前端在抢标准。');
+  assert.equal(clipCardText('一二三四五六七八九十', 6), '一二三四五六');
+  assert.equal(clipCardText('  短句。  ', 60), '短句。');
+  const over = async (config, entries) => ({ judgment: long, project: () => ({ one_liner: long, what: long, who: long, take: long }) });
+  await githubDailySubmission({ at: '2026-12-03T20:00:00Z', writeCopy: over, policies: { wf: { jobs: 'D:/tmp/gh-jobs' } },
+    placement: { workflowId: 'wf', schedule: { at: '2026-12-03T20:00:00Z' } },
+    request: async () => new Response(Array.from({ length: 10 }, (_, i) => row(`org/r${i + 1}`, '10')).join('')),
+    render: (config, folder, date, input) => {
+      assert.ok(input.judgment.length <= 105);
+      for (const item of input.projects)
+        assert.ok(item.one_liner.length <= 24 && item.what.length <= 24 && item.who.length <= 16 && item.take.length <= 20, item.repo);
+      return [];
+    } });
 });
 
 test('执行 Agent 少写一个仓库的介绍时整轮失败', async () => {

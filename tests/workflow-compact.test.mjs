@@ -39,3 +39,16 @@ test('合并热榜节点出现未知回执时只核对原稿，不重新读榜�
     run:async o=>{assert.equal(o.tool.id,'editorial.deliver');assert.ok(o.placement.reconcileOnly);assert.deepEqual(o.inputs,call.inputs);return {text:'原帖已核实',fields:{state:'published'}}}});
   assert.equal(r.failed,false);
 });
+test('研究与写稿分开的流程：研究节点只读取 X 历史、只交研究字段，不要求草稿',async()=>{
+  const names=['material','sourceUrls','keyDetails','boundaries','work','dedup'];
+  const material=Object.fromEntries(names.map((name,i)=>[name,'研究'+i]));
+  const split={id:'s',graph:{nodes:[{id:'source',agentId:'a',researchDraft:true},{id:'write',agentId:'b'}],
+    edges:[{from:'source',to:'write',bindings:names.map(name=>({output:name,input:name}))}]},
+    agentNodes:[{id:'a',execution:{inputs:[]}},{id:'b',execution:{textOnly:true,inputs:names}}]};
+  let reads=0;const calls=[];
+  const r=await runStudioWorkflow({workflow:split,directoryFor:()=>'',readHistory:async()=>{reads++;return {fields:{evidence}}},
+    execute:async o=>{calls.push(o.agent.id);
+      if(o.agent.id==='a'){assert.ok(o.prompt.includes(JSON.stringify(evidence)));assert.doesNotMatch(o.prompt,/fields\.submission/);return {text:'研究材料',fields:material}}
+      assert.deepEqual(o.inputs,material);return {text:'成稿',fields:{submission}};}});
+  assert.equal(reads,1);assert.deepEqual(calls,['a','b']);assert.equal(r.failed,false);
+});

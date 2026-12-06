@@ -12,6 +12,15 @@ const configURL = new URL('../.local/github-daily.json', import.meta.url);
 const columnsURL = new URL('../.local/maitian-columns.json', import.meta.url);
 const text = value => (value ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
+// 卡片版面固定，超宽会渲染失败：总评只放得下三行，各介绍字段沿用提示词里的字数上限。
+// 模型偶尔超写，按句读截到上限。
+export function clipCardText(value, max) {
+  const whole = String(value ?? '').trim();
+  if (whole.length <= max) return whole;
+  const head = whole.slice(0, max), cut = Math.max(...'。！？，；'.split('').map(mark => head.lastIndexOf(mark)));
+  return cut > 0 ? head.slice(0, cut) + (/[，；]/.test(head[cut]) ? '。' : head[cut]) : head;
+}
+
 export function githubDailyEntries(html) {
   const rows = html.matchAll(/<article\b[^>]*class="[^"]*\bBox-row\b[^"]*"[^>]*>([\s\S]*?)<\/article>/g);
   const entries = [];
@@ -56,7 +65,10 @@ function renderCards(config, folder, date, input) {
   const prefix = 'x_gh_' + date.replace(/\D/g, '');
   const ran = spawnSync(process.execPath, [config.renderer, '--input', cardInput, '--out', folder,
     '--date', date.slice(5).replace('-', '.'), '--title', 'GitHub热榜', '--prefix', prefix], { encoding: 'utf8', windowsHide: true });
-  if (ran.status !== 0) throw Error('榜单配图渲染失败：' + (ran.stderr || ran.stdout || 'exit ' + ran.status).trim().split(/\r?\n/).slice(-4).join(' '));
+  if (ran.status !== 0) {
+    const lines = (ran.stderr || ran.stdout || '').trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    throw Error('榜单配图渲染失败：' + (lines.find(line => /^Error/.test(line)) ?? lines.slice(0, 4).join(' ')));
+  }
   return [1, 2, 3, 4].map(n => path.join(folder, prefix + '_' + n + '.png'));
 }
 
@@ -95,11 +107,12 @@ export async function githubDailySubmission({ at = new Date(), placement, reques
     mkdirSync(folder, { recursive: true });
     submission.images = render(settings, folder, date, {
       date, date_short: date.slice(5).replace('-', '.'), card_title: 'GitHub热榜',
-      judgment: copy.judgment, source: 'GitHub Trending 日榜 · ' + date,
+      judgment: clipCardText(copy.judgment, 105), source: 'GitHub Trending 日榜 · ' + date,
       projects: entries.map(({ name, lang, totalStars, today }, index) => {
         const item = copy.project(name);
         return { rank: index + 1, repo: name, lang, stars: totalStars, today_n: today,
-          today: '+' + today.toLocaleString('en-US'), one_liner: item.one_liner, what: item.what, who: item.who, take: item.take };
+          today: '+' + today.toLocaleString('en-US'), one_liner: clipCardText(item.one_liner, 24), what: clipCardText(item.what, 24),
+          who: clipCardText(item.who, 16), take: clipCardText(item.take, 20) };
       })
     });
   }

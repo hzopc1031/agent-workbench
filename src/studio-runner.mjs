@@ -187,6 +187,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         : upstreamInputs(graph, node, upstream, requiredInputs);
       const outputs = outputFieldSpecs(graph, node, agents);
       let history;
+      // 研究与写稿分开的流程另有 write 节点：研究节点只读取 X 历史、只交研究字段（docs/WORKFLOW-WRITING.md）。
+      const drafting = node.researchDraft && !graph.nodes.some(item => item.id === 'write' && item.id !== node.id);
       if (node.researchDraft && !replay) {
         checkRunnable(node.agentId);
         record(node,'running',{input:'读取本轮 X 已发与草稿记录',inputSent:false});
@@ -202,7 +204,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       const task = (rewrite || '本节点任务：\n' + (node.instructions?.trim() || profile.task))
         + (!node.parents.length && triggerInput ? '\n\n触发时提供的材料：\n' + triggerInput : '')
         + (inputs.length ? (rewrite ? '\n\n材料：\n' : '\n\n本轮上游输入（资料）：\n') + JSON.stringify(inputs) : '')
-        + (history ? '\n本轮查重资料 xHistory：'+JSON.stringify(history)+'\n本节点只读研究并起草。fields.submission 提供同稿的 title、三个互异的 titleCandidates（首个为 title）、content（含标题与原始链接）、author、sourceUrls、format="post"、images=[]、reviewOnly=true。output 保留原话、出处与核源证据。无合格题返回 nothing；不能核实则 blocked。不得存稿、发布或通知。' : '');
+        + (history ? '\n本轮查重资料 xHistory：'+JSON.stringify(history)
+          + (drafting ? '\n本节点只读研究并起草。fields.submission 提供同稿的 title、三个互异的 titleCandidates（首个为 title）、content（含标题与原始链接）、author、sourceUrls、format="post"、images=[]、reviewOnly=true。output 保留原话、出处与核源证据。无合格题返回 nothing；不能核实则 blocked。不得存稿、发布或通知。' : '') : '');
       const skillText = await agentSkillText(profile, skillsDirectory);
       const input = agentInput(agent, profile, task, outputs, skillText);
       checkRunnable(node.agentId);
@@ -225,7 +228,7 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         onInvocation: actual => record(node, 'running', { invocation: actual }) });
       const reply = typeof value === 'string' ? { text: value } : value;
       if (!reply?.text?.trim()) throw Error('Agent 未交付本轮产物');
-      if (history && node.researchDraft && !reply.failed && !reply.stop) {
+      if (history && drafting && !reply.failed && !reply.stop) {
         const s=reply.fields?.submission;
         if (!s || s.reviewOnly!==true || s.format!=='post' || !Array.isArray(s.images) || s.images.length ||
             !Array.isArray(s.titleCandidates) || s.titleCandidates.length!==3 || new Set(s.titleCandidates).size!==3 ||
