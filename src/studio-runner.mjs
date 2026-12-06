@@ -272,7 +272,7 @@ export async function runStudioConversation({ kind, bot, prompt, inputs = {}, pr
   if (!preset && bot.execution?.toolId) {
     const tool = studioTool(bot.execution.toolId);
     return toolText({ agent: bot, cliDirectory: directoryFor(bot.cli), sessionId, chat: true, conversationDirectory: cwd, skillText,
-      prompt: '你是「' + bot.name + '」。能力：' + tool.description + '。本轮只回答问题，外部操作由运行预设任务或工作流触发。以实际回执为准。\n' + task });
+      prompt: '你是「' + bot.name + '」。能力：' + tool.description + '。本轮只回答问题，外部操作由运行任务或工作流触发。以实际回执为准。\n' + task });
   }
   const run = preset ? executeAgent : runAgentCli;
   let invocation;

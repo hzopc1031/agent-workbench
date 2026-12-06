@@ -59,7 +59,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     const bot = find(kind, id);
     const messages = conversationTurns(kind, id).flatMap(turn => [
       { id: turn.id + '/user', role: 'user', at: turn.created_at, text: turn.prompt },
-      { id: turn.id + '/bot', role: 'bot', at: turn.updated_at, text: turn.output, state: turn.state, label: '对话回复',
+      { id: turn.id + '/bot', role: 'bot', at: turn.updated_at, text: turn.output, state: turn.state, label: 'AI',
         ...(turn.invocation && { invocation: JSON.parse(turn.invocation) }) }
     ]);
     const upstream = await autoloop.status();
@@ -165,7 +165,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
     } else if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 16000) throw failure(400, '请输入 1 至 16000 字');
     const cli = kind === 'agent' ? bot.cli : 'workflow';
     const message = workflowRun ? safeText(bot.description || '按已保存的节点配置执行工作流。')
-      : preset ? ['运行预设任务', prompt, ...Object.entries(inputs).map(([name,value]) => name + '：'
+      : preset ? ['运行任务', prompt, ...Object.entries(inputs).map(([name,value]) => name + '：'
         + (typeof value === 'string' ? value : JSON.stringify(value)))].filter(Boolean).join('\n') : safeText(prompt.trim());
     const previous = workflowRun || preset ? [] : conversationTurns(kind, botId)
       .filter(turn => turn.state === 'finished' || (bot.execution?.toolId && turn.state === 'failed')).slice(0, 5);

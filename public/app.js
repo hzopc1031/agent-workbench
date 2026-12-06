@@ -186,7 +186,7 @@ function missingCliNotice(item) {
   return node('div', { class: 'cli-invocation' },
     node('p', { class: 'muted' }, tool
       ? '该节点是工作台内的工具调用。这一轮没记录进程级调用，工具内部若另起 CLI（如选栏目）也没有记录。'
-      : '这一轮没记录完整的 CLI 调用。当时工作台未保存启动命令、参数、环境变量、进程编号和输出。下面仅是当时写入的输入文本。'),
+      : '这一轮没保存调用详情，下面是当时的输入。'),
     item?.input && node('details', { class: 'cli-block' },
       node('summary', {}, flex(node('span', {}, '当时写入的输入'), copyTextButton(item.input))),
       node('pre', { class: 'preline cli-pre' }, item.input)));
@@ -198,13 +198,13 @@ function cliInvocationView(invocation, key = 'cli') {
   const empty = layers.every(item => !item.file && !(item.args || []).length && item.stdin == null && !item.schema && !item.stdout && !item.commandLine);
   if (empty) {
     return node('details', { class: 'cli-invocation' },
-      node('summary', {}, 'CLI 原始输入'),
-      node('p', { class: 'muted' }, notes.join(' ') || '这一轮没记录完整的 CLI 调用。'));
+      node('summary', {}, '查看输入'),
+      node('p', { class: 'muted' }, notes.join(' ') || '未记录调用详情。'));
   }
   const raw = cliRawText(layer);
   const others = layers.map((item, i) => ({ item, i })).filter(entry => entry.i !== index);
   return node('details', { class: 'cli-invocation' },
-    node('summary', {}, flex(node('span', {}, 'CLI 原始输入'), raw ? copyTextButton(raw) : null)),
+    node('summary', {}, flex(node('span', {}, '查看输入'), raw ? copyTextButton(raw) : null)),
     raw !== '' && node('pre', { class: 'preline cli-pre cli-raw-pre' }, raw),
     node('details', { class: 'cli-details' },
       node('summary', {}, '调用明细'),
@@ -976,7 +976,7 @@ function openEggBot(draft = '', replyTo) {
     const runDetails = [
       result?.reviewedSkills?.length && node('div', {}, node('strong', {}, '已查阅的技能'), text(result.reviewedSkills.join('、'))),
       ...(result?.cliInvocations?.length ? result.cliInvocations.map((item, index) => cliInvocationView(item, entry.id + '/cli/' + index))
-        : ['created', 'answered', 'failed'].includes(entry.state) ? [node('p', { class: 'muted' }, '这一轮没记录完整的 CLI 调用。')] : [])
+        : ['created', 'answered', 'failed'].includes(entry.state) ? [node('p', { class: 'muted' }, '未记录调用详情。')] : [])
     ].filter(Boolean);
     if (runDetails.length) response.append(more('egg-run/' + entry.id, '运行详情',
       result?.reviewedSkills?.length ? '查阅 ' + result.reviewedSkills.length + ' 项技能' : '', ...runDetails));
@@ -2989,7 +2989,7 @@ function outputFieldsView(fields) {
   const short = entries.filter(([, value]) => !long(value) && (typeof value !== 'object' || value === null));
   const blocks = entries.filter(entry => !short.includes(entry));
   let opened = false;
-  return node('details', { class: 'output-fields' }, node('summary', {}, '输出字段'),
+  return node('details', { class: 'output-fields' }, node('summary', {}, '查看结果'),
     short.length > 0 && node('div', { class: 'field-list' }, ...short.map(([key, value]) =>
       node('p', { class: 'field-line preline' }, node('strong', {}, key + '：'), shown(value)))),
     ...blocks.map(([key, value]) => {
@@ -3361,7 +3361,7 @@ function chatMessage(message, history, onRetry) {
     Boolean(message.summaryOnly) && text('执行方只留有摘要。'),
     bot && !message.summaryOnly && (message.invocation
       ? cliInvocationView(message.invocation, message.id + '/cli')
-      : message.label === '对话回复' && node('p', { class: 'muted' }, '这一轮没记录完整的 CLI 调用。')));
+      : message.label === 'AI' && node('p', { class: 'muted' }, '未记录调用详情。')));
 }
 
 function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
