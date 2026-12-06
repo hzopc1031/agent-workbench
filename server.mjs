@@ -123,7 +123,7 @@ export async function application({
     store.saveZcodeReceipt({program,region,verifiedAt:new Date().toISOString(),stamp:zcodeFileStamp()})});
   const changeBotPause = botPauseControl(store,autoloop);
   const studioProjectId = store.project({ name: 'Agent 工作台', cwd: path.resolve(workspace) });
-  let scanning, creatingEgg = false, autoloopTimer, importingAutoloop = false;
+  let scanning, creatingEgg = false, autoloopTimer, importingAutoloop = false, activeListener = null;
   const deletingBots = new Set();
   function assertAvailable(kind, id) {
     if (deletingBots.has(kind + '/' + id)) throw failure(409, '该 Bot 正在删除');
@@ -174,7 +174,8 @@ export async function application({
     importingAutoloop = true;
     try {
       const snapshot = await autoloop.status();
-      if (server.listening) {
+      // 一体化入口挂载的是外部 server，本模块自己的 server 不会 listen：判定要用 activate 收到的那个。
+      if (activeListener?.listening) {
         observeAutoloop(snapshot);
         conversation.capture(snapshot);
         try { for (const text of notifyAutoloopFailures(snapshot)) console.error('失败通知已进微信队列：' + text); }
@@ -890,6 +891,7 @@ export async function application({
     }
   }
   function activate(listener, { background = true } = {}) {
+    activeListener = listener;
     listener.once('close', () => zcodeLogin.cancel());
     listener.once('close', () => { clearInterval(autoloopTimer); plugins.close(); store.close(); });
     if (!background) return;
