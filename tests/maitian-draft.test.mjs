@@ -49,11 +49,18 @@ test('X draft keeps the complete manuscript, records a verified receipt, and reu
   const results = await Promise.allSettled([f.run(), f.run()]);
   assert.ok(results.some(result => result.status === 'fulfilled'));
   const receipt = await f.run();
-  assert.deepEqual(receipt.fields, { postId:'m-1', preparationId:'prep-1', state:'draft_saved', reviewText:'产品更新\n麦田稿件：m-1' });
+  assert.deepEqual(receipt.fields, { postId:'m-1', preparationId:'prep-1', state:'draft_saved',
+    reviewText:'新闻\n产品更新\nhttps://x.com/compose/post/unsent/drafts' });
   // A fresh local ledger reconciles the original by its remote content marker.
   await mkdir(path.join(f.dir, 'second'));
   assert.deepEqual((await f.run({ receiptFile:path.join(f.dir,'second','receipts.db') })).fields, receipt.fields);
   assert.deepEqual(f.calls, ['create','check','fill']);
+});
+
+test('the WeChat notice uses the same three lines as the column workflows: task · column, title, drafts box', async t => {
+  const f = await fixture(t);
+  const result = await f.run({ placement:{ name:'AI 新闻 · 每小时一条' } });
+  assert.equal(result.fields.reviewText, 'AI 新闻 · 每小时一条 · 新闻\n产品更新\nhttps://x.com/compose/post/unsent/drafts');
 });
 
 test('a lost create response recovers the same Maitian manuscript', async t => {

@@ -11,7 +11,7 @@ export const builtinTools = [{
   inputs: ['manuscript'], outputs: ['postId', 'preparationId', 'state', 'reviewText'],
   inputSpecs: [{ name: 'manuscript', type: 'string', required: true, source: 'any', description: '完整的纯文字定稿' }],
   outputSpecs: ['postId', 'preparationId', 'state'].map(name => ({ name, type: 'string', required: true, description: '' }))
-    .concat([{ name: 'reviewText', type: 'string', required: true, description: '草稿标题与稿件编号，供微信通知' }])
+    .concat([{ name: 'reviewText', type: 'string', required: true, description: '微信通知文字：「任务 · 栏目」、标题、草稿箱链接' }])
 }, {
   id: 'maitian.x-history', name: '麦田 · 读取 X 发帖与草稿',
   description: '用麦田默认 X 账号的专用浏览器读取近期可见已发帖及原生草稿摘要，附账号和覆盖范围。仅用于选题查重。',

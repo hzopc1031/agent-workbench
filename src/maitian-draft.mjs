@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { toolText } from './studio-tool-cli.mjs';
 import { readMaitianXDraft } from './maitian-draft-reader.mjs';
+import { xDraftReviewNotice } from './x-links.mjs';
 
 const origin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
 const handle = 'PeanutPair';
@@ -37,7 +38,7 @@ async function classify({ manuscript, columns, agent, cliDirectory, onInvocation
 
 // A write intent is committed before either non-idempotent request, including
 // when the scheduled worker and the desktop process deliver the same manuscript.
-export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, receiptFile, originalPostId, onInvocation, skillText,
+export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, receiptFile, originalPostId, onInvocation, skillText, placement,
   request = maitian, chooseColumn = classify, readDraft = readMaitianXDraft, pollMs = 1800, timeoutMs = 240000 }) {
   const manuscript = inputs.manuscript;
   if (typeof manuscript !== 'string' || !manuscript.trim()) throw Error('投递需要写稿节点的完整文字定稿');
@@ -105,6 +106,8 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
       db.prepare('INSERT INTO drafts(digest,post_id) VALUES (?,?) ON CONFLICT(digest) DO UPDATE SET post_id=excluded.post_id').run(key, postId);
     }
     let post = await get(), x = edition(post);
+    // 微信通知和其他栏目流程同一个格式：「任务 · 栏目」、标题、草稿箱链接。
+    const reviewText = () => xDraftReviewNotice(postId, { content: manuscript }, post.column, placement?.name).reviewText;
     if (!x.preparationId) {
       if (originalPostId) throw Error('麦田原稿尚无可核对的准备记录');
       const checked = await send({ type: 'check', id: postId, platform: 'x', actor });
@@ -136,7 +139,7 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
       receipt = { postId, preparationId, state: x.state };
       if (x.state === 'draft_saved' && x.record.evidence?.savedAsDraft === true && x.record.evidence?.submitted === false) {
         return { text: '已存入 @' + handle + ' 的 X 草稿箱。\n' + post.master.title + '\n麦田栏目：' + post.column + '\n麦田稿件：' + postId,
-          fields: { ...receipt, reviewText: post.master.title + '\n麦田稿件：' + postId } };
+          fields: { ...receipt, reviewText: reviewText() } };
       }
       if (x.state === 'unknown') {
         const operations = x.record.operations ?? [];
@@ -148,7 +151,7 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
             return { text: '已在 @' + handle + ' 的 X 草稿箱重开原稿，全文和附件核对一致。\n' + post.master.title
               + '\n麦田栏目：' + post.column + '\n麦田稿件：' + postId + '\n麦田原回执：待核验。',
               fields: { ...receipt, state: 'draft_saved', maitianState: x.state, verifiedAt: proof.checkedAt,
-                reviewText: post.master.title + '\n麦田稿件：' + postId } };
+                reviewText: reviewText() } };
           } catch (error) {
             throw Error('麦田已接稿，X 草稿待核验。' + (error.code === 'ERR_MODULE_NOT_FOUND'
               ? '本机未找到麦田的草稿核验组件。' : error.message));
