@@ -3682,9 +3682,10 @@ function renderStudioCard(card, startsNewRow) {
       control.disabled = true;
       try {
         if (botKind === 'agent') await api('/api/studio/conversation', { kind: 'agent', botId: card.id, id: newId(), preset: true, inputs: {}, background: true });
-        else await api('/api/studio/workflow-run', { botId: card.id, id: newId(), revision: card.updated_at });
+        else await api('/api/studio/workflow-run', { botId: card.id, id: newId(), revision: card.at });
         notify('已提交运行');
         await load(); render();
+        if (botKind === 'workflow') card.action();
       } catch (error) { notify(error.message, true); }
       finally { control.disabled = false; }
     }),
