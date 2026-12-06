@@ -24,6 +24,7 @@ const req = JSON.parse(fs.readFileSync(0, 'utf8'));
 const out = o => process.stdout.write(JSON.stringify(o));
 process.stderr.write('log line for ' + req.tool + '\\n');
 const own = path.join(process.cwd(), 'out');
+if (req.runId === 'throw-case') throw Error('回复预览未通过核验');
 if (req.tool === 'demo.make') {
   fs.mkdirSync(own, { recursive: true }); fs.writeFileSync(path.join(own, 'a.txt'), 'x');
   out({ ok: true, stop: req.runId==='empty', text: '已生成', fields: { topicId: 't-1', note: '素材' }, artifacts: [{ path: path.join(own, 'a.txt') }] });
@@ -72,6 +73,10 @@ test('registration needs --confirm and records the whole-package digest', () => 
   assert.ok(studioTools().some(t => t.id === 'maitian.x-draft'));
   assert.deepEqual(agentDefinition({ toolId: 'demo.save' }).inputs, ['topic_id', 'text']);
   assert.equal(register('verify').status, 0);
+});
+
+test('Node 插件异常保留实际原因，通知不以版本号结尾', async () => {
+  await assert.rejects(runPluginTool({tool:entry('demo.make'),runId:'throw-case',logDir:path.join(root,'failure-logs')}),e=>e.message.endsWith('Error: 回复预览未通过核验')&&!e.message.includes('Node.js v'));
 });
 
 test('runs in a child process and returns declared fields', async () => {

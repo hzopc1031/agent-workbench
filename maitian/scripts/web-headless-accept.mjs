@@ -225,6 +225,15 @@ function browserChecks(test, image) {
           check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===true,'nested dialogs and unlinked delayed preview accepted');
           for(const bad of [{...snapshot,content:'wrong'}, {...snapshot,createdAt:'2026-11-27T00:01:00Z'}, {...snapshot,id:'201'}, {...snapshot,handle:'wrong'}])check(dom.commentComposer('200','other','PeanutPair','exact body','focus',bad)===null,'wrong snapshot never passes');
           const preview=shell.querySelector('article'),avatar=preview.querySelector('[data-testid^="UserAvatar"]');avatar.setAttribute('data-testid','UserAvatar-Container-wrong');check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'wrong preview author rejected');avatar.setAttribute('data-testid','UserAvatar-Container-other');
+          const previewText=preview.querySelector('[data-testid="tweetText"]');
+          const media=document.createElement('a');media.href='https://x.com/other/status/200/photo/1';media.innerHTML='<span data-testid="tweetPhoto">photo</span>';targetArticle.append(media);
+          previewText.innerText='target https://pic.x.com/abc123';
+          check(dom.commentComposer('200','other','PeanutPair','','focus',snapshot)===true,'own photo URL suffix accepted');
+          media.href='https://x.com/other/status/201/photo/1';
+          check(!dom.commentComposer('200','other','PeanutPair','','focus',snapshot),'other post photo rejected');
+          media.href='https://x.com/other/status/200/photo/1';
+          for(const wrong of ['target changed https://pic.x.com/abc123','target https://example.com/abc123']){previewText.innerText=wrong;check(!dom.commentComposer('200','other','PeanutPair','','focus',snapshot),'unrelated text or URL rejected');}
+          media.remove();previewText.innerText='target';
           targetArticle.querySelector('time').closest('a').href='https://x.com/other/status/201';check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'changed background target rejected');targetArticle.querySelector('time').closest('a').href='https://x.com/other/status/200';
           const duplicate=shell.cloneNode(true);fixture.append(duplicate);check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'two actual composers rejected');duplicate.remove();
           shell.querySelector('[contenteditable]').innerText='existing draft';check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'nonempty draft preserved');

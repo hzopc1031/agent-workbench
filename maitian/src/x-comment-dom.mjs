@@ -55,19 +55,24 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
   // Reply previews omit the status anchor. Bind the complete preview to the
   // previously verified target and its still-present exact background link.
   if(!expectedTarget||expectedTarget.id!==targetId||expectedTarget.handle!==targetHandle||!expectedTarget.content||!Number.isFinite(Date.parse(expectedTarget.createdAt)))return reject('target_snapshot_invalid');
-  const matches=article=>{
+  const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
+  const backgrounds=[...column?.querySelectorAll('article')||[]].filter(a=>visible(a)&&!a.closest('[role="dialog"]')&&[...a.querySelectorAll('time')].some(t=>t.closest('article')===a&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')&&t.closest('a[href]')?.href?.toLowerCase()===expectedUrl));
+  const matches=(article,photoPreview=false)=>{
    const own=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
    const texts=[...article.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&own(e));
    const times=[...article.querySelectorAll('time')].filter(e=>visible(e)&&own(e));
    const authors=[...article.querySelectorAll('a[href]')].filter(e=>visible(e)&&own(e)&&!e.closest('[data-testid="tweetText"]')).map(a=>a.href.toLowerCase());
    const avatars=[...article.querySelectorAll('[data-testid^="UserAvatar-Container-"]')].filter(e=>visible(e)&&own(e)).map(e=>e.getAttribute('data-testid').slice('UserAvatar-Container-'.length).toLowerCase());
-   return texts.length===1&&renderedXText(texts[0]).replace(/\r\n?/g,'\n')===expectedTarget.content&&times.length===1&&times[0].getAttribute('datetime')===expectedTarget.createdAt&&new Set(avatars).size===1&&avatars[0]===targetHandle.toLowerCase()&&authors.includes(`https://x.com/${targetHandle}`.toLowerCase());
+   const body=texts.length===1?renderedXText(texts[0]).replace(/\r\n?/g,'\n'):null;
+   // X appends its photo short URL to an unlinked reply preview. Only that
+   // suffix may differ, with an owned photo on the verified background post.
+   const photoText=photoPreview&&body?.startsWith(expectedTarget.content)&&/^\s+https:\/\/\s*pic\.x\.com\/[A-Za-z0-9]+$/.test(body.slice(expectedTarget.content.length));
+   return (body===expectedTarget.content||photoText)&&times.length===1&&times[0].getAttribute('datetime')===expectedTarget.createdAt&&new Set(avatars).size===1&&avatars[0]===targetHandle.toLowerCase()&&authors.includes(`https://x.com/${targetHandle}`.toLowerCase());
   };
-  const previews=articles(scope);
-  if(previews.length!==1||!matches(previews[0]))return reject(previews.length?'target_preview_unverified':'target_preview_missing');
-  const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
-  const backgrounds=[...column?.querySelectorAll('article')||[]].filter(a=>visible(a)&&!a.closest('[role="dialog"]')&&[...a.querySelectorAll('time')].some(t=>t.closest('article')===a&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')&&t.closest('a[href]')?.href?.toLowerCase()===expectedUrl));
   if(backgrounds.length!==1||!matches(backgrounds[0]))return reject('background_target_unverified');
+  const photo=[...backgrounds[0].querySelectorAll('a[href]')].some(a=>visible(a)&&a.closest('article')===backgrounds[0]&&!a.closest('[data-testid="quoteTweet"],div[role="link"]')&&a.href.toLowerCase().startsWith(expectedUrl+'/photo/')&&/^\d+$/.test(a.href.split('/').pop())&&a.querySelector('[data-testid="tweetPhoto"],img[src*="pbs.twimg.com/media/"]'));
+  const previews=articles(scope);
+  if(previews.length!==1||!matches(previews[0],photo))return reject(previews.length?'target_preview_unverified':'target_preview_missing');
  }
  const editor=editors[0],text=renderedXText(editor).replace(/\r\n?/g,'\n');
  const buttons=[...dialog.querySelectorAll('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]')].filter(visible);

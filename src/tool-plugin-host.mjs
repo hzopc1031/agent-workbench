@@ -100,7 +100,9 @@ export async function runPluginTool({ tool, inputs = {}, inputSources = {}, runI
     program, args, cwd, durationMs: Date.now() - started, inputs: JSON.parse(redact(JSON.stringify(values))),
     exitCode: outcome.code ?? null, timedOut: !!outcome.timedOut, stdout: redact(outcome.stdout ?? ''), stderr: redact(outcome.stderr ?? '') };
   const finish = (error) => { record.result = error ? { failed: error.message } : 'finished'; writeLog(logDir, record); if (error) throw error; };
-  const tail = redact((outcome.stderr || '').trim().split(/\r?\n/).slice(-8).join('\n'));
+  const stderrLines=(outcome.stderr || '').trim().split(/\r?\n/);
+  const exception=/^Node\.js v[\d.]+$/.test(stderrLines.at(-1)) && stderrLines.findLast(line=>/^(?:[\w.$]*Error)(?: \[[\w_]+\])?: .+/.test(line));
+  const tail=redact(exception || stderrLines.slice(-8).join('\n'));
   if (outcome.spawnError) finish(fail('插件进程无法启动：' + outcome.spawnError));
   if (outcome.timedOut) finish(fail('插件工具超时（' + Math.round(spec.timeoutMs / 1000) + ' 秒），已结束进程'));
   if (outcome.overflow) finish(fail('插件输出超过 1 MB，已结束进程'));
