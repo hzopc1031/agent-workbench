@@ -839,7 +839,7 @@ function openStudioAgent(agent) {
   });
   openDialog(agent.name, studioPinControl('agent', agent), agentSettingsForm(agent, openStudioAgent),
     model.desk.autoloop && agentSchedulePreview(agent),
-    node('details', { class: 'bot-manual' }, node('summary', {}, '手动运行临时任务'), runForm));
+    node('details', { class: 'bot-manual' }, node('summary', {}, '临时任务'), runForm));
   async function refresh() {
     try {
       const { run } = await api(latest);
@@ -3325,7 +3325,7 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
     }
   }
   const title = item.name || getAgent()?.name || 'Agent 节点';
-  const globalChat = workflow && item.scope !== 'local' && button('打开 Agent 会话', () => {
+  const globalChat = workflow && item.scope !== 'local' && button('打开会话', () => {
     const agent = getAgent();
     if (!agent) { showDialogError('请先选择引用的全局 Agent。'); return; }
     openAgentConversation(agent, undefined, () => openWorkflowNodeThread(workflow, item, getAgent, buildEditor, false, inputsSummary));
@@ -3387,7 +3387,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
   const rules = (studioData().botRules ?? []).filter(rule => rule.botKind === kind && rule.botId === bot.id);
   const canRunPreset = studioData().agentNodeExecution;
   const prompt = node('textarea', { name: 'prompt', rows: 2, maxlength: canRunPreset ? 16000 : 2000, required: true,
-    'aria-label': '消息', placeholder: canRunPreset ? '发消息，或填入材料后点「运行预设任务」（Ctrl/Cmd + Enter 快捷发送）' : '发消息或接着提问（Ctrl/Cmd + Enter 快捷发送）' });
+    'aria-label': '消息', placeholder: canRunPreset ? '发消息，或填入材料后点「运行任务」（Ctrl/Cmd + Enter 快捷发送）' : '发消息或接着提问（Ctrl/Cmd + Enter 快捷发送）' });
   prompt.value = draft.prompt ?? '';
   const ruleSelect = select([...(canRunPreset ? [['', 'Agent 预设任务']] : []), ...rules.map(rule => [rule.name, rule.name])],
     selectedRule ?? (canRunPreset ? '' : rules[0]?.name), { 'aria-label': '预设任务' });
@@ -3549,7 +3549,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
       update(error.message);
     }
     startRule.disabled = false;
-  } }, '运行预设任务');
+  } }, '运行任务');
 
   const form = dialogForm('发送', [prompt], async fields => {
     const value = fields.get('prompt').trim();
