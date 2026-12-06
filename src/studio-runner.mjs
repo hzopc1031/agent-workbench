@@ -218,7 +218,7 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         // Whether each input was produced by a tool node or by a model, so plugins can refuse model-chosen write targets.
         inputSources: Object.fromEntries(inputs.map(item => [item.input,
           agents.get(graph.nodes.find(other => other.id === item.nodeId)?.agentId)?.execution?.toolId ? 'tool' : 'agent'])),
-        placement: { workflowId: workflow.id, nodeId: node.id, terminal: !relevant.length, ...(nextTool && { nextTool }), schedule },
+        placement: { workflowId: workflow.id, name: workflow.name, nodeId: node.id, terminal: !relevant.length, ...(nextTool && { nextTool }), schedule },
         cwd: profile.cwd, cliDirectory: directoryFor(agent.cli),
         onInput: actual => record(node, 'running', invocationFromInput(actual)),
         // A built-in tool that starts a CLI of its own (e.g. to pick a column) records that spawn without replacing the tool input.
