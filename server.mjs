@@ -653,8 +653,8 @@ export async function application({
           Origin: origin, 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: action, id: input.id, revision: input.revision, input: { name, description } }) })).json();
         if (made.ok === false) throw failure(400, made.error ?? '麦田拒绝了这个栏目');
-        const group = input.group === undefined ? undefined : value(input, 'group', 12, true);
-        if (group !== undefined) store.setColumnGroup(made.column.name, group);
+        // 栏目跟着发起请求的账户类型走：在哪个类型下管理就归哪个类型，没有「两边」。
+        store.setColumnGroup(made.column.name, group);
         if (action === 'edit' && typeof input.previousName === 'string' && input.previousName && input.previousName !== made.column.name)
           store.renameColumnGroup(input.previousName, made.column.name);
         return send(res, 200, made);

@@ -647,11 +647,11 @@ function agentSkillPicker(agent, onEdit) {
     read: () => changed ? [...selected] : agent?.execution?.skills };
 }
 
-// 分类下拉：选项来自麦田栏目清单，按当前账户类型过滤（没登记归属的栏目两边都显示）；
+// 分类下拉：选项来自麦田栏目清单，只显示当前账户类型的栏目；
 // bot 已存但清单里没有的旧值也保留显示。
 function categoryOptions(current) {
   const groups = studioData().columnGroups ?? {};
-  const names = [...new Set([...(model.columnLibrary ?? []).filter(col => { const g = groups[col.name]; return !g || g === accountGroup; }).map(col => col.name),
+  const names = [...new Set([...(model.columnLibrary ?? []).filter(col => groups[col.name] === accountGroup).map(col => col.name),
     ...(current ? [current] : [])])];
   return [['', '未分类'], ...names.map(name => [name, name])];
 }
@@ -659,6 +659,8 @@ function categoryOptions(current) {
 // 栏目管理：新建、重命名、改说明、删除、改账户类型归属，改的就是发布共用的那份栏目库。
 function openColumnLibraryDialog() {
   const box = node('div', { class: 'stack column-library' });
+  // 栏目是账户类型级别的：弹窗只管当前类型（顶栏切到哪个类型就配置哪个），没有「两边」。
+  const typeLabel = { ai: 'AI类', daily: '日常类' }[accountGroup] ?? accountGroup;
   async function call(body) {
     try { await api('/api/studio/column-library', body); } catch (error) { notify(error.message, true); throw error; }
     await load();
@@ -667,21 +669,16 @@ function openColumnLibraryDialog() {
   }
   function draw() {
     const groups = studioData().columnGroups ?? {};
-    const rows = (model.columnLibrary ?? []).map(col => {
-      const groupSel = select([['', '两边'], ['ai', 'AI类'], ['daily', '日常类']], groups[col.name] ?? '', { 'aria-label': '栏目归属' });
-      groupSel.addEventListener('change', () => call({ action: 'edit', id: col.id, revision: col.revision, name: col.name, description: col.description, group: groupSel.value }));
-      return node('div', { class: 'column-library-row' },
+    const rows = (model.columnLibrary ?? []).filter(col => groups[col.name] === accountGroup).map(col =>
+      node('div', { class: 'column-library-row' },
         node('span', { class: 'column-library-name', title: col.description }, col.name),
-        groupSel,
         button('重命名', () => renameColumn(col)),
-        button('删除', () => removeColumn(col), 'danger'));
-    });
+        button('删除', () => removeColumn(col), 'danger')));
     const name = input('column-name', { maxlength: 40, placeholder: '栏目名称' });
     const description = input('column-description', { maxlength: 500, placeholder: '说明（给写稿 AI 看的定位）' });
-    const groupSel = select([['', '两边'], ['ai', 'AI类'], ['daily', '日常类']], '', { 'aria-label': '新栏目归属' });
     box.replaceChildren(...rows,
-      node('div', { class: 'column-library-row column-library-new' }, name, description, groupSel,
-        button('添加栏目', () => call({ action: 'create', name: name.value.trim(), description: description.value.trim(), group: groupSel.value }).catch(() => {}))));
+      node('div', { class: 'column-library-row column-library-new' }, name, description,
+        button('添加栏目', () => call({ action: 'create', name: name.value.trim(), description: description.value.trim() }).catch(() => {}))));
   }
   async function renameColumn(col) {
     const draft = input('column-rename', { maxlength: 40, required: true });
@@ -705,7 +702,7 @@ function openColumnLibraryDialog() {
     }));
   }
   draw();
-  openDialog('管理栏目', box);
+  openDialog('管理栏目（' + typeLabel + '）', box);
 }
 
 function agentSettingsFields(agent, onEdit) {
