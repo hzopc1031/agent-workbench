@@ -128,3 +128,13 @@ test('the column-picking CLI spawn is reported through onInvocation', async t =>
     chooseColumn: async ({ onInvocation }) => { onInvocation?.(recorded); return { name: '新闻' }; } });
   assert.deepEqual(seen, [recorded]);
 });
+
+test('a CLI session from the column picker keeps a runtime Maitian accepts', async t => {
+  const f = await fixture(t);
+  let actor;
+  const request = f.options.request;
+  await f.run({ chooseColumn: async () => ({ name: '新闻', sessionId: 'sess_abc123' }),
+    request: async (route, body) => { if (body?.type === 'create') actor = body.actor; return request(route, body); } });
+  assert.equal(actor.runtime, 'other');
+  assert.equal(actor.sessionId, 'sess_abc123');
+});

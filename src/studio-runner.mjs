@@ -11,6 +11,7 @@ import { linearWorkflow, orderedWorkflow } from './workflow-graph.mjs';
 import { invocationFromInput } from './cli-invocation.mjs';
 import { safeText } from './store.mjs';
 import { githubDailyDelivery } from './workflow-github-delivery.mjs';
+import { newsWireTool } from './news-wire.mjs';
 
 function displayResult(result) {
   if (!Object.keys(result.fields ?? {}).length) return result.text;
@@ -19,7 +20,8 @@ function displayResult(result) {
 }
 
 const tools = { 'maitian.x-draft': saveMaitianDraft, 'maitian.x-history': toolMaitianXHistory,
-  'workbench.copy-review': reviewEditorialCopy, 'workbench.github-daily-delivery':githubDailyDelivery };
+  'workbench.copy-review': reviewEditorialCopy, 'workbench.github-daily-delivery':githubDailyDelivery,
+  'workbench.news-wire': newsWireTool };
 const defaultReceipts = process.env.AGENT_DESK_RECEIPTS_DB || fileURLToPath(new URL('../.local/tool-receipts.sqlite', import.meta.url));
 
 export function pendingDraft(node) {

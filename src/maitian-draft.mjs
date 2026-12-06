@@ -85,7 +85,8 @@ export async function saveMaitianDraft({ inputs, agent, cliDirectory, runId, rec
         if (row) throw Error('原建稿请求尚无可核对的回执，请按交稿标记核对麦田');
         const selection = await chooseColumn({ manuscript, columns: contract.columns, agent, cliDirectory, onInvocation, skillText });
         const column = selection.name;
-        if (selection.sessionId) actor = { ...actor, runtime: agent.cli, sessionId: selection.sessionId };
+        // 麦田只认 codex / dsh / grok / other 四种来源；zcode、agy 这类 CLI 的会话另记，来源仍是「其他 AI」。
+        if (selection.sessionId) actor = { ...actor, sessionId: selection.sessionId };
         if (!contract.columns.some(item => item.name === column)) throw Error('栏目不在麦田当前目录');
         const claimed = db.prepare('INSERT INTO drafts(digest) VALUES (?) ON CONFLICT DO NOTHING').run(key);
         if (!claimed.changes) throw Error('同稿已有投递正在处理，请查看原轮次');

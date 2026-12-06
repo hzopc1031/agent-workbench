@@ -23,6 +23,12 @@ export const builtinTools = [{
   inputSpecs: [{ name: 'submission', type: 'json', required: true, source: 'any', description: '拟交付稿件，至少包含 title 和 content' }],
   outputSpecs: [{ name: 'proof', type: 'json', required: true, description: '实际文案检查和标题盲测通过回执' }]
 }, {
+  id:'workbench.news-wire',name:'AI 新闻取材',
+  description:'抓取国内新闻平台与英文科技媒体的 AI 报道，按事件聚类，附正文摘要和覆盖源数，供选题评审。',
+  inputs:[],inputSpecs:[],outputs:['candidates','recentlyWritten'],
+  outputSpecs:[{name:'candidates',type:'json',required:true,description:'候选事件：标题、来源列表、原文链接、时间、正文摘要'},
+    {name:'recentlyWritten',type:'json',required:true,description:'最近 24 小时已存草稿的标题，用来避开同一件事'}]
+}, {
   id:'workbench.github-daily-delivery',name:'读取并交付 GitHub 日榜',
   description:'按官方日榜生成稿件，在同一节点按已有栏目权限交付并核验。手动运行仅预览。',
   inputs:[],inputSpecs:[],outputs:['state','postId','reviewText','reviewKey'],
