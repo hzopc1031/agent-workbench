@@ -1538,20 +1538,6 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
   description.value = workflow?.description ?? '';
   const category = select(categoryOptions(workflow?.category), workflow?.category ?? '', { name: 'category' });
   const titleEl = node('h2', { id: 'workflow-title' }, workflow?.name ?? '新建工作流');
-  const rename = button('改名', () => {
-    const draft = input('name', { required:true, maxlength:100, 'aria-label':'新的工作流名称' });
-    draft.value = name.value;
-    openDialog('修改工作流名称', dialogForm('应用名称', [field('工作流名称', draft)], async () => {
-      if (!draft.value.trim()) throw Error('请输入工作流名称');
-      if (draft.value.trim() === name.value) { dialog.close(); return; }
-      name.value = draft.value.trim(); titleEl.textContent = name.value; markDirty();
-      if (!workflow) { dialog.close(); return; }
-      // 应用名称直接走画布保存：只改本地草稿会被当成未保存改动悄悄丢掉。保存失败时错误留在本对话框，画布保留新名字和未保存标记。
-      await saveGraph();
-      dialog.close();
-    }));
-    draft.focus(); draft.select?.();
-  });
   const error = node('p', { class: 'form-error', role: 'alert', hidden: true });
   const linkHint = node('span', { class: 'wf-link-text', role: 'status' });
   const cancelLink = linkButton('取消', () => { selectedEdge = changingEnd = connectFrom = null; renderGraph(); });
@@ -2849,7 +2835,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     node('div', { class: 'workflow-top wf-topbar' },
       node('div', { class: 'workflow-name' },
         node('span', { class: 'studio-card-icon workflow-icon wf-top-icon', 'aria-hidden': 'true' }),
-        titleEl, workflow && rename,
+        titleEl,
         nodeMetaBadge,
         canvasAccount,
         dirtyBadge),
@@ -3757,20 +3743,78 @@ function renderStudioCard(card, startsNewRow) {
       } catch (error) { notify(error.message, true); }
       finally { control.disabled = false; }
     }),
-    studioData().canPauseBots && button(card.paused ? '恢复任务' : '暂停任务', async event => {
-      const control = event.currentTarget || event.target;
-      if (control.disabled) return;
-      control.disabled = true;
-      try {
-        await api('/api/studio/pause', {kind: card.botKind, id: card.id, paused: !card.paused});
-        await load(); render();
-        notify(card.paused ? '任务已恢复，定时从下一次开始，不补跑' : '任务已暂停，手动运行和定时触发均已停用');
-      } catch (error) {
-        try { await load(); render(); } catch {}
-        notify(error.message,true);
-      } finally { control.disabled = false; }
-    }),
-    button('删除', () => deleteStudioCard(card), 'danger')));
+    button('编辑', () => editStudioCard(card)),
+    node('button', { type: 'button', class: 'button card-menu-trigger', 'aria-label': '更多操作', 'aria-haspopup': 'menu',
+      onclick: event => openCardMenu(event.currentTarget || event.target, card) }, '⋯')));
+}
+
+// 卡片编辑：一个弹窗收下所有卡片级可改字段；节点和连线仍在画布里改。
+function editStudioCard(card) {
+  if (card.botKind === 'agent') {
+    const agent = studioData().agents.find(item => item.id === card.id);
+    if (agent) openDialog('Bot 设置', agentSettingsForm(agent));
+    return;
+  }
+  const workflow = studioData().workflows.find(item => item.id === card.id);
+  if (!workflow) return;
+  const name = input('name', { required: true, maxlength: 100 });
+  name.value = workflow.name;
+  const description = node('textarea', { name: 'description', maxlength: 600 });
+  description.value = workflow.description ?? '';
+  const category = select(categoryOptions(workflow.category), workflow.category ?? '', { name: 'category' });
+  const entries = node('div', { class: 'row' },
+    model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
+    button('进画布改节点', () => openWorkflowGraph(workflow)));
+  openDialog('编辑「' + workflow.name + '」', entries, dialogForm('保存', [
+    field('名称', name), field('说明', description), field('分类', category)
+  ], async form => {
+    await api('/api/studio/workflows', { name: form.get('name').trim(), description: form.get('description').trim(),
+      category: form.get('category'), graph: workflow.graph, edgeMode: 'replace',
+      ...(workflow.id ? { id: workflow.id, revision: workflow.updated_at } : {}) });
+    await load(); render();
+    notify('已保存');
+  }));
+}
+
+async function toggleCardPause(card) {
+  try {
+    await api('/api/studio/pause', { kind: card.botKind, id: card.id, paused: !card.paused });
+    await load(); render();
+    notify(card.paused ? '任务已恢复，定时从下一次开始，不补跑' : '任务已暂停，手动运行和定时触发均已停用');
+  } catch (error) {
+    try { await load(); render(); } catch {}
+    notify(error.message, true);
+  }
+}
+
+async function toggleCardPin(card) {
+  try {
+    await api('/api/studio/pin', { kind: card.botKind, id: card.id, pinned: !card.pinnedAt });
+    await load(); render();
+  } catch (error) { notify(error.message, true); }
+}
+
+function closeCardMenu() {
+  document.querySelector('.card-menu')?.remove();
+  document.removeEventListener?.('click', closeCardMenu, true);
+  document.removeEventListener?.('keydown', cardMenuEscape, true);
+}
+function cardMenuEscape(event) { if (event.key === 'Escape') closeCardMenu(); }
+function openCardMenu(anchor, card) {
+  closeCardMenu();
+  const item = (label, action, kind) => node('button', { type: 'button', role: 'menuitem',
+    class: 'button card-menu-item' + (kind ? ' ' + kind : ''),
+    onclick: () => { closeCardMenu(); action(); } }, label);
+  const menu = node('div', { class: 'card-menu', role: 'menu' },
+    item(card.paused ? '恢复任务' : '暂停任务', () => toggleCardPause(card)),
+    item(card.pinnedAt ? '取消置顶' : '置顶到首行', () => toggleCardPin(card)),
+    item('删除', () => deleteStudioCard(card), 'danger'));
+  document.body.append(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.top = Math.min(rect.bottom + 6, window.innerHeight - menu.offsetHeight - 8) + 'px';
+  menu.style.left = Math.max(8, rect.right - menu.offsetWidth) + 'px';
+  setTimeout(() => document.addEventListener?.('click', closeCardMenu, true), 0);
+  document.addEventListener?.('keydown', cardMenuEscape, true);
 }
 
 async function deleteStudioCard(card) {

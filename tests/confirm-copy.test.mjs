@@ -32,6 +32,8 @@ class Element {
   get selectedOptions() { return this.children.filter(child => child instanceof Element && child.value === this.value); }
   focus() {}
   scrollIntoView() {}
+  remove() { }
+  getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
   showModal() { this.open = true; }
   close() { this.open = false; this.emit('close'); }
   querySelector(selector) { return this.findAll(selector)[0]; }
@@ -63,7 +65,7 @@ async function mount(t, { hash, fetch: handle }) {
     FormData: class { constructor(form) { this.form = form; } get(name) { return this.form.findAll('[name="' + name + '"]')[0]?.value ?? null; } },
     window: { addEventListener() {} },
     navigator: { clipboard: { writeText: async value => { copied.push(value); } } },
-    document: { createElement: tag => new Element(tag), querySelector: s => root.findAll(s)[0], querySelectorAll: s => root.findAll(s) },
+    document: { createElement: tag => new Element(tag), querySelector: s => root.findAll(s)[0], querySelectorAll: s => root.findAll(s), body: root },
     setInterval: () => 0, setTimeout: () => 0,
     fetch: async (url, options = {}) => {
       url = url.replace(/^\./, '');
@@ -104,7 +106,10 @@ test('studio delete confirmation copies the Bot name and shows 已复制', async
   });
   const card = root.findAll('.studio-card').find(item => item.findAll('strong').some(s => s.textContent === flow.name));
   assert.ok(card, 'the workflow card is on the page');
-  card.findAll('button').find(b => b.textContent === '删除').emit('click');
+  card.findAll('button').find(b => b.getAttribute('aria-label') === '更多操作').emit('click');
+  const menu = root.findAll('.card-menu')[0];
+  assert.ok(menu, 'the card menu is on the page');
+  menu.findAll('button').find(b => b.textContent === '删除').emit('click');
   for (let i = 0; i < 5; i++) await tick();
   const dialog = root.findAll('#dialog-content')[0];
   assert.match(dialog.textContent, /再输入一遍名称「临时复制工作流」以确认/);
