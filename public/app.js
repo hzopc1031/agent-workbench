@@ -1279,23 +1279,11 @@ function quotaText(quota) {
 async function refreshAllQuotas() {
   const clis = ['agy', 'codex', 'grok', 'zcode'];
   const settled = await Promise.allSettled(clis.map(cli => api('/api/cli/quota', { cli })));
-  let needsKey = false;
   settled.forEach((result, i) => {
     if (result.status === 'fulfilled') cliQuotaCache[clis[i]] = result.value;
-    else if (clis[i] === 'zcode' && /API Key/.test(result.reason.message)) needsKey = true;
     else notify(clis[i] + ' 额度查询失败：' + result.reason.message, true);
   });
   render();
-  if (needsKey) askZcodeKey();
-}
-function askZcodeKey() {
-  openDialog('填入智谱 API Key', dialogForm('保存并查询', [
-    text('登录 bigmodel.cn 控制台，在「API Keys」复制后粘贴。只保存在本机 .local 目录。'),
-    field('API Key', input('key', { required: true, maxlength: 120 }))
-  ], async form => {
-    cliQuotaCache.zcode = await api('/api/cli/quota', { cli: 'zcode', key: form.get('key').trim() });
-    dialog.close(); render();
-  }));
 }
 function cliSettingsPage() {
   const choices = eggData().choices ?? [];

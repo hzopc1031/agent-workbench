@@ -18,7 +18,7 @@ import { ruleSummaries, studioCreation, studioLimits } from './src/studio-contra
 import { studioPluginGuides, studioTools, toolPluginStatus } from './src/studio-tool-catalog.mjs';
 import { maxGuidesPerTurn, readSkillGuides, skillCatalog, validateSkillReferences } from './src/studio-skills.mjs';
 import { isBackgroundCli } from './src/cli-types.mjs';
-import { cliQuota, saveZcodeKey } from './src/cli-quota.mjs';
+import { cliQuota } from './src/cli-quota.mjs';
 import { notifyAutoloopFailures } from './src/clawbot-failures.mjs';
 import { runStudioConversation, runStudioText } from './src/studio-runner.mjs';
 import { agentProfile, manualAgentInputs } from './src/studio-agent.mjs';
@@ -114,7 +114,6 @@ export function defaultDbFile(base = root, env = process.env) {
 export async function application({
   dbFile = defaultDbFile(), port = 0,
   getSource = collect, sendCodex = pushCodex, eggPlan = generateEggPlan, listEggClis = eggClis, skillsDirectory,
-  quotaKeyFile = fileURLToPath(new URL('.local/zcode-quota.json', import.meta.url)),
   studioText = runStudioText, conversationText = runStudioConversation, verifyReceipt, workspace = root, autoloop = createAutoloop(),
   clawbot, resumeClawbot = false
 } = {}) {
@@ -753,11 +752,9 @@ export async function application({
       }
       if (key === '/api/cli/quota') {
         const cli = choice(input, 'cli', ['agy', 'codex', 'grok', 'zcode']);
-        if (cli === 'zcode' && typeof input.key === 'string' && input.key.trim())
-          await saveZcodeKey(quotaKeyFile, input.key.trim());
         const executable = eggSettings().choices.find(option => option.id === cli)?.executable;
         try {
-          return send(res, 200, await cliQuota(cli, executable, quotaKeyFile));
+          return send(res, 200, await cliQuota(cli, executable));
         } catch (error) { throw failure(409, error.message || '额度查询失败'); }
       }
       if (key === '/api/cli/directory') {

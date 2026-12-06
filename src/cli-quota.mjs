@@ -1,6 +1,9 @@
-// 各 CLI 的订阅额度查询：AGY 用官方 `usage` 子命令，Codex 用 ChatGPT 后端只读接口，智谱用监控接口。
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+// 各 CLI 的订阅额度查询：AGY/Grok 用官方 `usage` 子命令，Codex 用 ChatGPT 后端只读接口，
+// 智谱复用 zcode CLI 本地授权凭据（解密后调监控接口），不需要单独的 API Key。
+import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { createDecipheriv, createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 
@@ -81,9 +84,10 @@ export async function codexQuota(home = os.homedir()) {
   return { plan: body.plan_type, items };
 }
 
-// 智谱返回的 TOKENS_LIMIT 按 nextResetTime 升序即 5 小时窗在前、周窗在后。
+// 智谱额度条目按 nextResetTime 升序排，前面的短窗（5 小时）后面的周窗；TOKENS_LIMIT/OAuth 返回的 CREDIT_LIMIT 都收。
 export function parseZcodeQuota(body) {
-  const limits = (body.data?.limits ?? []).filter(limit => limit.type === 'TOKENS_LIMIT')
+  const limits = (body.data?.limits ?? [])
+    .filter(limit => typeof limit.percentage === 'number' && limit.type !== 'TIME_LIMIT')
     .sort((a, b) => (a.nextResetTime ?? 0) - (b.nextResetTime ?? 0));
   const labels = limits.length > 1 ? ['5小时额度', '周额度'] : ['额度'];
   return {
@@ -96,30 +100,51 @@ export function parseZcodeQuota(body) {
   };
 }
 
-export async function zcodeQuota(keyFile) {
-  let apiKey = '';
-  try { apiKey = JSON.parse(await readFile(keyFile, 'utf8')).apiKey ?? ''; } catch { /* 首次使用还没存过 key */ }
-  if (!apiKey) throw new Error('尚未配置智谱 API Key');
-  const call = auth => fetchJson('https://open.bigmodel.cn/api/monitor/usage/quota/limit', { Authorization: auth });
-  let body;
-  try { body = await call(apiKey); }
-  catch (error) {
-    if (!/401|403|未登录|认证/.test(error.message)) throw error;
-    body = await call('Bearer ' + apiKey);
-  }
+// zcode 的凭据密文格式：enc:v2:os:<key指纹hex>:<iv b64url>.<tag b64url>.<密文 b64url>，AES-256-GCM。
+export function decryptZcodeValue(key, value) {
+  const body = value.slice('enc:v2:os:'.length);
+  const [ivPart, tagPart, ctPart] = body.slice(body.indexOf(':') + 1).split('.');
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivPart, 'base64url'));
+  decipher.setAuthTag(Buffer.from(tagPart, 'base64url'));
+  return Buffer.concat([decipher.update(Buffer.from(ctPart, 'base64url')), decipher.final()]).toString('utf8');
+}
+
+const readZcodeKeyringKey = credentialsFile => new Promise((resolve, reject) => {
+  const script = fileURLToPath(new URL('zcode-keyring.ps1', import.meta.url));
+  const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, credentialsFile], { windowsHide: true });
+  let out = '';
+  const timer = setTimeout(() => { child.kill(); reject(new Error('读取 zcode 密钥超时')); }, 15000);
+  child.stdout.on('data', chunk => { out += chunk; });
+  child.on('error', error => { clearTimeout(timer); reject(error); });
+  child.on('close', code => {
+    clearTimeout(timer);
+    const secret = out.trim();
+    const key = Buffer.from(secret, 'base64url');
+    if (code === 0 && key.length === 32) resolve(key);
+    else reject(new Error('未找到 zcode 的本机加密密钥（退出码 ' + code + '），请确认已在 zcode 登录。'));
+  });
+});
+
+export async function fetchZcodeQuota(key, accessToken) {
+  const token = decryptZcodeValue(key, accessToken);
+  const body = await fetchJson('https://open.bigmodel.cn/api/monitor/usage/quota/limit', { Authorization: 'Bearer ' + token });
   return parseZcodeQuota(body);
 }
 
-export async function saveZcodeKey(keyFile, apiKey) {
-  await mkdir(path.dirname(keyFile), { recursive: true });
-  await writeFile(keyFile, JSON.stringify({ apiKey }, null, 2));
+export async function zcodeQuota({ credentialsFile = path.join(os.homedir(), '.zcode', 'v2', 'credentials.json') } = {}) {
+  let creds;
+  try { creds = JSON.parse(await readFile(credentialsFile, 'utf8')); }
+  catch { throw new Error('未找到 zcode 登录凭据，请先在智谱卡片完成网页登录。'); }
+  if (!creds['oauth:bigmodel:access_token']) throw new Error('zcode 尚未完成智谱网页登录，请先在该卡片登录。');
+  const key = await readZcodeKeyringKey(credentialsFile);
+  return fetchZcodeQuota(key, creds['oauth:bigmodel:access_token']);
 }
 
-export async function cliQuota(cli, executable, keyFile) {
+export async function cliQuota(cli, executable) {
   const quota = cli === 'agy' ? await agyQuota(executable ?? '')
     : cli === 'codex' ? await codexQuota()
     : cli === 'grok' ? await grokQuota(executable ?? '')
-    : await zcodeQuota(keyFile);
+    : await zcodeQuota();
   return { cli, fetchedAt: new Date().toISOString(), ...quota,
     items: quota.items.map(item => epochZero(item.resetAt) ? { ...item, resetAt: undefined } : item) };
 }
