@@ -7,6 +7,15 @@ export function xReplyUrl(postId, draft) {
   return intent.href;
 }
 
+// 微信里只能整条显示链接，长 intent 链接先换成短链再发。
+export async function shortXLink(url, { request = fetch } = {}) {
+  const response = await request('https://is.gd/create.php?format=simple&url=' + encodeURIComponent(url),
+    { signal: AbortSignal.timeout(8000), redirect: 'error' });
+  const short = (await response.text()).trim();
+  if (!response.ok || !/^https:\/\/is\.gd\/[A-Za-z0-9]+$/.test(short)) throw Error('短链服务没有返回可用短链');
+  return short;
+}
+
 function xPostId(value) {
   try {
     const url = new URL(value);

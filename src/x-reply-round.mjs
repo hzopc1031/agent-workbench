@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { collectXReplyCandidates } from './x-reply-reader.mjs';
-import { xReplyUrl } from './x-links.mjs';
+import { xReplyUrl, shortXLink } from './x-links.mjs';
 import { toolText } from './studio-tool-cli.mjs';
 import { studioTool } from './studio-tool-catalog.mjs';
 import { runPluginTool } from './tool-plugin-host.mjs';
@@ -9,7 +9,7 @@ const categories = { news:'AI 新闻', leaders:'人物动态', practice:'实用�
 const keys = Object.keys(categories);
 const idle = message => ({ text:'没事可做：' + message, fields:{ state:'nothing', noticeId:'' } });
 
-export function formatXReplyRound(groups, selection) {
+export async function formatXReplyRound(groups, selection, short = shortXLink) {
   if (!Array.isArray(selection) || selection.length !== keys.length) return null;
   const ids = new Set();
   const lines = ['AI 原帖回复候选'];
@@ -24,7 +24,9 @@ export function formatXReplyRound(groups, selection) {
     const link = xReplyUrl(id, text);
     if (link.length > 585) return null;
     ids.add(id);
-    lines.push(`${categories[key]} · @${post.author}`, link);
+    lines.push(`${categories[key]} · @${post.author}`,
+      '原帖 ' + await short(`https://x.com/${post.author}/status/${id}`),
+      '回复 ' + await short(link));
   }
   return { ids:[...ids], message:lines.join('\n') };
 }
@@ -67,7 +69,7 @@ async function enqueue(batch, placement, runId) {
 }
 
 export async function runXReplyRound({ config, placement, runId, skillText, now = Date.now, collect = collectXReplyCandidates,
-  choose = chooseReplies, ready = wechatReady, notify = enqueue }) {
+  choose = chooseReplies, ready = wechatReady, notify = enqueue, short = shortXLink }) {
   const schedule = placement?.schedule;
   const preview = !schedule?.at;
   const stamp = preview ? now() : Date.parse(schedule.at);
@@ -94,7 +96,7 @@ export async function runXReplyRound({ config, placement, runId, skillText, now 
         queries:Object.fromEntries(keys.map(key=>[key,config.queries[key]])), cutoff:stamp, excluded });
       const missing = keys.filter(key=>!groups[key]?.length);
       if (missing.length) return idle('本轮缺少「' + missing.map(key=>categories[key]).join('、') + '」的合格原帖');
-      const formatted = formatXReplyRound(groups, await choose(groups, config, skillText));
+      const formatted = await formatXReplyRound(groups, await choose(groups, config, skillText), short);
       if (!formatted) return idle('未得到三条不同原帖的有效拟回复');
       batch = { slot, message:formatted.message, ids:JSON.stringify(formatted.ids) };
       if (preview) return { text:'手动预览\n\n' + batch.message, fields:{ state:'preview', noticeId:'' } };

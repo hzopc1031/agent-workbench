@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { formatXReplyRound, runXReplyRound } from '../src/x-reply-round.mjs';
+import { shortXLink } from '../src/x-links.mjs';
 
 const keys = ['news','leaders','practice'];
 const ids = ['2128180097371021401','2128180097371021402','2128180097371021403'];
@@ -11,23 +12,37 @@ const groups = Object.fromEntries(keys.map((key,index)=>[key,[{id:ids[index],aut
 const selection = keys.map((category,index)=>({category,id:ids[index],draft:'这个做法在低延迟场景也适用吗？'}));
 const tick = { rule:'每小时回复候选', at:'2026-12-03T10:00:00Z' };
 const placement = { workflowId:'my-agent', nodeId:'my-agent', schedule:tick };
+const shortener = made => async url => { made.push(url); return 'https://is.gd/s' + made.length; };
 
-test('一条微信只放新闻、人物、干货各一条，原帖 ID 与拟回复都可读回', () => {
-  const { message } = formatXReplyRound(groups,selection);
+test('一条微信只放三栏各一条：原帖和预填回复都换成短链', async () => {
+  const made = [];
+  const { ids: selected, message } = await formatXReplyRound(groups, selection, shortener(made));
+  assert.deepEqual(selected, ids);
   const lines = message.split('\n');
-  assert.equal(lines.length,7);
-  assert.match(lines[1],/^AI 新闻 /);
-  assert.match(lines[3],/^人物动态 /);
-  assert.match(lines[5],/^实用干货 /);
-  for (const [index, line] of [lines[2],lines[4],lines[6]].entries()) {
-    const link = new URL(line);
-    assert.equal(link.origin + link.pathname,'https://x.com/intent/tweet');
-    assert.equal(link.searchParams.get('in_reply_to'),ids[index]);
-    assert.equal(link.searchParams.get('text'),selection[index].draft);
+  assert.equal(lines.length, 10);
+  for (const [index, at] of [[0, 2], [1, 5], [2, 8]]) {
+    assert.match(lines[at - 1], new RegExp('^' + { news:'AI 新闻', leaders:'人物动态', practice:'实用干货' }[keys[index]] + ' · @'));
+    assert.equal(lines[at], '原帖 https://is.gd/s' + (index * 2 + 1));
+    assert.equal(lines[at + 1], '回复 https://is.gd/s' + (index * 2 + 2));
+    assert.equal(made[index * 2], `https://x.com/${keys[index]}/status/${ids[index]}`);
+    const reply = new URL(made[index * 2 + 1]);
+    assert.equal(reply.origin + reply.pathname, 'https://x.com/intent/tweet');
+    assert.equal(reply.searchParams.get('in_reply_to'), ids[index]);
+    assert.equal(reply.searchParams.get('text'), selection[index].draft);
   }
-  assert.equal(formatXReplyRound(groups,selection.slice(0,2)),null);
-  assert.equal(formatXReplyRound(groups,[{...selection[0],id:ids[2]},...selection.slice(1)]),null);
-  assert.equal(formatXReplyRound(groups,[{...selection[0],draft:'消息'.repeat(60)},...selection.slice(1)]),null);
+  assert.equal(await formatXReplyRound(groups, selection.slice(0, 2), shortener([])), null);
+  assert.equal(await formatXReplyRound(groups, [{ ...selection[0], id: ids[2] }, ...selection.slice(1)], shortener([])), null);
+  assert.equal(await formatXReplyRound(groups, [{ ...selection[0], draft: '消息'.repeat(60) }, ...selection.slice(1)], shortener([])), null);
+});
+
+test('短链只接受 is.gd 返回的短地址', async () => {
+  const asked = [];
+  const short = await shortXLink('https://x.com/a/status/1', { request: async url => { asked.push(url); return new Response('https://is.gd/abc123\n'); } });
+  assert.equal(short, 'https://is.gd/abc123');
+  assert.equal(asked[0], 'https://is.gd/create.php?format=simple&url=' + encodeURIComponent('https://x.com/a/status/1'));
+  await assert.rejects(shortXLink('https://x.com/a/status/1', { request: async () => new Response('Error: blocked') }), /短链/);
+  await assert.rejects(shortXLink('https://x.com/a/status/1', { request: async () => new Response('https://evil.example/x') }), /短链/);
+  await assert.rejects(shortXLink('https://x.com/a/status/1', { request: async () => new Response('', { status: 500 }) }), /短链/);
 });
 
 test('定时同一小时只进一次微信队列，手动预览和缺类都不发送', async t=>{
@@ -36,7 +51,7 @@ test('定时同一小时只进一次微信队列，手动预览和缺类都不�
   const config={enabled:true,agentId:placement.workflowId,rule:tick.rule,queries:{news:'news',leaders:'leaders',practice:'practice'},
     database:path.join(root,'rounds.sqlite')};
   const calls=[];
-  const options={ config,placement,skillText:'按具体细节接话',now:()=>Date.parse(tick.at),ready:async()=>true, collect:async ({excluded})=>{
+  const options={ config,placement,skillText:'按具体细节接话',now:()=>Date.parse(tick.at),ready:async()=>true,short:async url=>'https://is.gd/'+url.length, collect:async ({excluded})=>{
     if (excluded.size) assert.deepEqual([...excluded],ids);
     return groups;
   },choose:async (_groups,_config,skillText)=>{
