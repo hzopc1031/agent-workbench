@@ -80,7 +80,7 @@ test('核验入箱后发送 X 草稿箱与来源原帖回复，按稿件编号�
   assert.equal(result.fields.state,'awaiting-user-review');
   assert.equal(result.fields.reviewKey,'x-draft:'+id);
   const [drafts, firstLine, replyLine] = result.fields.reviewText.split('\n');
-  assert.equal(drafts, 'X 草稿箱 https://x.com/compose/post/unsent/drafts');
+  assert.equal(drafts, '【专栏】X 草稿箱 https://x.com/compose/post/unsent/drafts');
   assert.match(firstLine, /^稿件开头：原稿/);
   const intent = new URL(replyLine.replace(/^回复来源原帖 /, ''));
   assert.equal(intent.origin + intent.pathname, 'https://x.com/intent/tweet');

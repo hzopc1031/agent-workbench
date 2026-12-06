@@ -197,7 +197,7 @@ export async function deliverColumn({ inputs, placement, runId, policies, reques
         }
       }
       const state = draft ? 'awaiting-user-review' : 'published';
-      const { reviewUrl, replyUrl, ...notice } = draft && p.reviewOrigin ? xDraftReviewNotice(id,saved.submission) : noNotice;
+      const { reviewUrl, replyUrl, ...notice } = draft && p.reviewOrigin ? xDraftReviewNotice(id,saved.submission,p.column) : noNotice;
       saved.stage = state; saved.evidence = readback ?? e; saved.maitianState = x.state;
       if (reviewUrl) saved.reviewUrl = reviewUrl;
       if (replyUrl) saved.replyUrl = replyUrl;

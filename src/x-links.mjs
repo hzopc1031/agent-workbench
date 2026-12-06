@@ -26,12 +26,12 @@ export function xSourceReplyUrl(submission) {
   return xReplyUrl(postId, draft);
 }
 
-export function xDraftReviewNotice(id, submission) {
+export function xDraftReviewNotice(id, submission, name) {
   const replyUrl = xSourceReplyUrl(submission);
   const firstLine = submission.content.trim().split(/\r?\n/, 1)[0];
   const excerpt = [...firstLine];
   const locator = excerpt.slice(0, 36).join('') + (excerpt.length > 36 ? '…' : '');
-  const lines = ['X 草稿箱 ' + xDraftsUrl, '稿件开头：' + locator];
+  const lines = [(name ? '【' + name + '】' : '') + 'X 草稿箱 ' + xDraftsUrl, '稿件开头：' + locator];
   if (replyUrl) lines.push('回复来源原帖 ' + replyUrl);
   return { reviewUrl: xDraftsUrl, replyUrl, reviewText: lines.join('\n'), reviewKey: 'x-draft:' + id };
 }
