@@ -1002,7 +1002,7 @@ function openEggBot(draft = '', replyTo) {
     request = null;
   }
   function draw(previous = false) {
-    const ordered = [...entries.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+    const ordered = [...entries.values()].sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0) || String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
     const nextView = ordered.map(entry => [entry.id, entry.state, entry.updated_at]).join('|');
     if (nextView === lastView) return ordered;
     const height = thread.scrollHeight, top = thread.scrollTop;
