@@ -701,7 +701,7 @@ function openColumnLibraryDialog() {
     openDialog('删除栏目「' + col.name + '」', dialogForm('删除', [
       text('删除后使用它的任务变成未分类；正在被定时投递使用的栏目会拒绝删除。')
     ], async () => {
-      await call({ action: 'delete', name: col.name });
+      await call({ action: 'delete', name: col.name, group: accountGroup });
       dialog.close();
       openColumnLibraryDialog();
     }));

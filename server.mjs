@@ -632,7 +632,7 @@ export async function application({
         return send(res, 200, { columns });
       }
       if (key === '/api/studio/column-library') {
-        // 栏目库增删改：新建和改名改说明走麦田自己的校验接口，删除和归属由工作台处理。
+        // 栏目库增删改：新建和改名改说明走麦田自己的校验接口（同名按账户类型约束），删除按名字+类型。
         const action = choice(input, 'action', ['create', 'edit', 'delete']);
         if (action === 'delete') {
           const name = value(input, 'name', 40);
@@ -644,24 +644,16 @@ export async function application({
             const names = users.map(id => { try { return store.studioWorkflow(id).name; } catch { return id.slice(0, 8); } });
             throw failure(409, '栏目「' + name + '」正在被定时投递使用（' + names.join('、') + '），先把登记改到其他栏目再删');
           }
-          store.deletePublishColumn(name);
+          store.deletePublishColumn(name, group);
           return send(res, 200, { ok: true, deleted: name });
         }
         const name = value(input, 'name', 40), description = value(input, 'description', 500, true);
-        // 同名只在本账户类型内冲突；栏目归属跟着发起请求的账户类型走，没有「两边」。
-        const owner = store.publishColumnOwner(name);
-        if (owner && owner.group === group && !(action === 'edit' && input.id === owner.id))
-          throw failure(409, '「' + name + '」当前账户类型已有同名栏目，换个名字');
         const maitianOrigin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
         const response = await fetch(maitianOrigin + '/api/prep/columns', { method: 'POST', headers: {
           Origin: origin, 'Content-Type': 'application/json', 'X-Account-Group': group },
           body: JSON.stringify({ type: action, id: input.id, revision: input.revision, input: { name, description } }) });
         const made = await response.json();
         if (!response.ok || made.ok === false) throw failure(response.status === 409 ? 409 : 400, made.error ?? '麦田拒绝了这次栏目修改');
-        // 栏目跟着发起请求的账户类型走：在哪个类型下管理就归哪个类型，没有「两边」。
-        store.setColumnGroup(made.column.name, group);
-        if (action === 'edit' && typeof input.previousName === 'string' && input.previousName && input.previousName !== made.column.name)
-          store.renameColumnGroup(input.previousName, made.column.name);
         return send(res, 200, made);
       }
       if (key === '/api/studio/conversation') return send(res, 202, await conversation.send(input));
