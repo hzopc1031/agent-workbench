@@ -648,6 +648,11 @@ export async function application({
           return send(res, 200, { ok: true, deleted: name });
         }
         const name = value(input, 'name', 40), description = value(input, 'description', 500, true);
+        // 重名检查是全库的，而弹窗只显示当前类型的栏目：撞名时直接说清属于哪个类型。
+        const owner = store.publishColumnOwner(name);
+        if (owner && !(action === 'edit' && input.id === owner.id))
+          throw failure(409, '「' + name + '」已经是' + ({ ai: 'AI类', daily: '日常类' }[owner.group] ?? '其他账户类型') +
+            '的栏目，切到该账户类型可管理，或换个名字');
         const maitianOrigin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
         const response = await fetch(maitianOrigin + '/api/prep/columns', { method: 'POST', headers: {
           Origin: origin, 'Content-Type': 'application/json' },

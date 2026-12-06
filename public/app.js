@@ -669,16 +669,21 @@ function openColumnLibraryDialog() {
   }
   function draw() {
     const groups = studioData().columnGroups ?? {};
-    const rows = (model.columnLibrary ?? []).filter(col => groups[col.name] === accountGroup).map(col =>
-      node('div', { class: 'column-library-row' },
-        node('span', { class: 'column-library-name', title: col.description }, col.name),
-        button('编辑', () => editColumn(col)),
-        button('删除', () => removeColumn(col), 'danger')));
+    const row = col => node('div', { class: 'column-library-row' },
+      node('span', { class: 'column-library-name', title: col.description }, col.name),
+      button('编辑', () => editColumn(col)),
+      button('删除', () => removeColumn(col), 'danger'));
+    const section = (label, cols) => node('div', { class: 'column-library-section' },
+      node('h4', {}, label + '（' + cols.length + '）'), ...cols.map(row));
+    const library = model.columnLibrary ?? [];
     const name = input('column-name', { maxlength: 40, placeholder: '栏目名称' });
     const description = input('column-description', { maxlength: 500, placeholder: '说明（必填，给写稿 AI 看的定位）' });
-    box.replaceChildren(...rows,
+    box.replaceChildren(
+      section('AI类栏目', library.filter(col => groups[col.name] === 'ai')),
+      section('日常类栏目', library.filter(col => groups[col.name] === 'daily')),
+      ...(([...library.filter(col => !groups[col.name])]).length ? [section('其他', library.filter(col => !groups[col.name]))] : []),
       node('div', { class: 'column-library-row column-library-new' }, name, description,
-        button('添加栏目', () => {
+        button('添加栏目（归' + typeLabel + '）', () => {
           const column = name.value.trim(), text = description.value.trim();
           if (!column || !text) { notify('栏目名称和说明都要填，说明是给写稿 AI 看的定位', true); return; }
           call({ action: 'create', name: column, description: text }).catch(() => {});

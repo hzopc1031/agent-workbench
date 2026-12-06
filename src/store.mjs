@@ -881,6 +881,12 @@ export function openStore(file, { readOnly = false } = {}) {
       q('DELETE FROM publish_columns WHERE id=?').run(row.id);
       q('DELETE FROM studio_settings WHERE key=?').run('column_group/' + name);
     }),
+    publishColumnOwner: name => {
+      const row = q('SELECT record FROM publish_columns WHERE name=?').get(name);
+      if (!row) return null;
+      const record = JSON.parse(row.record);
+      return { id: record.id, revision: record.revision, group: studioSetting('column_group/' + name) ?? '' };
+    },
     setColumnGroup: (name, group) => group ? setStudioSetting('column_group/' + name, group)
       : q('DELETE FROM studio_settings WHERE key=?').run('column_group/' + name),
     renameColumnGroup: (from, to) => {
