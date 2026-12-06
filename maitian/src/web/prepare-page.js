@@ -12,7 +12,7 @@ export function columnManager(esc,columns=[]) {
 }
 export function prepareSections(esc,data) {
   lastData=data;
-  // 筛选只列当前账户类型发布记录里出现过的栏目；栏目定义本身是全局的。
+  // 筛选只列当前账户类型发布记录里出现过的栏目。
   const columns=[...new Set(data.rows.map(row=>row.column).filter(Boolean))];
   if(activeColumn!=='全部'&&!columns.includes(activeColumn))activeColumn='全部';
   const shown=activeColumn==='全部'?data.rows:data.rows.filter(row=>row.column===activeColumn);
@@ -73,7 +73,7 @@ export function initPreparePage({esc,api,toast}) {
    const editing=!!form.dataset.editId;
    try{
      const input={name:form.elements.namedItem('name').value,description:form.elements.namedItem('description').value};
-     const response=await fetch('/api/prep/columns',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:editing?'edit':'create',input,...(editing?{id:form.dataset.editId,revision:Number(form.dataset.revision)}:{})})}),result=await response.json();
+     const response=await fetch('/api/prep/columns?group='+encodeURIComponent(lastData?.group??'ai'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:editing?'edit':'create',input,...(editing?{id:form.dataset.editId,revision:Number(form.dataset.revision)}:{})})}),result=await response.json();
      if(!response.ok)throw Error(result.error||'栏目保存失败');
      const data=await api('/api/prep/status');lastData=data;root.querySelector('#status-sections').innerHTML=prepareSections(esc,data);
      const panel=root.querySelector('#column-manager');panel.innerHTML=columnManager(esc,data.columns);panel.querySelector('[data-column-message]').textContent=editing?`栏目已更新，同步 ${result.updatedRecords} 条记录。`:'栏目已创建，AI 交稿时即可选择。';toast(editing?'栏目已更新':'栏目已创建');

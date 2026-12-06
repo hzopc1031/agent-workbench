@@ -19,12 +19,13 @@ export function initPrepColumns(db) {
     }catch(e){db.exec('ROLLBACK');throw e;}
     return;
   }
-  // 名称从全库唯一改为按账户类型唯一：补 account_group 列并重建表，旧记录按工作台归属映射。
+  // 旧表的名称全库唯一，这里改成按账户类型唯一并补 account_group 列；旧记录的类型取自工作台登记，没有就归默认类型。
   const perType=db.prepare("PRAGMA table_info(publish_columns)").all().some(c=>c.name==='account_group');
   if(perType)return;
   db.exec('BEGIN IMMEDIATE');
   try{
-    const groupOf=name=>{const kv=db.prepare("SELECT value FROM studio_settings WHERE key='column_group/"+name.replaceAll("'","''")+"'").get();return kv?.value??'ai';};
+    const owner=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_settings'").get();
+    const groupOf=name=>(owner&&db.prepare("SELECT value FROM studio_settings WHERE key=?").get('column_group/'+name)?.value)||'ai';
     const rows=db.prepare('SELECT id,name,record FROM publish_columns').all().map(r=>{
       const record=JSON.parse(r.record),group=record.account_group??groupOf(r.name);
       record.account_group=group;

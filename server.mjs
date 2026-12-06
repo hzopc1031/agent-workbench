@@ -103,6 +103,18 @@ function send(res, status, payload, type = 'application/json', panel = false) {
   res.end(type === 'application/json' ? json(payload) : payload);
 }
 
+// 任务的分类就是它的发布栏目：登记文件里的 column 跟着工作流分类走，改分类即改发布目标。
+export function registryFollows(store, workflowIds, file = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url))) {
+  let registry;
+  try { registry = JSON.parse(readFileSync(file, 'utf8')); } catch { return; }
+  let changed = false;
+  for (const workflowId of workflowIds) {
+    const column = store.botCategory('workflow', workflowId);
+    if (registry[workflowId] && column && registry[workflowId].column !== column) { registry[workflowId].column = column; changed = true; }
+  }
+  if (changed) writeFileSync(file, JSON.stringify(registry, null, 2) + '\n');
+}
+
 // AGENT_WORKBENCH_DB names the database. Without it, an existing database from before the rename
 // (.local/yiwen.sqlite) stays in use until .local/agent-workbench.sqlite exists.
 export function defaultDbFile(base = root, env = process.env) {
@@ -632,28 +644,23 @@ export async function application({
         return send(res, 200, { columns });
       }
       if (key === '/api/studio/column-library') {
-        // 栏目库增删改：新建和改名改说明走麦田自己的校验接口（同名按账户类型约束），删除按名字+类型。
+        // 栏目库增删改：新建和改名改说明走麦田自己的接口（同名只在同一账户类型内不允许），删除按名字+类型。
         const action = choice(input, 'action', ['create', 'edit', 'delete']);
+        const owner = group || DEFAULT_GROUP;
         if (action === 'delete') {
           const name = value(input, 'name', 40);
-          const file = fileURLToPath(new URL('.local/maitian-columns.json', import.meta.url));
-          let registry = {};
-          try { registry = JSON.parse(readFileSync(file, 'utf8')); } catch { /* 没有登记文件时栏目都能删 */ }
-          const users = Object.entries(registry).filter(([, entry]) => entry?.column === name).map(([id]) => id);
-          if (users.length) {
-            const names = users.map(id => { try { return store.studioWorkflow(id).name; } catch { return id.slice(0, 8); } });
-            throw failure(409, '栏目「' + name + '」正在被定时投递使用（' + names.join('、') + '），先把登记改到其他栏目再删');
-          }
-          store.deletePublishColumn(name, group);
+          store.deletePublishColumn(name, owner);
           return send(res, 200, { ok: true, deleted: name });
         }
         const name = value(input, 'name', 40), description = value(input, 'description', 500, true);
         const maitianOrigin = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
-        const response = await fetch(maitianOrigin + '/api/prep/columns', { method: 'POST', headers: {
-          Origin: origin, 'Content-Type': 'application/json', 'X-Account-Group': group },
+        const response = await fetch(maitianOrigin + '/api/prep/columns?group=' + encodeURIComponent(owner), { method: 'POST', headers: {
+          Origin: origin, 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: action, id: input.id, revision: input.revision, input: { name, description } }) });
         const made = await response.json();
         if (!response.ok || made.ok === false) throw failure(response.status === 409 ? 409 : 400, made.error ?? '麦田拒绝了这次栏目修改');
+        if (action === 'edit' && input.previousName && input.previousName !== made.column.name)
+          registryFollows(store, store.followColumnRename(input.previousName, made.column.name, owner));
         return send(res, 200, made);
       }
       if (key === '/api/studio/conversation') return send(res, 202, await conversation.send(input));
@@ -697,7 +704,7 @@ export async function application({
           cli: choice(input, 'cli', executionClis, true),
           model: input.model !== undefined ? modelName(input, 'model') : undefined,
           description: value(input, 'description', studioLimits.description, true), execution: input.execution, accountGroup: group,
-          category: value(input, 'category', 60, true)
+          category: input.category === undefined ? undefined : value(input, 'category', 60, true)
         });
         if (id) {
           // Scheduled skill runs use the same runner that reads the Agent definition on each run.
@@ -804,7 +811,8 @@ export async function application({
       if (key === '/api/studio/workflows') {
         const id = value(input, 'id', 80, true);
         if (id) assertAvailable('workflow', id);
-        const options = { id, name: value(input, 'name', studioLimits.name), description: value(input, 'description', studioLimits.description, true), accountGroup: group, category: value(input, 'category', 60, true) };
+        const options = { id, name: value(input, 'name', studioLimits.name), description: value(input, 'description', studioLimits.description, true), accountGroup: group,
+          category: input.category === undefined ? undefined : value(input, 'category', 60, true) };
         if (input.graph !== undefined) {
           // Editors without binding controls send bare { from, to } edges; keep what the saved graph already has.
           options.lenientBindings = Array.isArray(input.graph?.edges) && input.graph.edges.some(edge => edge && edge.bindings === undefined);
@@ -834,6 +842,7 @@ export async function application({
           if (new Set(options.agentIds).size !== options.agentIds.length) throw failure(400, '全局 Agent 引用重复');
         }
         const savedFlow = store.saveStudioWorkflow(options);
+        registryFollows(store, [savedFlow.id]);
         if (id && dbFile !== ':memory:') {
           const workflowCommand = workflowCommandFor(savedFlow.id);
           await autoloop.syncBotAgent?.({ kind: 'workflow', bot: savedFlow, workflowCommand }).catch(() => {});

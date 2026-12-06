@@ -871,15 +871,25 @@ export function openStore(file, { readOnly = false } = {}) {
     .run(key, value);
   const accountGroupOf = id => studioSetting('account_group/workflow/' + id) ?? DEFAULT_GROUP;
   const accountGroupList = () => { try { return JSON.parse(q("SELECT value FROM meta WHERE key='maitian:account-groups'").get()?.value ?? '[]'); } catch { return []; } };
+  // 任务分类按栏目名引用。只取同一账户类型里指向这个名字的任务，另一个类型的同名栏目互不影响。
+  const categoryKeys = (name, accountGroup) => q("SELECT key FROM studio_settings WHERE value=? AND key LIKE 'category/%'").all(name).map(row => row.key)
+    .filter(key => { const [, kind, id] = key.split('/'); return (studioSetting('account_group/' + kind + '/' + id) ?? DEFAULT_GROUP) === accountGroup; });
 
   return {
     close: () => db.close(), project, projects, assertProject, saveSource, sources, task, updateTask,
-    // 栏目库删除。库本体归麦田（同名按账户类型各自唯一），工作台只补麦田没有的删除。
+    botCategory: (kind, id) => studioSetting('category/' + kind + '/' + id) ?? '',
+    // 栏目库本体归麦田，同名只在同一账户类型内唯一。删除和改名由工作台同步任务分类。
     deletePublishColumn: (name, accountGroup) => tx(() => {
       const row = q('SELECT id FROM publish_columns WHERE name=? AND account_group=?').get(name, accountGroup);
       if (!row) throw failure(404, '栏目不存在：' + name);
       q('DELETE FROM publish_columns WHERE id=?').run(row.id);
+      for (const key of categoryKeys(name, accountGroup)) q('DELETE FROM studio_settings WHERE key=?').run(key);
     }),
+    followColumnRename: (from, to, accountGroup) => {
+      const keys = categoryKeys(from, accountGroup);
+      for (const key of keys) setStudioSetting(key, to);
+      return keys.filter(key => key.startsWith('category/workflow/')).map(key => key.slice('category/workflow/'.length));
+    },
     zcodeReceipt() {
       try { return JSON.parse(studioSetting('zcode_login_receipt') || 'null'); } catch { return null; }
     },

@@ -689,7 +689,6 @@ function openColumnLibraryDialog() {
     description.value = col.description;
     openDialog('编辑栏目「' + col.name + '」', dialogForm('保存', [field('名称', name), field('说明', description)], async form => {
       const newName = form.get('name').trim(), newDesc = form.get('description').trim();
-      if (!newName || !newDesc) { notify('名称和说明都要填', true); return; }
       if (newName === col.name && newDesc === col.description) { dialog.close(); openColumnLibraryDialog(); return; }
       await call({ action: 'edit', id: col.id, revision: col.revision, name: newName, description: newDesc, previousName: col.name });
       dialog.close();
@@ -699,9 +698,9 @@ function openColumnLibraryDialog() {
   }
   function removeColumn(col) {
     openDialog('删除栏目「' + col.name + '」', dialogForm('删除', [
-      text('删除后使用它的任务变成未分类；正在被定时投递使用的栏目会拒绝删除。')
+      text('删除后使用它的任务变成未分类。')
     ], async () => {
-      await call({ action: 'delete', name: col.name, group: accountGroup });
+      await call({ action: 'delete', name: col.name });
       dialog.close();
       openColumnLibraryDialog();
     }));
@@ -3749,7 +3748,7 @@ function renderStudioCard(card, startsNewRow) {
       finally { control.disabled = false; }
     }),
     button('编辑', () => editStudioCard(card)),
-    node('button', { type: 'button', class: 'button card-menu-trigger', 'aria-label': '更多操作', 'aria-haspopup': 'menu',
+    node('button', { type: 'button', class: 'button secondary card-menu-trigger', 'aria-label': '更多操作', 'aria-haspopup': 'menu',
       onclick: event => openCardMenu(event.currentTarget || event.target, card) }, '⋯')));
 }
 
@@ -3767,9 +3766,10 @@ function editStudioCard(card) {
   const description = node('textarea', { name: 'description', maxlength: 600 });
   description.value = workflow.description ?? '';
   const category = select(categoryOptions(workflow.category), workflow.category ?? '', { name: 'category' });
+  // 两个入口都会打开别的弹窗，先关掉编辑弹窗，免得留着一份旧表单。
   const entries = node('div', { class: 'row' },
-    model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
-    button('进画布改节点', () => openWorkflowGraph(workflow)));
+    model.desk.autoloop && button('定时规则', () => { dialog.close(); botRulesDialog('workflow', workflow); }),
+    button('进画布改节点', () => { dialog.close(); openWorkflowGraph(workflow); }));
   openDialog('编辑「' + workflow.name + '」', entries, dialogForm('保存', [
     field('名称', name), field('说明', description), field('分类', category)
   ], async form => {
@@ -3808,7 +3808,7 @@ function cardMenuEscape(event) { if (event.key === 'Escape') closeCardMenu(); }
 function openCardMenu(anchor, card) {
   closeCardMenu();
   const item = (label, action, kind) => node('button', { type: 'button', role: 'menuitem',
-    class: 'button card-menu-item' + (kind ? ' ' + kind : ''),
+    class: 'button ' + (kind ?? 'secondary') + ' card-menu-item',
     onclick: () => { closeCardMenu(); action(); } }, label);
   const menu = node('div', { class: 'card-menu', role: 'menu' },
     item(card.paused ? '恢复任务' : '暂停任务', () => toggleCardPause(card)),
@@ -3907,12 +3907,9 @@ function overview() {
     for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.getAttribute('data-studio-kind') === id));
     drawStudioCards(gallery);
   };
-  // 分类筛选行：只列已有 bot 的分类（按麦田清单顺序）+ 未分类；没有分类时整行不显示。
+  // 分类下拉列当前账户类型的全部栏目（和「管理栏目」里的一致，没任务的栏目也列）+ 未分类。
   const cardsAll = studioCards();
-  const libraryNames = (model.columnLibrary ?? []).map(col => col.name);
-  const catNames = [...libraryNames.filter(name => cardsAll.some(card => card.category === name)),
-    ...[...new Set(cardsAll.map(card => card.category).filter(Boolean))].filter(name => !libraryNames.includes(name))];
-  const catOptions = [['', '全部分类'], ...catNames.map(name => [name, name]),
+  const catOptions = [['', '全部分类'], ...(model.columnLibrary ?? []).filter(col => col.account_group === accountGroup).map(col => [col.name, col.name]),
     ...(cardsAll.some(card => !card.category) ? [['__none__', '未分类']] : []), ['__manage__', '管理栏目…']];
   if (model.studioCat && !catOptions.some(([id]) => id === model.studioCat)) model.studioCat = '';
   const catSelect = select(catOptions, model.studioCat ?? '', { 'aria-label': '按分类筛选' });

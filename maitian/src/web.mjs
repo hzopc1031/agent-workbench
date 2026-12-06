@@ -411,7 +411,10 @@ export async function handle(req, res, { agentRoute } = {}) {
     if(req.method!=='GET')return send(res,405,{error:'状态汇总仅供读取'},undefined,{allow:'GET'});
     const {group,scope,xId}=requestScope(u.searchParams),owned=scope?new Set(PLATFORM_CATALOG.filter(p=>ownsPlatform(scope,p.id)).map(p=>p.id)):undefined;
     try{if(scope)xAccountConfig(config,xId,db);}catch(error){return send(res,400,{error:error.message});}
-    return send(res,200,{...readPrepStatus(db,{config,xAccountId:xId,selected:selectedPlatforms(db,group?.id),allowed:owned,capabilities:prep.publicCapabilities(),secrets:[W.key,W.widgetToken]}),xPublishAccounts:xPublishAccounts().filter(a=>ownsXAccount(scope,a.id))});
+    const status=readPrepStatus(db,{config,xAccountId:xId,selected:selectedPlatforms(db,group?.id),allowed:owned,capabilities:prep.publicCapabilities(),secrets:[W.key,W.widgetToken]});
+    // 栏目按账户类型各自一套，页面只列当前类型的。
+    status.columns=status.columns.filter(c=>!group||c.account_group===group.id);
+    return send(res,200,{...status,group:group?.id??DEFAULT_GROUP,xPublishAccounts:xPublishAccounts().filter(a=>ownsXAccount(scope,a.id))});
   }
   if (u.pathname === '/api/prep/rules-module' && req.method==='GET') return send(res,200,fs.readFileSync(path.join(DIR,'platform-rules.mjs')),'text/javascript; charset=utf-8');
   if (u.pathname === '/api/prep' && req.method === 'GET') return send(res, 200, { capabilities: prep.publicCapabilities(), rules:platformRules(config), records: ageReview.forRecords(prep.list()) });
@@ -424,7 +427,7 @@ export async function handle(req, res, { agentRoute } = {}) {
       let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>16384)return send(res,413,{error:'请求过大'});}
       const a=JSON.parse(body);if(!a||Object.keys(a).some(k=>!['type','id','input','revision','actor'].includes(k)))throw Object.assign(Error('栏目管理字段不对'),{code:'INVALID_INPUT'});
       if(actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'当前有操作运行，请稍后再管理栏目'});
-      return send(res,200,managePrepColumn(db,a,req.headers['x-account-group']==='daily'?'daily':'ai'));
+      return send(res,200,managePrepColumn(db,a,requestScope(u.searchParams).group?.id??'ai'));
     }catch(e){return send(res,e.code==='CONFLICT'?409:e.code==='NOT_FOUND'?404:400,{code:e.code??'INVALID_INPUT',error:redactL1(e.message,[W.key,W.widgetToken])});}
   }
   if (u.pathname === '/api/prep/ai-prompt' && req.method === 'GET') {

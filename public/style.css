@@ -970,15 +970,15 @@ label.check input, .checkline input {
 .studio-card-tags .badge { min-height: 20px; padding: 1px 8px; font-size: 11.5px; }
 .studio-schedules { flex: 1 0 100%; min-width: 0; display: grid; justify-items: start; gap: 4px; }
 .studio-card-tags .studio-schedule { max-width: 100%; overflow-wrap: anywhere; }
-.studio-card-actions { gap: 5px; padding: 6px 14px 10px; }
-.studio-card-actions .button { min-height: 26px; padding: 2px 9px; font-size: 12px; }
 .card-menu {
   position: fixed; z-index: 80; display: grid; min-width: 9.5em; padding: 4px; gap: 2px;
   border: 1px solid var(--line-strong); border-radius: var(--radius-md);
   background: var(--surface); box-shadow: var(--shadow-lg);
 }
-.card-menu-item { justify-self: stretch; text-align: left; border: none; min-height: 28px; }
-.card-menu-trigger { min-width: 30px; font-weight: 500; letter-spacing: 1px; }
+/* 菜单项是平铺的文字行，不带按钮底色；删除沿用红字。 */
+.card-menu .button { justify-content: flex-start; min-height: 28px; padding: 4px 10px; font-weight: 500; background: none; border: none; box-shadow: none; }
+.card-menu .button:hover:not(:disabled) { background: var(--surface-2); transform: none; box-shadow: none; }
+.card-menu-trigger { min-width: 30px; padding: 2px 9px; letter-spacing: 1px; }
 .column-library-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
 .column-library-name { font-weight: 600; min-width: 8em; }
 .column-library-new { border-bottom: none; }
@@ -997,11 +997,11 @@ label.check input, .checkline input {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
-  padding: 8px 14px 12px;
+  gap: 5px;
+  padding: 6px 14px 10px;
   border-top: 1px solid var(--line-soft);
 }
-.studio-card-actions .button { min-height: 29px; padding: 3px 10px; font-size: 12.5px; }
+.studio-card-actions .button { min-height: 26px; padding: 2px 9px; font-size: 12px; }
 
 .studio-pin {
   display: inline-flex;
