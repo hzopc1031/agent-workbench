@@ -19,3 +19,8 @@ test('回复候选工具的写权限是数组，生成的清单能被加载器�
   assert.deepEqual(reply.permissions.write, ['C:/tmp/x-reply-round.sqlite']);
   assert.deepEqual(columnManifest([column], null).tools.map(tool => tool.id), ['editorial.deliver', 'editorial.github-daily']);
 });
+
+test('热榜工具的时限盖得住模型写介绍（内部上限 180 秒）加渲染；12-05 加模型步骤后时限仍是 50 秒，每次都被提前杀掉', () => {
+  const github = columnManifest([column], null).tools.find(tool => tool.id === 'editorial.github-daily');
+  assert.ok(github.timeoutMs >= 240_000, '热榜工具时限 ' + github.timeoutMs + ' 毫秒不够模型写完前十介绍');
+});

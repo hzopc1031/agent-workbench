@@ -25,8 +25,9 @@ export function columnManifest(p, reply) {
         {name:'reviewKey',type:'string',required:true,description:'按草稿固定编号去重的通知键。'}],
       permissions:{write:[...new Set(p.map(v=>v.jobs))],read:[...new Set(p.flatMap(v=>[v.jobs,v.activationFile,...v.checkFiles,...(v.weightModule?[v.weightModule]:[])]))],
         network:{hosts:['127.0.0.1:8787','127.0.0.1:9336','x.com','t.co']},spawn:[]}},
-      {id:'editorial.github-daily',name:'读取 GitHub 今日热榜',description:'读取 GitHub 官方 Trending 日榜，按榜单顺序保留前三项并生成一条带日期、今日星标与来源的文字稿。',
-        timeoutMs:50000,sideEffect:'none',inputs:[],outputs:[{name:'submission',type:'json',required:true},{name:'decision',type:'string',required:true}],
+      {id:'editorial.github-daily',name:'读取 GitHub 今日热榜',description:'读取 GitHub 官方 Trending 日榜，按榜单顺序保留前十项并生成中文介绍，定时档附四张信息卡。',
+        // 取榜 2 秒左右，模型写前十介绍实测约 200 秒（内部上限 180 秒），再加渲染；50 秒会在模型写完前把进程杀掉。
+        timeoutMs:300000,sideEffect:'none',inputs:[],outputs:[{name:'submission',type:'json',required:true},{name:'decision',type:'string',required:true}],
         permissions:{read:[],write:[],spawn:[],network:{hosts:['github.com']}}}]};
   if (reply) {
     if (!path.isAbsolute(reply.database)) throw Error('回复通知记录须指定本地绝对路径');
