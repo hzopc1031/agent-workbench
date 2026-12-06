@@ -225,7 +225,7 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
         onInvocation: actual => record(node, 'running', { invocation: actual }) });
       const reply = typeof value === 'string' ? { text: value } : value;
       if (!reply?.text?.trim()) throw Error('Agent 未交付本轮产物');
-      if (history && !reply.failed && !reply.stop) {
+      if (history && outputs.includes('submission') && !reply.failed && !reply.stop) {
         const s=reply.fields?.submission;
         if (!s || s.reviewOnly!==true || s.format!=='post' || !Array.isArray(s.images) || s.images.length ||
             !Array.isArray(s.titleCandidates) || s.titleCandidates.length!==3 || new Set(s.titleCandidates).size!==3 ||
