@@ -184,6 +184,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
           automatic = store.chatAutomations(kind, botId).find(item => !running.has(item.state) && item.text);
         }
         const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun,
+          ...(kind === 'agent' && bot.execution?.toolId && { placement: { workflowId: botId, nodeId: botId, terminal: true, schedule: { at: new Date().toISOString() } } }),
           workspace, skillsDirectory, rules, preset, inputs, provided: preset ? prompt : undefined,
           checkRunnable: agentId => {
             store.assertBotRunnable(kind, botId);
