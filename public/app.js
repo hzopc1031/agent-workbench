@@ -3356,8 +3356,8 @@ function chatMessage(message, history, onRetry) {
       message.at && node('time', { datetime: message.at }, date(message.at)),
       took && node('span', { class: 'history-took' }, '耗时 ' + took),
       (retryBtn || copyBtn) && node('span', { class: 'chat-msg-actions' }, retryBtn, copyBtn)),
-    history && isLongText(body) ? fold('chat/' + message.id, '', body, content,
-      message.id === history.openId || history.openIds?.includes(message.id)) : content,
+    message.role === 'bot' && body ? fold('chat/' + message.id, '', body, content,
+      message.id === history?.openId) : content,
     fields && outputFieldsView(fields),
     Boolean(message.summaryOnly) && text('执行方只留有摘要。'),
     bot && !message.summaryOnly && (message.invocation
@@ -3449,7 +3449,7 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
   }
 
   function renderThread(follow, prevTop = 0) {
-    const filtered = lastData.filter(matchesFilter);
+    const filtered = lastData.filter(item => !(item.role === 'user' && /^运行任务/.test(item.text || ''))).filter(matchesFilter);
     countBadge.textContent = lastData.length
       ? (filtered.length === lastData.length ? '共 ' + lastData.length + ' 条' : '匹配 ' + filtered.length + ' / ' + lastData.length) : '';
     if (!lastData.length) { messages.replaceChildren(text('发一条消息开始会话。')); jumpBottomBtn.hidden = true; return; }
