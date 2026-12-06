@@ -31,6 +31,8 @@
 
 每条流程读回：写稿节点 `textOnly:true`、`skills` 只含 `post-writing`、输入为上述六字段（新建流程是一个 `research`，六项在它里面，见下节）；研究节点不含 `post-writing`。
 
+改完跑 `node scripts/check-write-nodes.mjs`：只读正式库，列出每个带存稿步骤（`editorial.deliver`、`maitian.x-draft`）的任务合规与否，有不合规的退出码为 1。它额外查一条：交给存稿步骤的文字必须来自写稿节点。这条规矩只在本文档和 `AGENTS.md` 里，保存工作流时系统不检查（`config/egg-rules.json` 里只有连线规则）。12-06 18:20 之前脚本只查用 `editorial.deliver` 的任务，「AI 新闻」用 `maitian.x-draft`，没被查到。
+
 ## 两个 Agent 之间交完整产物（2026-12-06 补）
 
 项目规则 `outputs.agent-to-agent-full-output`（`config/egg-rules.json`，违反即拒绝保存）：Agent 到 Agent 的连线绑定的是上游的完整产物 `output`，不能绑命名字段。所以新建流程时，研究节点到写稿节点那条线不能按上面的「六字段分别绑定」来建，保存会被 422 拒绝。
