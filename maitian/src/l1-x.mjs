@@ -145,21 +145,27 @@ export async function collectX(config, { withBrowser = withL1Browser, wait = pau
       if (numbers.length === 1) followers = numbers[0];
     }
     // 主页虚拟列表逐轮去重；遇到旧置顶不停止；持续看到旧时间线且无新近期帖才停止。
-    const cards = new Map(); let stagnant = 0, oldRounds = 0, complete = false, atEnd = false;
-    for (let round = 0; round < 120; round++) {
-      reportL1Progress('discovering', {round:round+1});
-      await wait(); await assertXAccount(page, account, wait);
-      const batch = await page.evaluate(visibleXPosts);
-      const before = cards.size;
-      for (const card of batch) cards.set(card.id || JSON.stringify(card), card);
-      stagnant = cards.size === before ? stagnant + 1 : 0;
-      const selected = select(batch, started);
-      reportL1Progress('discovering', {round:round+1,completed:select([...cards.values()],started).posts.length});
-      const older = window ? batch.some(p => !p.pinned && p.author?.toLowerCase()===account.toLowerCase() && p.permalinkAuthor?.toLowerCase()===account.toLowerCase() && ['original','quote'].includes(p.kind) && Date.parse(p.created_at)<Date.parse(window.start)) : selected.skipped.outsideWindow > 0;
-      oldRounds = batch.length && !selected.posts.length && older ? oldRounds + 1 : 0;
-      if ((stagnant >= 3 && atEnd) || oldRounds >= 3) { complete = true; break; }
-      if(stagnant>=8)throw Error('X作品列表连续8轮没有加载新内容，已停止本次更新；未写入本次数据，请检查专用页面或网络后重试');
-      atEnd = await page.evaluate(scrollXProfile);
+    // 主页偶发整页不出帖（工作流读 X 历史也会遇到）：整页为空时重读一次再判定。
+    const cards = new Map(); let complete = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) { await page.goto(PROFILE); await assertXAccount(page, account, wait); }
+      let stagnant = 0, oldRounds = 0, atEnd = false; complete = false;
+      for (let round = 0; round < 120; round++) {
+        reportL1Progress('discovering', {round:round+1});
+        await wait(); await assertXAccount(page, account, wait);
+        const batch = await page.evaluate(visibleXPosts);
+        const before = cards.size;
+        for (const card of batch) cards.set(card.id || JSON.stringify(card), card);
+        stagnant = cards.size === before ? stagnant + 1 : 0;
+        const selected = select(batch, started);
+        reportL1Progress('discovering', {round:round+1,completed:select([...cards.values()],started).posts.length});
+        const older = window ? batch.some(p => !p.pinned && p.author?.toLowerCase()===account.toLowerCase() && p.permalinkAuthor?.toLowerCase()===account.toLowerCase() && ['original','quote'].includes(p.kind) && Date.parse(p.created_at)<Date.parse(window.start)) : selected.skipped.outsideWindow > 0;
+        oldRounds = batch.length && !selected.posts.length && older ? oldRounds + 1 : 0;
+        if ((stagnant >= 3 && atEnd) || oldRounds >= 3) { complete = true; break; }
+        if(stagnant>=8)throw Error('X作品列表连续8轮没有加载新内容，已停止本次更新；未写入本次数据，请检查专用页面或网络后重试');
+        atEnd = await page.evaluate(scrollXProfile);
+      }
+      if (cards.size) break;
     }
     if (!cards.size || !complete) throw new Error('X 主页为空或达到低频遍历上限；本次 X 未写库');
     if (![...cards.values()].some(p=>/^\d+$/.test(p.id||'') && p.author?.toLowerCase()===account.toLowerCase() && p.permalinkAuthor?.toLowerCase()===account.toLowerCase() && ['original','quote'].includes(p.kind))) throw new Error('X 未读到可核验的本人作品；不把页面结构缺失当作当天0篇');

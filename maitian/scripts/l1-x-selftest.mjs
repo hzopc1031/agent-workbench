@@ -152,6 +152,16 @@ try {
   } }) }), /不是 @PeanutPair/);
   assert.equal(writes, 1);
   log('PASS 浏览器全流程：发现→粉丝→逐帖→最终账号校验→关闭→写入；中途换号也不写库。');
+  // 主页偶发整页不出帖：重读一次后完成；连续两次为空才报「主页为空」。
+  let profileLoads=0, blankProfile=true;
+  const rereadPage={goto:async url=>{context.location={href:url};if(url==='https://x.com/PeanutPair'&&++profileLoads>1)blankProfile=false;},
+    evaluate:async(fn,...args)=>fn===dom.scrollXProfile?true:read(fn,blankProfile?documentFor([]):documentFor([article('301')]),...args)};
+  const rereadOptions={...options,readRegistered:async()=>[],persist:async value=>value};
+  const reread=await collectX({}, {...rereadOptions,withBrowser:async(_config,fn)=>fn(rereadPage)});
+  assert.deepEqual(reread.posts.map(p=>p.id),['301']);assert.equal(profileLoads,3);
+  const blankPage={...rereadPage,goto:async url=>{context.location={href:url};},evaluate:async(fn,...args)=>fn===dom.scrollXProfile?true:read(fn,documentFor([]),...args)};
+  await assert.rejects(collectX({}, {...rereadOptions,withBrowser:async(_config,fn)=>fn(blankPage)}),/X 主页为空或达到低频遍历上限/);
+  log('PASS 主页第一次整页没出帖时重读一次后完成；连续两次为空才报「主页为空」。');
   const dailyReads=[];
   const dailyObservation=await collectX({}, {...options,history:false,date:'2026-11-17',until:'2026-11-17T08:00:00Z',
     readRegistered:async()=>[{id:'800',url:'https://x.com/PeanutPair/status/800',created_at:recent}],
