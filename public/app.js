@@ -1278,21 +1278,24 @@ function quotaText(quota) {
   return quota.items.map(item => item.label + ' 剩 ' + item.percent + '%'
     + (item.resetAt ? '（' + new Date(item.resetAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 重置）' : '')).join('；');
 }
-async function refreshCliQuota(cli, extra = {}) {
-  try {
-    cliQuotaCache[cli.id] = await api('/api/cli/quota', { cli: cli.id, ...extra });
-    render();
-  } catch (error) {
-    if (cli.id === 'zcode' && /API Key/.test(error.message)) askZcodeKey(cli);
-    else notify('额度查询失败：' + error.message, true);
-  }
+async function refreshAllQuotas() {
+  const clis = ['agy', 'codex', 'grok', 'zcode'];
+  const settled = await Promise.allSettled(clis.map(cli => api('/api/cli/quota', { cli })));
+  let needsKey = false;
+  settled.forEach((result, i) => {
+    if (result.status === 'fulfilled') cliQuotaCache[clis[i]] = result.value;
+    else if (clis[i] === 'zcode' && /API Key/.test(result.reason.message)) needsKey = true;
+    else notify(clis[i] + ' 额度查询失败：' + result.reason.message, true);
+  });
+  render();
+  if (needsKey) askZcodeKey();
 }
-function askZcodeKey(cli) {
+function askZcodeKey() {
   openDialog('填入智谱 API Key', dialogForm('保存并查询', [
     text('登录 bigmodel.cn 控制台，在「API Keys」复制后粘贴。只保存在本机 .local 目录。'),
     field('API Key', input('key', { required: true, maxlength: 120 }))
   ], async form => {
-    cliQuotaCache[cli.id] = await api('/api/cli/quota', { cli: cli.id, key: form.get('key').trim() });
+    cliQuotaCache.zcode = await api('/api/cli/quota', { cli: 'zcode', key: form.get('key').trim() });
     dialog.close(); render();
   }));
 }
@@ -1319,7 +1322,6 @@ function cliSettingsPage() {
               cli.id==='zcode' && cli.account && zcodeBadge(cli.account),
               badge(cli.directory ? '手动指定' : '自动查找', 'dim')))),
         node('div',{class:'actions'},cliAccountButton(cli),
-          ['agy','codex','grok','zcode'].includes(cli.id) && button('刷新额度', () => refreshCliQuota(cli), 'secondary'),
           button('设置目录', () => editCliDirectory(cli), 'secondary'))),
       node('div', { class: 'cli-card-path' },
         node('span', { class: 'cli-path-label' }, '启动路径'),
@@ -1345,6 +1347,7 @@ function cliSettingsPage() {
     studioData().defaultCli && node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '默认执行 CLI'),
       node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(defaultAgentCli()))));
   return [heading('CLI 设置', '管理本机执行引擎的安装目录、登录方式和可用模型。',
+    button('刷新额度', refreshAllQuotas),
     studioData().defaultCli && button('设置默认 CLI', () => editDefaultAgentCli(choices)),
     studioData().canSwitchAllClis && button('切换所有 Agent 的 CLI', () => chooseAllAgentClis(choices), 'primary')),
     kpi,
