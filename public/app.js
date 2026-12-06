@@ -3863,19 +3863,15 @@ function overview() {
   const libraryNames = (model.columnLibrary ?? []).map(col => col.name);
   const catNames = [...libraryNames.filter(name => cardsAll.some(card => card.category === name)),
     ...[...new Set(cardsAll.map(card => card.category).filter(Boolean))].filter(name => !libraryNames.includes(name))];
-  const noneCount = cardsAll.filter(card => !card.category).length;
-  const catPills = [['', '全部分类'], ...catNames.map(name => [name, name]), ...(noneCount ? [['__none__', '未分类']] : [])];
-  let catTabs = null;
-  if (catPills.length > 2) {
-    const catButtons = catPills.map(([id, label]) => node('button', { type: 'button', class: 'studio-tab', 'data-studio-cat': id,
-      'aria-pressed': String((model.studioCat ?? '') === id), onclick: () => {
-        model.studioCat = id;
-        for (const tab of catButtons) tab.setAttribute('aria-pressed', String(tab.getAttribute('data-studio-cat') === id));
-        drawStudioCards(gallery);
-      } }, label, node('span', { class: 'tab-count' },
-        cardsAll.filter(card => id === '' ? true : id === '__none__' ? !card.category : card.category === id).length)));
-    catTabs = node('div', { class: 'studio-tabs', role: 'group', 'aria-label': '按分类筛选 Bot' }, catButtons);
-  }
+  const catOptions = [['', '全部分类'], ...catNames.map(name => [name, name]),
+    ...(cardsAll.some(card => !card.category) ? [['__none__', '未分类']] : []), ['__manage__', '管理栏目…']];
+  if (model.studioCat && !catOptions.some(([id]) => id === model.studioCat)) model.studioCat = '';
+  const catSelect = select(catOptions, model.studioCat ?? '', { 'aria-label': '按分类筛选' });
+  catSelect.addEventListener('change', () => {
+    if (catSelect.value === '__manage__') { catSelect.value = model.studioCat ?? ''; openColumnLibraryDialog(); return; }
+    model.studioCat = catSelect.value;
+    drawStudioCards(gallery);
+  });
   const pulseStrip = node('div', { class: 'kpi-strip compact studio-pulse', 'aria-label': '工作室概览指标' },
     node('button', { type: 'button', class: 'kpi-card' + (model.studioKind === 'agent' ? ' is-active' : ''), onclick: () => switchTab(model.studioKind === 'agent' ? 'all' : 'agent') },
       node('span', { class: 'kpi-label' }, '全局 Agent'), node('strong', { class: 'kpi-value' }, counts.agent)),
@@ -3893,7 +3889,7 @@ function overview() {
       node('div', { class: 'studio-utilities' }, text('内置工具'),
         node('button', { type: 'button', class: 'button secondary', id: 'builtin-query', onclick: () => openWorkflow() }, '统一询问'),
         button('目录规划下发', dispatchDialog), node('a', { href: '#directories' }, '管理工作目录'))),
-    node('div', { class: 'studio-toolbar' }, catTabs, button('管理栏目', openColumnLibraryDialog, 'secondary studio-columns-manage'),
+    node('div', { class: 'studio-toolbar' }, node('label', { class: 'filter-control' }, '分类', catSelect),
       node('label', { class: 'filter-control' }, '排序', sort), search),
     gallery
   ];
