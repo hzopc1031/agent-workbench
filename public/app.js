@@ -936,13 +936,12 @@ function openEggBot(draft = '', replyTo) {
   const thread = node('div', { id: 'egg-history', class: 'bot-chat-thread', role: 'log', 'aria-label': 'Egg Bot 对话' },
     text(historyAvailable ? '正在读取对话…' : '重启台式工作台服务后，新创建的对话会保存在这里。当前服务只保存创建的 Bot。'));
   const jumpBottomBtn = node('button', { type: 'button', class: 'chat-jump-bottom', hidden: true, onclick: () => {
-    thread.scrollTop = thread.scrollHeight;
+    thread.scrollTop = 0;
     jumpBottomBtn.hidden = true;
   } }, '↓ 回到底部');
   const stage = node('div', { class: 'bot-chat-stage' }, thread, jumpBottomBtn);
   thread.addEventListener?.('scroll', () => {
-    const distance = (thread.scrollHeight ?? 0) - (thread.scrollTop ?? 0) - (thread.clientHeight ?? 0);
-    jumpBottomBtn.hidden = distance < 64;
+    jumpBottomBtn.hidden = (thread.scrollTop ?? 0) < 64;
   });
   const visible = () => dialog.open && $('#egg-history') === thread;
   const entries = new Map();
@@ -1007,11 +1006,11 @@ function openEggBot(draft = '', replyTo) {
     const nextView = ordered.map(entry => [entry.id, entry.state, entry.updated_at]).join('|');
     if (nextView === lastView) return ordered;
     const height = thread.scrollHeight, top = thread.scrollTop;
-    const follow = lastView === undefined || height - top - thread.clientHeight < 48;
+    const follow = lastView === undefined || top < 48;
     const latest = ordered.at(-1)?.id;
     thread.replaceChildren(...(ordered.length ? ordered.flatMap(entry => exchange(entry, entry.id === latest)) : [text('描述你想达到的结果。')]));
     if (previous) thread.scrollTop = top + thread.scrollHeight - height;
-    else if (follow) thread.scrollTop = thread.scrollHeight;
+    else if (follow) thread.scrollTop = 0;
     lastView = nextView;
     return ordered;
   }
@@ -2571,7 +2570,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     const available = studioData().canRunWorkflows;
     runButton.disabled = !!workflow?.paused || !available || !workflow?.graph?.nodes.length || dirty || activeRun || submitting;
     runButton.title = workflow?.paused ? '任务已暂停，可在工作室卡片恢复' : !available ? '工作流运行后端尚未加载' : dirty || !workflow?.graph?.nodes.length ? '请先保存已配置的节点' : '';
-    if (workflow?.paused) runButton.textContent = '任务已暂停';
+    runButton.textContent = workflow?.paused ? '任务已暂停' : !workflow?.graph?.nodes.length ? '无节点' : dirty ? '先保存' : '运行';
   }
   function showNodeStatus(id) {
     const element = statusElements.get(id), duration = durationElements.get(id), stageInfo = nodeRunStates.get(id);
@@ -3290,19 +3289,21 @@ function openWorkflowNodeThread(workflow, item, getAgent, buildEditor, editing =
     if (lastView === next) return;
     const top = thread.scrollTop;
     lastView = next;
-    thread.replaceChildren(...tests.map(test => node('article', { class: 'workflow-node-entry' },
+    const testEntries = tests.map(test => ({ at: test.finishedAt, el: node('article', { class: 'workflow-node-entry' },
       node('header', {}, node('strong', {}, '节点测试'), stateBadge(nodeOutcome(test), test.stop && test.state === 'finished' ? 'nothing' : test.state),
         node('time', { datetime: test.finishedAt }, date(test.finishedAt)),
         node('span', { class: 'muted run-duration' }, stepDurationLabel(test) || '—')),
-      workflowNodeExchange(test, undefined, { key: 'test/' + test.testedAt + '/' + item.id, compact: true }))),
-      ...(ordered.length ? ordered.map(entry => node('article', { class: 'workflow-node-entry' },
+      workflowNodeExchange(test, undefined, { key: 'test/' + test.testedAt + '/' + item.id, compact: true })) }));
+    const runEntries = ordered.map(entry => ({ at: entry.at, el: node('article', { class: 'workflow-node-entry' },
       node('header', {}, node('strong', {}, entry.label), stateBadge(nodeOutcome(entry.node), entry.node.stop && entry.node.state === 'finished' ? 'nothing' : entry.node.state),
         node('time', { datetime: entry.at }, date(entry.at)),
         node('span', { class: 'muted run-duration' }, stepDurationLabel(entry.node) || '—')),
       workflowNodeExchange(entry.node, async () => {
         const { node: verified } = await api('/api/studio/workflow-node-receipt', { botId: workflow.id, runId: entry.id, nodeId: item.id });
         if (visible()) { entries.set(entry.id, { ...entry, node: verified }); drawEntries(); }
-      }, { key: entry.id + '/' + item.id, compact: true }))) : [text(cursor ? '可加载更早的节点记录。' : '这个节点还没有运行记录。')]));
+      }, { key: entry.id + '/' + item.id, compact: true })) }));
+    const merged = [...testEntries, ...runEntries].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')));
+    thread.replaceChildren(...(merged.length ? merged.map(entry => entry.el) : [text(cursor ? '可加载更早的节点记录。' : '这个节点还没有运行记录。')]));
     thread.scrollTop = top;
   }
   async function load(previous = false) {
@@ -3382,9 +3383,9 @@ function openAgentConversation(bot, selectedRule, backToNode, draft = {}) {
   const endpoint = apiPath + '?' + new URLSearchParams({ kind, id: bot.id });
   const messages = node('div', { id: 'bot-conversation-thread', class: 'bot-chat-thread', role: 'log', 'aria-label': 'Bot 会话' }, text('正在读取会话…'));
   const jumpBottomBtn = node('button', { type: 'button', class: 'chat-jump-bottom', hidden: true, onclick: () => {
-    messages.scrollTop = messages.scrollHeight;
+    messages.scrollTop = 0;
     jumpBottomBtn.hidden = true;
-  } }, '↓ 回到底部');
+  } }, '↑ 回到最新');
   const stage = node('div', { class: 'bot-chat-stage' }, messages, jumpBottomBtn);
   const feedback = node('p', { class: 'muted chat-feedback', role: 'status', hidden: true });
   const rules = (studioData().botRules ?? []).filter(rule => rule.botKind === kind && rule.botId === bot.id);
