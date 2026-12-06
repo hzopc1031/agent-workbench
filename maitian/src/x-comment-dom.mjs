@@ -57,17 +57,20 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
   if(!expectedTarget||expectedTarget.id!==targetId||expectedTarget.handle!==targetHandle||!expectedTarget.content||!Number.isFinite(Date.parse(expectedTarget.createdAt)))return reject('target_snapshot_invalid');
   const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
   const backgrounds=[...column?.querySelectorAll('article')||[]].filter(a=>visible(a)&&!a.closest('[role="dialog"]')&&[...a.querySelectorAll('time')].some(t=>t.closest('article')===a&&!t.closest('[data-testid="quoteTweet"],div[role="link"]')&&t.closest('a[href]')?.href?.toLowerCase()===expectedUrl));
+  // The detail page can render more blank lines than the reply preview.
+  const comparableText=text=>text.replace(/\r\n?/g,'\n').replace(/\n{3,}/g,'\n\n');
+  const expectedBody=comparableText(expectedTarget.content);
   const matches=(article,mediaPreview=false)=>{
    const own=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
    const texts=[...article.querySelectorAll('[data-testid="tweetText"]')].filter(e=>visible(e)&&own(e));
    const times=[...article.querySelectorAll('time')].filter(e=>visible(e)&&own(e));
    const authors=[...article.querySelectorAll('a[href]')].filter(e=>visible(e)&&own(e)&&!e.closest('[data-testid="tweetText"]')).map(a=>a.href.toLowerCase());
    const avatars=[...article.querySelectorAll('[data-testid^="UserAvatar-Container-"]')].filter(e=>visible(e)&&own(e)).map(e=>e.getAttribute('data-testid').slice('UserAvatar-Container-'.length).toLowerCase());
-   const body=texts.length===1?renderedXText(texts[0]).replace(/\r\n?/g,'\n'):null;
+   const body=texts.length===1?comparableText(renderedXText(texts[0])):null;
    // X appends its media short URL to an unlinked reply preview. Only that
    // suffix may differ, with owned media on the verified background post.
-   const mediaText=mediaPreview&&body?.startsWith(expectedTarget.content)&&/^\s+https:\/\/\s*pic\.x\.com\/[A-Za-z0-9]+$/.test(body.slice(expectedTarget.content.length));
-   return (body===expectedTarget.content||mediaText)&&times.length===1&&times[0].getAttribute('datetime')===expectedTarget.createdAt&&new Set(avatars).size===1&&avatars[0]===targetHandle.toLowerCase()&&authors.includes(`https://x.com/${targetHandle}`.toLowerCase());
+   const mediaText=mediaPreview&&body?.startsWith(expectedBody)&&/^\s+https:\/\/\s*pic\.x\.com\/[A-Za-z0-9]+$/.test(body.slice(expectedBody.length));
+   return (body===expectedBody||mediaText)&&times.length===1&&times[0].getAttribute('datetime')===expectedTarget.createdAt&&new Set(avatars).size===1&&avatars[0]===targetHandle.toLowerCase()&&authors.includes(`https://x.com/${targetHandle}`.toLowerCase());
   };
   if(backgrounds.length!==1||!matches(backgrounds[0]))return reject('background_target_unverified');
   const photo=[...backgrounds[0].querySelectorAll('a[href]')].some(a=>visible(a)&&a.closest('article')===backgrounds[0]&&!a.closest('[data-testid="quoteTweet"],div[role="link"]')&&a.href.toLowerCase().startsWith(expectedUrl+'/photo/')&&/^\d+$/.test(a.href.split('/').pop())&&a.querySelector('[data-testid="tweetPhoto"],img[src*="pbs.twimg.com/media/"]'));

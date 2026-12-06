@@ -226,6 +226,16 @@ function browserChecks(test, image) {
           for(const bad of [{...snapshot,content:'wrong'}, {...snapshot,createdAt:'2026-11-27T00:01:00Z'}, {...snapshot,id:'201'}, {...snapshot,handle:'wrong'}])check(dom.commentComposer('200','other','PeanutPair','exact body','focus',bad)===null,'wrong snapshot never passes');
           const preview=shell.querySelector('article'),avatar=preview.querySelector('[data-testid^="UserAvatar"]');avatar.setAttribute('data-testid','UserAvatar-Container-wrong');check(dom.commentComposer('200','other','PeanutPair','exact body','focus',snapshot)===null,'wrong preview author rejected');avatar.setAttribute('data-testid','UserAvatar-Container-other');
           const previewText=preview.querySelector('[data-testid="tweetText"]');
+          const backgroundText=targetArticle.querySelector('[data-testid="tweetText"]');
+          const spacedSnapshot={...snapshot,content:'target\n\n\n@grok'};
+          backgroundText.innerText=spacedSnapshot.content;
+          previewText.innerText='target\n\n@grok';
+          check(dom.commentComposer('200','other','PeanutPair','','focus',spacedSnapshot)===true,'extra blank line in original is allowed');
+          for(const changed of ['target\n@grok','target\n\n@other','target changed\n\n@grok']){
+            previewText.innerText=changed;
+            check(!dom.commentComposer('200','other','PeanutPair','','focus',spacedSnapshot),'paragraph or body changes still blocked');
+          }
+          previewText.innerText='target';backgroundText.innerText='target';
           const media=document.createElement('a');media.href='https://x.com/other/status/200/photo/1';media.innerHTML='<span data-testid="tweetPhoto">photo</span>';targetArticle.append(media);
           previewText.innerText='target https://pic.x.com/abc123';
           check(dom.commentComposer('200','other','PeanutPair','','focus',snapshot)===true,'own photo URL suffix accepted');
