@@ -84,7 +84,8 @@ function forwardApplication(req,res,url){
   if (url.pathname.startsWith('/scheduler/')) return reply(res,404,'地址不存在');
   const target=upstream;
   const headers={};
-  for(const name of ['accept','content-type','content-length','range']){
+  // x-account-group carries the account type chosen in the top bar; without it the workbench returns every type at once.
+  for(const name of ['accept','content-type','content-length','range','x-account-group']){
     if(req.headers[name])headers[name]=req.headers[name];
   }
   // The browser's real Origin was checked at the HTTPS entrance before this
