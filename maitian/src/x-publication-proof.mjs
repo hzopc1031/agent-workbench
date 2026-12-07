@@ -103,13 +103,15 @@ async function verifyPublishedText(card,expected,lookup,readTokens){
 }
 export async function confirmXPublication({expected,sourceSignal,openReader,onEvidence=()=>{},wait=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now(),rounds=40,resolveShortLink=shortLinkDestination}){
  let reader,readerUrl='',lastCheck;const candidates=new Map(),expanded=new Set(),destinations=new Map();let feedback=null;
+ // 图片帖的图片和正文在刚发出时渲染得慢：每张图多给 7.5 秒预算，避免把「还没渲染完」判成没发出去。
+ const limit=rounds+(expected.imageCount??0)*15;
  const lookup=href=>{
   if(!destinations.has(href))destinations.set(href,Promise.resolve().then(()=>resolveShortLink(href)).catch(()=>null));
   return destinations.get(href);
  };
  const persist=extra=>onEvidence({submissionIntentAt:expected.submissionIntentAt,mayHaveSent:true,submitted:feedback?true:null,platformFeedback:feedback,candidateUrls:[...candidates.values()],...extra});
  try{
-  for(let i=0;i<rounds;i++){
+  for(let i=0;i<limit;i++){
    const signal=await sourceSignal();
    if(signal.success&&!feedback){feedback={message:signal.message,observedAt:new Date(now()).toISOString()};persist();}
    for(const value of [...(signal.links||[]),signal.url]){const candidate=xStatusUrl(value,expected.account);if(candidate&&!expected.beforeIds?.includes(candidate.id)&&candidates.size<10)candidates.set(candidate.id,candidate.url);}

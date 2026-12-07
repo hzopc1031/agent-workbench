@@ -14,9 +14,11 @@ export async function readMaitianPublicPost({account,manuscript,imageCount,url,s
   const route=sharedXRoute('peanut');
   if (account!==route.handle||route.port!==9336||!url.startsWith('https://x.com/'+account+'/status/')||!/^\d+$/.test(url.split('/status/')[1])) throw Error('原帖地址或账号路由不符');
   const cleanup=[];
+  // 图片帖发出后渲染慢：每张图多给 3.2 秒读取预算，避免把还没渲染完当成对不上。
+  const attempts=16+(imageCount??0)*8;
   const proof=await withSharedXBrowser(route,async page=>{
     await page.goto(url);
-    for(let i=0;i<16;i++){
+    for(let i=0;i<attempts;i++){
       const identity=await page.evaluate(visibleXIdentity);
       if(identity.login) throw Error('原帖核验账号尚未登录');
       const cards=(await page.evaluate(xPublishedCards)).filter(c=>c.url===url);

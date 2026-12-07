@@ -29,6 +29,16 @@ for(const mode of ['deleted','wrong','ambiguous']){
 }
 const longExpected={...expected,text:'这是用于核验长帖预览的完整内容。'.repeat(40)},longCard={...card,text:'这是用于核验长帖预览的完整内容。'.repeat(40)};let longUrl='';
 const longProof=await confirmXPublication({expected:longExpected,sourceSignal:async()=>({url:'https://x.com/home',success:true,message:'Your post was sent',links:[]}),openReader:async()=>({goto:async url=>{longUrl=url;},identity:async()=>({handle:'Example',url:longUrl}),cards:async()=>[{...longCard,text:longUrl.includes('/status/')?longExpected.text:longExpected.text.slice(0,90)+'…'}],close:async()=>{}}),wait:async()=>{},rounds:3});assert.equal(longProof.url,card.url);
+// 图片帖渲染慢：预算随图片数增加，前几轮图片还没出来不算没发出去。
+{
+ const imgExpected={...expected,imageCount:2},imgCard={...card,imageCount:2};
+ let roundsSeen=0;
+ const imgProof=await confirmXPublication({expected:imgExpected,sourceSignal:async()=>({url:'https://x.com/home',success:true,message:'Your post was sent',links:[card.url]}),
+  openReader:async()=>({goto:async()=>{},identity:async()=>({handle:'Example',url:card.url}),
+   cards:async()=>{roundsSeen++;return roundsSeen<8?[{...imgCard,imageCount:0}]:[imgCard];},close:async()=>{}}),
+  wait:async()=>{},rounds:4});
+ assert.equal(imgProof.imageCount,2);assert.ok(roundsSeen>=8);
+}
 const fullUrl='https://example.org/research/very-long-paper-title',shortUrl='https://t.co/abcDEF',visible='example.org/research/very-lo…';
 for(const correct of [true,false]){
  let expanded=false,shownUrl='',resolves=0,closed=false;

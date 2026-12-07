@@ -1,3 +1,11 @@
+## 2026-12-07 图片帖公开核验等待
+
+12:30 的 GitHub 日榜（4 图 + 10 条链接）发出后，X 已返回成功提示，但核验把 image_count、full_text 判为不符，记录落到 unknown，工作台报「没跑成」。事后用同一套读取器复查：图片 4 张、11 条链接都跳回原 URL、规范化全文与定稿一致，说明是刚发出时页面还没渲染完，而核验原来只等 20 秒。
+
+改动：src/x-publication-proof.mjs 的 confirmXPublication 预算改成 rounds + 图片数 × 15（每张图多 7.5 秒）；工作台的 src/maitian-public-reader.mjs 回读次数同样按图片数加（每张 8 次，约 3.2 秒）。自测补了一条「前几轮没图、后面才齐」的图片帖用例。
+
+验证：x-publication-proof-selftest 通过；三组自测（platform-rules、prep-status、l1-web）通过；用正式账号对 12:30 那篇复查返回 publicVerified:true（4 图、11 条链接）。原记录保持 unknown，未重发。
+
 ## 2026-12-07 远程中继转发账户类型请求头
 
 Liu 从腾讯云外网进工作室，看到 AI 类和日常类的内容混在一起没有隔开；本机 127.0.0.1:8787 上正常。原因：`scripts/maitian-remote-view.mjs` 的 `forwardApplication` 只转发 accept、content-type、content-length、range 四个请求头，12-05 上线账户类型隔离后依赖的 X-Account-Group 被丢掉，服务端收不到类型就返回全部。已把这个头加进转发名单。
