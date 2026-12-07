@@ -9,12 +9,11 @@ const replyFile='.local/x-reply-round.json';
 // p 是本机栏目登记，reply 是回复候选配置（没有就不带该工具）。导出供测试核对输入定义与实现、流程连线是否一致。
 export function columnManifest(p, reply) {
   if (!p.length || p.some(v=>!path.isAbsolute(v.jobs))) throw Error('先配置本机栏目及投递目录');
-  const manifest={schemaVersion:1,id:'editorial',name:'麦田栏目交稿',version:'1.0.0',package:{root:'../..',files:[
-    file,'src/maitian-column.mjs','src/maitian-draft-reader.mjs','src/maitian-public-reader.mjs','src/x-links.mjs','src/github-daily.mjs',
-    'maitian/src/x-publication-text.mjs',
-    'src/x-reply-reader.mjs','scripts/column-tool.mjs','.local/maitian-columns.json']},
+  const manifest={schemaVersion:1,id:'editorial',name:'麦田栏目交稿',version:'1.1.0',package:{root:'../..',files:[
+    file,'.local/editorial/maitian-column.mjs','.local/editorial/github-daily.mjs','.local/editorial/column-tool.mjs',
+    '.local/maitian-columns.json']},
     env:['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','NODE_USE_ENV_PROXY','MAITIAN_ORIGIN','MAITIAN_REPO'],
-    command:{program:process.execPath,args:['${packageRoot}/scripts/column-tool.mjs'],cwd:'${packageRoot}'},
+    command:{program:process.execPath,args:['${packageRoot}/.local/editorial/column-tool.mjs'],cwd:'${packageRoot}'},
     tools:[{id:'editorial.deliver',name:'麦田 · 栏目交稿',description:'按此工作流在本机登记的账号、栏目和定时权限投递并核验。手动画布只预览。',
       timeoutMs:300000,sideEffect:'external-write',supportsReceiptReadback:true,inputs:[
         {name:'submission',type:'json',required:true,description:'完整定稿对象，title、content（含原始来源链接）、author、sourceUrls（原始网址数组）、format（post 或 article）、images（本轮已获准的图片绝对路径数组）、reviewOnly（本篇只审稿时为 true）。有核实的 X 来源原帖时，可附 sourceReply：{url, conversationId, draft}，url 同时纳入 sourceUrls，conversationId 来自真实 X 读取，draft 为简短拟回复。需图片时不得默默删减。'},

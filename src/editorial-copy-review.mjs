@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { toolText } from './studio-tool-cli.mjs';
-import { columnCopyWeight } from './maitian-column.mjs';
+import { columnCopyWeight } from './copy-weight.mjs';
 import { COPY_RULES, checkTitle, rulesFromSpecs } from './copy-rules.mjs';
 
 // 规则来源有两种，都由节点决定：
