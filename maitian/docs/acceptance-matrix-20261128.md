@@ -108,3 +108,11 @@ Liu 明确授权公开发一条实测。使用生产麦田 `5eb59a5`，等待既
 - Suki 的三时段第一行取本轮北京时间日期，其他段落、标签、运行键防重保留。9 个离线预览覆盖三时段、跨月、无效日期拒绝。已经按备份哈希写回 Suki 原脚本和交接；本轮不触发定时。日常内容仍应避免实质重复。[预览结果](../../evidence/suki-stall-incident-20261129/template-previews.json) · [写回证明](../../evidence/suki-stall-incident-20261129/suki-installed.json)。
 - 对新 X 稿件查重时返回 `409 DUPLICATE_CONTENT`，不把既有准备编号绑定给新稿。历史误关联在稿件与状态页显示失败和未提交；底层旧准备记录及公开链接保留，误关联稿不能继续提交。正式重启后原午摊今天为 `failed`、`submitted:false`，昨天仍为 `published` 且原操作次数 1，早摊原 `unknown` 保留。[正式读回](../../evidence/suki-stall-incident-20261129/real-after-view.json) · [部署回执](../../evidence/publish-redesign-20261123/maintenance-20261129-195250-033.json)。
 - 生产中 8 个回复框失败均有目标快照且 `mayHaveSent:false`，旧回执不分缺编辑框与预览不符等原因。新判据允许共用外层回复对话框里唯一且严格匹配的预览，记录缺框、预览不符、出现已有文案等具体原因。真实隔离 Chrome 通过了外层预览配内层空编辑框、错目标/账号/预览拒绝。此为已证实的页面结构缺陷和测试覆盖，尚无证据说明 8 个外部页面当时都采用此结构。无新发、无补评与候选扩量。[浏览器原图及结果](../../evidence/suki-stall-incident-20261129/browser-comments/results.json) · [41 项本地回归](../../evidence/suki-stall-incident-20261129/final-selftests/results.json)。
+
+## POST-07　图片帖发布回执核验（2026-12-07 12:30 首次失败，15:28 修复上线）
+
+- 真实平台操作（工作台定时触发的麦田 `type:fill` publish，非测试）：原稿 `3b3bfe83-c285-4e44-9162-b3af6e27d18c`，准备 `9d92bca3-809c-4fc7-a312-5bd6f03b57e9`，1 次 publish 操作。X 12:32:43 回「帖子已发送」，公开原帖 https://x.com/PeanutPair/status/2129796222722683241 。预期回执 published；**实际 unknown**，失配项 `image_count`、`full_text`。
+- 原因：核验查看页开在后台标签，X 在看不见的页面里不加载图片。隔离真实浏览器只读复测同一条原帖：后台标签 15 秒 0 张图，普通标签 2 秒 4 张。11-28 第一阶段已记过「后台隐藏标签中 X 仍停止渲染」，发布核验这一处没按它做。
+- 修复后离线回归：`x-publication-proof-selftest`（新增核验页不得后台、必须置前两条）等六组通过。**修复后没有真实图片帖发布，未记通过**；第一次真实验证是 12-08 12:30 定时档。
+- 原记录只读补证：工作台只读核验公开原帖（4 图、11 条链接、全文一致）后用 `writePreparationLink` 写回 published，操作历史未改。生产真实页面「发布状态」读到「X · 已发布」并带「查看原帖」。未重发。
+- 部署：PID 8200（15:29:08）。步骤、自测、重启空档与证据路径见 [交接](handoff.md) 和项目根 `evidence/failure-analysis-20261206/验收.md` 第十七节。

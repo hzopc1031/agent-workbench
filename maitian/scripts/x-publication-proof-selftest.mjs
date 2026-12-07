@@ -74,8 +74,8 @@ assert.equal(await dialogs.accept(sendDialog,'ours'),true);assert.deepEqual(hand
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6WQAAAABJRU5ErkJggg==','base64');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'maitian-publish-proof-'));
 function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
- const events=[];let created=0,typed=false,readerUrl='about:blank',clicks=0,editorClosed=false,readerClosed=false;
- return {events,get clicks(){return clicks;},pid:123,close(){events.push(['disconnect']);},async send(method,p={},session){
+  const events=[];let created=0,typed=false,readerUrl='about:blank',clicks=0,editorClosed=false,readerClosed=false,broughtToFront=0;
+  return {events,get clicks(){return clicks;},get broughtToFront(){return broughtToFront;},pid:123,close(){events.push(['disconnect']);},async send(method,p={},session){
   events.push([method,p,session]);
   if(method==='SystemInfo.getProcessInfo')return {processInfo:[{type:'browser',id:123}]};
   if(method==='Target.getTargets')return {targetInfos:[
@@ -83,7 +83,7 @@ function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
    ...(created&&!editorClosed?[{targetId:'editor',type:'page',url:'https://x.com/compose/post'}]:[]),
    ...(created>1&&!readerClosed?[{targetId:'reader',type:'page',url:readerUrl}]:[]),
   ]};
-  if(method==='Target.createTarget')return {targetId:++created===1?'editor':'reader'};
+  if(method==='Target.createTarget'){if(created===1)assert.notEqual(p.background,true,'核验页不能开在后台标签：X 在看不见的页面里不渲染图片');return {targetId:++created===1?'editor':'reader'};}
   if(method==='Target.attachToTarget')return {sessionId:p.targetId+'-session'};
   if(method==='Target.closeTarget'){
    assert.ok(['reader','editor'].includes(p.targetId),'never close an old window');
@@ -96,6 +96,7 @@ function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
   if(method==='Page.enable'||method==='Runtime.enable')return {};
   if(method==='Input.insertText'){assert.equal(session,'editor-session');assert.equal(p.text,expected.text);typed=true;return {};}
   if(method==='Page.captureScreenshot')return {data:png.toString('base64')};
+  if(method==='Page.bringToFront'){assert.equal(session,'reader-session','只有核验页需要置到最前');broughtToFront++;return {};}
   if(method==='Page.navigate'){assert.equal(session,'reader-session','never navigate the submit editor');readerUrl=p.url;return {};}
   if(method==='Input.dispatchMouseEvent'){
    assert.equal(session,'reader-session');
@@ -121,7 +122,7 @@ for(const deleted of [false,true]){
  const folder=path.join(root,deleted?'deleted':'success');fs.mkdirSync(folder);const browser=fakeBrowser(deleted),input={account:'Example',profile:'D:/fixture/agent-publish/x/chrome-profile',job:{submit:false,content:expected.text,images:[]},folder};
  const action=fillXEditor(input,async()=>browser,{publish:true,waitHuman:async()=>{},publicationWait:async()=>{},publicationRounds:3});
  if(deleted)await assert.rejects(action,e=>e.publicationEvidence?.submitted===true&&e.publicationEvidence?.publicVerified===false&&e.xCleanup?.editorClosed===true&&e.xCleanup?.readerClosed===true);
- else {const receipt=await action;assert.equal(receipt.url,card.url);assert.equal(receipt.publicVerified,true);assert.equal(receipt.editorClosed,true);assert.equal(receipt.readerClosed,true);}
+ else {const receipt=await action;assert.equal(receipt.url,card.url);assert.equal(receipt.publicVerified,true);assert.equal(receipt.editorClosed,true);assert.equal(receipt.readerClosed,true);assert.ok(browser.broughtToFront>=1,'核验页每次打开都要置到最前，X 才加载图片');}
  assert.equal(browser.clicks,1);
  assert.deepEqual(browser.events.filter(([m])=>m==='Target.closeTarget').map(([,p])=>p.targetId),['reader','editor']);
  assert.ok(!browser.events.some(([m])=>m==='Browser.close'));

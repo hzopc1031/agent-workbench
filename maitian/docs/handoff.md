@@ -1,3 +1,13 @@
+## 2026-12-07 图片帖核验失败的真实原因：核验页开在后台标签
+
+更正下一条的判断。12:30 的 GitHub 日榜不是「页面渲染慢、只等了 20 秒」，而是**核验查看页用 `background:true` 开成了后台标签页，X 在看不见的页面里根本不加载图片**，等多久都是 0 张。只读实测同一条原帖（https://x.com/PeanutPair/status/2129796222722683241）：后台标签页 3.9 秒读到卡片，图片 0 张，15 秒后页面被切到前台的同一瞬间变成 4 张；普通标签页 1.9 秒读到卡片，图片直接 4 张。后台页里 `tweetPhoto` 和媒体图都是 0 个，正文与卡片尺寸正常。文字帖没有图片，所以此前没有暴露；12-07 是第一次图文发布。证据：项目根 `evidence/failure-analysis-20261206/验收.md` 第十七节，脚本在 `AI自媒体工作台/.local/github-background-reader.mjs`、`github-hidden-dom.mjs`。
+
+改动：`src/x-draft-editor.mjs` 的核验查看页改为 `background:false`，每次打开后 `Page.bringToFront` 置到最前（窗口被挡住时页面同样算看不见）。`scripts/x-publication-proof-selftest.mjs` 加两条检查：核验页不得开在后台标签，打开后必须置前。下一条里加长等待时间的改动保留，无害。
+
+验证：`node --check` 通过；自测 x-publication-proof、platform-rules、prep-status、l1-web、publish-prep、x-multi-account 六组通过。**没有真实发帖验证**（不为测试往正式账号发内容），第一次真实验证是 12-08 12:30 的日榜档。上线：15:20:39 重启到 PID 22792（第一版）；15:28 第二次重启时合并脚本丢了启动路径里的反斜杠，停成功、启动失败，15:29:08 用 `.local/start-formal.ps1` 手动起成功，**PID 8200**，根首页、/p、/agents/、/scheduler/healthz、/agents/api/health 均 200，15:30:00 的定时档照常认领。
+
+原记录处置（只读补证，未重发）：准备记录 `9d92bca3-809c-4fc7-a312-5bd6f03b57e9` 先由工作台只读核验公开原帖（4 图、11 条链接、全文一致），再用 `writePreparationLink` 写回：状态 published、带公开链接、`publicVerified: true`，原操作历史未改，留有 `readOnlyVerifications`。真实页面「发布状态」里这条显示「X · 已发布」并带「查看原帖」。
+
 ## 2026-12-07 图片帖公开核验等待
 
 12:30 的 GitHub 日榜（4 图 + 10 条链接）发出后，X 已返回成功提示，但核验把 image_count、full_text 判为不符，记录落到 unknown，工作台报「没跑成」。事后用同一套读取器复查：图片 4 张、11 条链接都跳回原 URL、规范化全文与定稿一致，说明是刚发出时页面还没渲染完，而核验原来只等 20 秒。

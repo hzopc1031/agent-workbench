@@ -431,7 +431,8 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
           sourceSignal:()=>evaluate(xSubmissionSignal),
           onEvidence:feedback=>{Object.assign(evidence,feedback);record();},
           async openReader(){
-            const {targetId:readerTarget}=await send('Target.createTarget',{url:'about:blank',background:true});
+            // 核验页必须是当前可见的页面：X 只在看得见的页面里才加载图片，后台标签或被挡住的窗口里一张图都没有，图文帖会被判成 unknown。
+            const {targetId:readerTarget}=await send('Target.createTarget',{url:'about:blank',background:false});
             if(!readerTarget||oldTabs.some(t=>t.targetId===readerTarget)||readerTarget===targetId)throw Error('没有取得独立核验标签');
             let readerSession;
             const closeReader=async()=>{
@@ -445,7 +446,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
               await readerCommand('Page.enable');await readerCommand('Runtime.enable');
               const read=async(fn,...args)=>{const r=await readerCommand('Runtime.evaluate',{expression:xPageExpression(fn,args),returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('公开帖子读取失败');return r.result.value;};
               return {
-                async goto(url){const r=await readerCommand('Page.navigate',{url});if(r.errorText)throw Error('公开帖子导航失败');await publicationWait(1000);},
+                async goto(url){const r=await readerCommand('Page.navigate',{url});if(r.errorText)throw Error('公开帖子导航失败');await readerCommand('Page.bringToFront');await publicationWait(1000);},
                 identity:()=>read(visibleXIdentity),cards:()=>read(xPublishedCards),tokens:url=>read(visiblePostTokens,url),
                 expand:url=>read(expandXPost,url),
                 async screenshot(){const r=await readerCommand('Page.captureScreenshot',{format:'png'});evidence.publicScreenshot=path.join(folder,'x-publication-verified.png');fs.writeFileSync(evidence.publicScreenshot,Buffer.from(r.data,'base64'));},
