@@ -2,7 +2,7 @@
 import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import os from 'node:os';
-import {sharedXRoute,sameXProfile,xSkillRoot} from './x-shared-routes.mjs';
+import {sharedXRoute,sameXProfile,xSkillRoot,registeredXRoutes} from './x-shared-routes.mjs';
 import {visibleXIdentity} from './l1-x-dom.mjs';
 import {reportL1Progress} from './l1-progress.mjs';
 import {xPageExpression} from './x-rendered-text.mjs';
@@ -11,15 +11,38 @@ export async function sharedXDriver(){return import(pathToFileURL(path.join(xSki
 
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
-export async function withLaunchedXBrowser(route,fn,{driver,connect,wait=delay,onCleanup=()=>{}}={}){
- driver||=await sharedXDriver();
+export const xBrowserRoute='/api/integration/x-browser';
+export const xBrowserHeader='x-workbench-private-x-browser';
+const serviceOrigin=()=>process.env.MAITIAN_ORIGIN||'http://127.0.0.1:8787';
+
+// 常驻的专用 Chrome 由工作台服务代为启动。定时轮次里的进程都在调度器的作业对象内
+// （vendor/agent-autoloop/worker/windows.ps1），轮次一结束整棵进程树被系统结束，轮次里自己拉起的
+// Chrome 跟着一起没，下一轮又得重拉。服务不理时（单独跑脚本、只读预览）照旧自己启动。
+export async function launchResidentXBrowser(route,startUrl,{driver,request=fetch}={}){
+ const url=new URL(xBrowserRoute,serviceOrigin());url.searchParams.set('key',route.key);url.searchParams.set('startUrl',startUrl);
+ const response=await request(url,{headers:{[xBrowserHeader]:'1'},signal:AbortSignal.timeout(90_000),redirect:'error'}).catch(()=>null);
+ if(response?.ok)return response.json();
+ return (driver||=await sharedXDriver()).launch({port:route.port,profile:route.profile,proxy:route.proxy,startUrl});
+}
+// 工作台服务收到上面的请求后执行：只认已登记的共享入口，起始页只认空白页或本次的启动占位页。
+export async function launchRegisteredXBrowser(key,startUrl,{driver}={}){
+ const route=registeredXRoutes().find(entry=>entry.key===key&&entry.handle);
+ if(!route)throw Error('该本地X入口尚未登记');
+ if(startUrl!=='about:blank'&&!/^file:\/\/\/[^#!?]*\/maitian-x-startup-[0-9a-f-]{36}\.html$/.test(startUrl??''))throw Error('专用浏览器起始页不符');
+ return (driver||=await sharedXDriver()).launch({port:route.port,profile:route.profile,proxy:route.proxy,startUrl});
+}
+
+export async function withLaunchedXBrowser(route,fn,{driver:own,connect,launch,wait=delay,onCleanup=()=>{}}={}){
+ const driver=own||await sharedXDriver();
  // Chrome can discard about:blank fragments given on the command line.
  const marker=path.join(os.tmpdir(),'maitian-x-startup-'+randomUUID()+'.html');
  fs.writeFileSync(marker,'<!doctype html><meta charset="utf-8">',{flag:'wx'});
  const startUrl=pathToFileURL(marker).href;
+ const input={port:route.port,profile:route.profile,proxy:route.proxy,startUrl};
  let browser;
  try{
-  const started=await driver.launch({port:route.port,profile:route.profile,proxy:route.proxy,startUrl});
+  // 没注入 driver 的正式流程把启动交给工作台服务；自测注入了 driver 或 launch 时用注入的。
+  const started=await (launch?launch(route,startUrl,{driver:own}):own?own.launch(input):launchResidentXBrowser(route,startUrl));
   const owner=await driver.verifyBrowserProfile(route.port,route.profile);
   if(!Number.isInteger(started.pid)||owner.pids?.[0]!==started.pid||!sameXProfile(owner.profile,route.profile))throw Error('X共享浏览器归属已变化');
   connect||=(await import('./x-draft-editor.mjs')).connectDedicatedBrowser;

@@ -61,6 +61,8 @@ export async function queryDedicatedXBrowserOwner(expectedProfile,browserPort=93
           .replace(/(?:command\s*line|cookie|authorization|password|passwd|secret|token|api[-_ ]?key|口令|密码|命令行|chrome\.exe|\s--).*$/i, '[已脱敏]');
         const codes = [category, id].filter(value => /^[\w,. -]+$/.test(value));
         detail = [safe, ...codes].filter(Boolean).join(' / ');
+        // 端口没人监听时 PowerShell 报的是一长串类名，直接说人话。
+        if (/^CmdletizationQuery_NotFound\b/.test(id ?? '')) detail = `端口 ${browserPort} 没有监听，专用 Chrome 没在运行`;
       }
     } catch { /* Child diagnostics may be unavailable if PowerShell could not start. */ }
     throw new Error(`X 专用 Chrome ${browserPort} 的进程归属检查未通过（${detail}）`);
@@ -84,20 +86,30 @@ async function portIdle(port) {
   });
 }
 
-export async function connectDedicatedBrowser(expectedProfile,browserPort=9336) {
-  let owner;
-  try {
-    owner = await queryDedicatedXBrowserOwner(expectedProfile,browserPort);
-  } catch (error) {
-    // 电脑重启或专用窗口被关后端口无监听：按登记路由拉起常驻共享 Chrome 再核对，
-    // 否则所有只连接不启动的流程（X 历史、草稿核验、投递）都会报「进程归属检查未通过」。
-    if (!await portIdle(browserPort)) throw error;
+// 先查归属；查不到时把常驻的专用 Chrome 拉起来（或等别的任务拉起来）再查，查到了才返回。
+export async function resolveDedicatedXBrowserOwner(expectedProfile,browserPort=9336,{query=queryDedicatedXBrowserOwner,idle=portIdle,launch,wait=delay}={}) {
+  let last;
+  try { return await query(expectedProfile,browserPort); }
+  catch (error) { last = error; }
+  // 没登记的路由不是「还没起来」，不必等。
+  if (!isDedicatedXProfile(expectedProfile,browserPort)) throw last;
+  // 电脑重启、专用窗口被关，或别的任务正在拉起（整点几个任务同时开工时最常见）：
+  // 端口没人监听就拉起，有人监听就等。第一次的「没查到」往往只是别人刚拉起，不能当结论。
+  if (await idle(browserPort)) {
     const route = matchesSharedXRoute(expectedProfile,browserPort);
-    if (!route) throw error;
-    const driver = await (await import('./x-shared-browser.mjs')).sharedXDriver();
-    await driver.launch({ port: browserPort, profile: expectedProfile, proxy: route.proxy, startUrl: 'about:blank' });
-    owner = await queryDedicatedXBrowserOwner(expectedProfile,browserPort);
+    if (!route) throw last;
+    launch||=(await import('./x-shared-browser.mjs')).launchResidentXBrowser;
+    await launch(route,'about:blank');
   }
+  for (let round=0;round<20;round++) {
+    try { return await query(expectedProfile,browserPort); }
+    catch (error) { last=error; if (round<19) await wait(500); }
+  }
+  throw last;
+}
+
+export async function connectDedicatedBrowser(expectedProfile,browserPort=9336) {
+  const owner = await resolveDedicatedXBrowserOwner(expectedProfile,browserPort);
   const response = await fetch(`http://127.0.0.1:${browserPort}/json/version`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('X 专用 Chrome 调试入口不可用');
   const version = await response.json();

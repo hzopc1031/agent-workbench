@@ -44,12 +44,22 @@ export async function startUnified(options) {
     if (check.prepare('PRAGMA foreign_key_check').all().length) throw Error('统一数据库存在外键问题');
   } finally { check.close(); }
 
-  let ready = false, media, agent, embedded, databaseHandle, xHistory, pendingXHistory;
+  let ready = false, media, agent, embedded, databaseHandle, xHistory, pendingXHistory, sharedBrowser;
   const handle = async (req,res) => {
     if (!ready) return reply(res, 503, { error: '工作台正在启动' });
     if (preview && !['GET','HEAD'].includes(req.method)) return reply(res, 405, { error:'本地合并预览只读' });
     const route = req.url.split('?')[0];
     if (route.startsWith('/scheduler/')) return embedded.handle(req, res);
+    if (route === sharedBrowser.xBrowserRoute) {
+      // 定时轮次里的进程被调度器的作业对象管着，轮次结束整棵进程树会被结束；
+      // 常驻的专用 Chrome 只能由这里（服务进程）代为启动，才活得过那一轮。
+      if (!localRequestAllowed(req) || req.headers[sharedBrowser.xBrowserHeader] !== '1')
+        return reply(res,403,{error:'该入口仅供本机工作流使用'});
+      if (preview || req.method !== 'GET') return reply(res,405,{error:'该入口仅供正式工作台使用'});
+      const ask = new URL(req.url,'http://127.0.0.1');
+      try { return reply(res,200,await sharedBrowser.launchRegisteredXBrowser(ask.searchParams.get('key'),ask.searchParams.get('startUrl'))); }
+      catch (error) { return reply(res,502,{error:error.message}); }
+    }
     if (route === xHistory.xHistoryRoute) {
       if (!localRequestAllowed(req) || req.headers[xHistory.xHistoryHeader] !== '1')
         return reply(res,403,{error:'该入口仅供本机工作流读取'});
@@ -96,6 +106,7 @@ export async function startUnified(options) {
     ]);
     media = mediaModule;
     xHistory = await import('./src/maitian-x-history.mjs');
+    sharedBrowser = await import('./maitian/src/x-shared-browser.mjs');
     databaseHandle = databaseModule.db;
     const clawbot = preview ? { resume() {}, close() {}, status:()=>({ phase:'preview', running:false }),
       image() { throw Object.assign(Error('预览不启动微信连接'), {status:404}); } } : undefined;

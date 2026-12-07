@@ -1,3 +1,22 @@
+## 2026-12-07 专用 Chrome 随轮次消失、「MSFT_NetTCPConnection」整点误报
+
+「找不到任何匹配的 MSFT_NetTCPConnection 对象」是 Windows 在说 9336 端口没有监听，即专用 Chrome 没在运行；写稿流程查重用的只连接路径（`connectDedicatedBrowser`）因此失败。12-06 四次、12-07 两次（14:00、15:00），每次开工 1 秒多就报。
+
+原因两层。① 调度器给每一轮定时任务套了作业对象（`vendor/agent-autoloop/worker/windows.ps1`，KILL_ON_JOB_CLOSE），轮次里拉起的 Chrome 在轮次结束时被系统一起结束。回复候选（每小时）和打招呼（每两分钟）都在自己的轮次里拉 Chrome，所以它一轮一死；只有工作台服务自己拉起的才留得住。② 整点时回复候选比写稿查重早 0.17 秒开工去拉 Chrome，查重的自愈逻辑查到「没有」后见端口已被占，就把第一次的「没查到」当结论报错。
+
+真实环境对照（16:11，正式服务）：关掉共享 Chrome，在套了同样作业对象的轮次里直接拉起（进程 1444），轮次结束 3 秒后 Chrome 不在。时间线也吻合：14:02 的 Chrome 最后一次写会话 14:02:50.8，那一轮 14:02:53 结束。
+
+改动：
+- `src/x-shared-browser.mjs`：新增 `launchResidentXBrowser`——轮次里的流程不自己启动，请工作台服务的 `/api/integration/x-browser` 代为启动（服务不在轮次的作业对象里）；服务不理时回落自己启动。`launchRegisteredXBrowser` 是服务那一头：只认已登记的共享入口，起始页只认空白页或 `maitian-x-startup-<uuid>.html`。`withLaunchedXBrowser` 没注入 driver 时走这个入口；自测注入 driver 或 launch 时照旧。
+- `src/x-draft-editor.mjs`：归属解析抽成 `resolveDedicatedXBrowserOwner`——查不到时端口空闲就拉起、有人监听就等（最多重查 20 次）；端口没监听的报错改成「端口 N 没有监听，专用 Chrome 没在运行」。
+- 工作台根目录 `unified.mjs`：挂载上述入口，校验同源本机请求与私有请求头，只读预览返回 405。
+
+验证：新增 `scripts/x-resident-browser-selftest.mjs`（离线）通过；x-publication-proof、platform-rules、prep-status、l1-web、publish-prep、x-multi-account、x-shared-accounts 七组既有自测通过。**正式环境**（脚本在 `AI自媒体工作台/.local/x-race-verify.mjs`、`x-service-selfheal.mjs`）：Chrome 不在时，套作业对象的轮次 A 走 `withLaunchedXBrowser` 4.3 秒成功，0.2 秒后开工的轮次 B 走 `readMaitianXHistory` 13.8 秒成功（今天 14:00、15:00 同一路径是 1 秒报错）；两轮都结束后 Chrome 在（进程 28820，父进程为工作台服务）。再关掉 Chrome 后请求 X 查重资料入口，16.4 秒返回，Chrome 由服务重新拉起（进程 4940）。入口不带请求头 403、未登记入口和任意起始页被拒。
+
+未验证：修复后还没遇到真实的「整点 + Chrome 恰好不在」。今天 14:00、15:00 两档没有补跑。
+
+上线：16:10:46 正式 8787 重启到 PID 27584（原 PID 17168 是另一窗口 15:44 启动的；停前在途轮次为空）。证据：项目根 `evidence/failure-analysis-20261206/验收.md` 第十八节。
+
 ## 2026-12-07 图片帖核验失败的真实原因：核验页开在后台标签
 
 更正下一条的判断。12:30 的 GitHub 日榜不是「页面渲染慢、只等了 20 秒」，而是**核验查看页用 `background:true` 开成了后台标签页，X 在看不见的页面里根本不加载图片**，等多久都是 0 张。只读实测同一条原帖（https://x.com/PeanutPair/status/2129796222722683241）：后台标签页 3.9 秒读到卡片，图片 0 张，15 秒后页面被切到前台的同一瞬间变成 4 张；普通标签页 1.9 秒读到卡片，图片直接 4 张。后台页里 `tweetPhoto` 和媒体图都是 0 个，正文与卡片尺寸正常。文字帖没有图片，所以此前没有暴露；12-07 是第一次图文发布。证据：项目根 `evidence/failure-analysis-20261206/验收.md` 第十七节，脚本在 `AI自媒体工作台/.local/github-background-reader.mjs`、`github-hidden-dom.mjs`。
