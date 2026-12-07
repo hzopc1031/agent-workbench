@@ -73,6 +73,27 @@ test('newsWireTool 返回候选字段与简报文本', async () => {
   assert.match(result.text, /\[量子位\] MSRA 开源 Agent 框架/);
 });
 
+test('资讯和财经报道进入候选，AI 人物单源新闻能在普通单源标题中排到前面', async () => {
+  const request = async url => {
+    switch (url) {
+      case 'https://www.thepaper.cn/channel_119908':
+        return new Response(Array.from({ length: 22 }, (_, i) => `<a href="https://fixtures.test/${i}">${i}号机构：${String.fromCodePoint(0x4e00 + i).repeat(8)}模型</a>`).join(''));
+      case 'https://news.ifeng.com/':
+        return new Response('<a href="/c/1">质询黄仁勋多数议员被曝收Anthropic献金，合计超120万美元</a>');
+      case 'https://finance.eastmoney.com/':
+        return new Response('<a href="/a/1.html">质询黄仁勋多数议员被曝收Anthropic献金，合计超120万美元</a>'
+          + '<a href="/a/2.html">梁文锋首次在行业论坛回应创业团队近况</a>');
+      default:
+        return new Response('<p>公开报道的正文会在进入候选之后补充给评审节点。</p>');
+    }
+  };
+  const candidates = await collectNews({ request });
+  assert.equal(candidates.length, 20);
+  assert.deepEqual(candidates[0].sources, ['凤凰资讯', '东方财富']);
+  assert.match(candidates[1].title, /梁文锋/);
+  assert.match(candidates[1].excerpt, /公开报道/);
+});
+
 test('已经存过稿的链接整簇不再进候选，并带出最近写过的标题', async () => {
   const request = async url => {
     if (url.includes('qbitai.com/feed'))

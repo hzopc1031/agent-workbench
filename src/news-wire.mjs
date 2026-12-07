@@ -9,6 +9,8 @@ export const newsSources = [
   { name: '新华网科技', type: 'html', url: 'http://www.news.cn/tech/' },
   { name: '网易科技', type: 'html', url: 'https://tech.163.com/' },
   { name: '凤凰科技', type: 'html', url: 'https://tech.ifeng.com/' },
+  { name: '凤凰资讯', type: 'html', url: 'https://news.ifeng.com/' },
+  { name: '东方财富', type: 'html', url: 'https://finance.eastmoney.com/' },
   { name: '钛媒体', type: 'html', url: 'https://www.tmtpost.com/' },
   { name: '新浪科技', type: 'html', url: 'https://tech.sina.com.cn/' },
   { name: 'TechCrunch', type: 'rss', url: 'https://techcrunch.com/category/artificial-intelligence/feed/' },
@@ -16,7 +18,8 @@ export const newsSources = [
   { name: 'WIRED', type: 'rss', url: 'https://www.wired.com/feed/tag/ai/latest/rss' }
 ];
 
-const AI_WORDS = /AI|人工智能|大模型|智能体|模型|算力|芯片|机器人|Agent|GPT|Gemini|Claude|DeepSeek|OpenAI|Anthropic|英伟达|黄仁勋|马斯克|奥特曼|写作|编程助手/i;
+const AI_WORDS = /AI|人工智能|大模型|智能体|模型|算力|芯片|机器人|Agent|GPT|Gemini|Claude|DeepSeek|OpenAI|Anthropic|英伟达|写作|编程助手/i;
+const AI_PEOPLE = /黄仁[勋勳]|Jensen Huang|[馬马]斯克|Elon Musk|奥[尔爾]?特曼|Sam Altman|阿莫[代迪伊]|Dario Amodei|哈萨比斯|Demis Hassabis|李[飞飛][飞飛]|Fei-Fei Li|梁文[锋鋒]|杨植麟|闫俊杰|卡帕西|Andrej Karpathy|苏茨克维|Ilya Sutskever|辛顿|Geoffrey Hinton|杨立昆|Yann LeCun|扎克伯格|Mark Zuckerberg/i;
 
 const entities = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ', '&ldquo;': '“', '&rdquo;': '”', '&mdash;': '—', '&middot;': '·' };
 
@@ -47,7 +50,7 @@ export function anchorItems(html, source, base) {
   for (const [, href, raw] of String(html).matchAll(/<a\b[^>]*href="([^"#]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
     // 门户列表常把发布时间拼在标题后面，例如「… 16:03」。
     const title = plain(raw).replace(/\s+\d{1,2}:\d{2}$/, '');
-    if (title.length < 8 || title.length > 80 || !/[\u4e00-\u9fa5]/.test(title) || !AI_WORDS.test(title)) continue;
+    if (title.length < 8 || title.length > 80 || !/[\u4e00-\u9fa5]/.test(title) || !(AI_WORDS.test(title) || AI_PEOPLE.test(title))) continue;
     let url;
     try { url = new URL(href, base).href; } catch { continue; }
     if (!/^https?:/.test(url) || seen.has(url)) continue;
@@ -92,7 +95,9 @@ export function clusterNews(items, threshold = 0.6) {
 export function pickCandidates(clusters, limit = 20) {
   return clusters
     .filter(cluster => cluster.sources.length > 0)
-    .sort((a, b) => b.sources.length - a.sources.length || (b.time ?? '').localeCompare(a.time ?? ''))
+    .sort((a, b) => b.sources.length - a.sources.length
+      || Number(AI_PEOPLE.test(b.title)) - Number(AI_PEOPLE.test(a.title))
+      || (b.time ?? '').localeCompare(a.time ?? ''))
     .slice(0, limit);
 }
 
