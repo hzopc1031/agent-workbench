@@ -3184,6 +3184,9 @@ dialog.workflow-dialog {
 .cli-card-badges { display: flex; flex-wrap: wrap; gap: 5px; }
 .cli-card-path, .cli-card-models { display: grid; gap: 5px; }
 .cli-card-quota { display: grid; gap: 5px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; }
+.model-order-row { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 8px; }
+.model-order-row select { width: 100%; min-width: 0; }
+.model-order-actions { display: flex; gap: 6px; grid-column: 2 / -1; }
 .cli-path-label {
   font-size: 11px;
   font-weight: 660;

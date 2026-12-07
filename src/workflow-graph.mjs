@@ -215,6 +215,7 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
     if (node.instructions !== undefined && (typeof node.instructions !== 'string' || node.instructions.trim().length > 500))
       throw Error('节点任务最多 500 字');
     if (node.optional !== undefined && typeof node.optional !== 'boolean') throw Error('节点的可选状态无效');
+    if (node.useModelOrder !== undefined && typeof node.useModelOrder !== 'boolean') throw Error('节点的模型排序设置无效');
     if (node.researchDraft !== undefined && typeof node.researchDraft !== 'boolean') throw Error('查重研究写稿设置无效');
     if (node.researchDraft && (!agent.localAgent || agent.localAgent.execution?.toolId || agent.localAgent.execution?.textOnly))
       throw Error('查重研究写稿需要可读取来源的局部 Agent');
@@ -227,7 +228,8 @@ export function validateWorkflowGraph(graph, cleanText, defaultCli) {
     }
     ids.add(node.id);
     return { id: node.id, ...agent, ...(node.optional && { optional: true }), ...(node.awaitingConnection === true && { awaitingConnection:true }), name: cleanText(node.name?.trim() ?? ''),
-      instructions: cleanText(node.instructions?.trim() ?? ''), ...(node.researchDraft && {researchDraft:true}), ...position };
+      instructions: cleanText(node.instructions?.trim() ?? ''), ...(node.researchDraft && {researchDraft:true}),
+      ...(node.useModelOrder && !agent.localAgent?.execution.toolId && { useModelOrder: true }), ...position };
   });
   const links = new Set(), destinations = new Set();
   const edges = graph.edges.map(edge => {
@@ -296,7 +298,7 @@ export function preserveGraphDetails(incoming, saved, { replaceEdges = false } =
     if (previous) {
       const merged = { ...node };
       if (!replaceEdges && node.awaitingConnection === undefined && previous.awaitingConnection) merged.awaitingConnection = true;
-      for (const key of ['scope', 'localAgent', 'agentId', 'optional','researchDraft']) {
+      for (const key of ['scope', 'localAgent', 'agentId', 'optional','researchDraft','useModelOrder']) {
         if (merged[key] === undefined && previous[key] !== undefined) merged[key] = structuredClone(previous[key]);
       }
       if (merged.localAgent && previous.localAgent) {
@@ -315,7 +317,8 @@ export function preserveGraphDetails(incoming, saved, { replaceEdges = false } =
     // A copy of a local node (new id, same local agent reference) becomes a local node of its own.
     const source = node.scope === undefined && typeof node.agentId === 'string' ? byAgentId.get(node.agentId) : null;
     if (source) {
-      const copy = { ...node, scope: 'local', agentId: 'local:' + node.id, localAgent: structuredClone(source.localAgent) };
+      const copy = { ...node, scope: 'local', agentId: 'local:' + node.id, localAgent: structuredClone(source.localAgent),
+        ...(source.useModelOrder && node.useModelOrder === undefined && { useModelOrder: true }) };
       return copy;
     }
     return node;

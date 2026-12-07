@@ -59,7 +59,8 @@ try {
         {id:Number(attempt[1]),state:'done'},Number(attempt[2])-1);
       result=await recoverTerminalReceipt({workflow:bot,previous,schedule,onNode});
     }
-    result ??= await runStudioWorkflow({ workflow: bot, rules, triggerInput, schedule, workspace: process.cwd(), directoryFor: cli => directories[cli],onNode,checkRunnable });
+    result ??= await runStudioWorkflow({ workflow: bot, rules, triggerInput, schedule, workspace: process.cwd(),
+      directoryFor: cli => directories[cli], modelOrder: store.modelOrder(), onNode, checkRunnable });
   }
   console.log(result.text);
   if (result.failed) {

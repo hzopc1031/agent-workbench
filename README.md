@@ -46,6 +46,7 @@ npm start -- .local/preview/unified.json
 
 - 打开 Egg Bot 卡片，在「编辑」中选择生成项目用的 Codex CLI、Antigravity (AGY) 或 DSH CLI，再点「保存 CLI」。
 - 左侧「CLI 设置」集中配置各自的安装目录。填启动文件所在目录，留空使用 PATH 自动查找。修改 Agent 的执行 CLI 或模型时，已绑定的 Autoloop 规则会自动同步；旧会话 ID 失效或跨模型续接失败时会自动回退到 SQLite 近期历史。
+- 「CLI 设置」的「模型优先顺序」第一项决定新建 Agent 的默认 CLI 和模型，可直接设置最低剩余额度。工作流中勾选「跟随 CLI 设置的模型优先顺序」的节点会在执行前按顺序查额度，跳过低于门槛的候选，选定后只运行一次。其余节点使用自己设置的模型。
 - 左侧「使用指南」（`#guide`）提供页内快速上手、局部/全局节点区别、字段绑定规则、插件登记与常见问题说明。
 - 智谱 ZCode 的模型按「模型$推理档位」选择（如 `GLM-5.4$max`），留空用 GLM-5.4 的最高档 `max`。在「Agent工作室 → CLI 设置 → ZCode CLI（智谱）→ 网页登录」选择地区，到官方网页完成授权。也可在本机终端运行 `zcode login bigmodel`（国际版 `zcode login zai`）授权，桌面版的登录不通用。每次运行用临时配置固定模型，不改 ZCode 自己的默认模型。
 - 其他本地 AI 可先运行 `node scripts/studio.mjs contract` 核对实际支持的字段、规则与已有 Agent，再运行 `node scripts/studio.mjs create "要创建的 Agent 或工作流"`。这与 Egg Bot 使用同一个创建接口。

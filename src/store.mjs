@@ -354,8 +354,19 @@ export function openStore(file, { readOnly = false } = {}) {
   }
 
   const selectedCli = "COALESCE(c.cli, CASE WHEN a.provider='dsh' THEN 'dsh' ELSE 'codex' END) AS cli, COALESCE(m.model, '') AS model";
-  const defaultAgentCli = () => studioSetting('default_agent_cli') ?? 'codex';
   const cliModel = cli => studioSetting('cli_model/'+cli) || '';
+  const modelOrder = () => {
+    const saved = studioSetting('cli_model_order');
+    if (saved) return JSON.parse(saved);
+    const cli = studioSetting('default_agent_cli') ?? 'codex';
+    return { minimum: 10, models: [{ cli, model: cliModel(cli) }] };
+  };
+  const defaultAgentCli = () => modelOrder().models[0].cli;
+  const newAgentModel = cli => {
+    const first = modelOrder().models[0];
+    return first.cli === cli ? first.model : cliModel(cli);
+  };
+  const setModelOrder = order => setStudioSetting('cli_model_order', JSON.stringify(order));
   const botPause = (kind,id) => JSON.parse(studioSetting('bot_pause/'+kind+'/'+id) ?? 'null');
   function setBotPause(kind,id,state) {
     if (kind==='workflow') studioWorkflow(id); else if (kind==='agent') studioAgent(id); else throw failure(400,'未知 Bot 类型');
@@ -410,7 +421,7 @@ export function openStore(file, { readOnly = false } = {}) {
 
   function writeStudioAgent({ id, name, provider, description, cli, model, execution, accountGroup, category }) {
     const previous = id ? studioAgent(id) : null;
-    if (!previous && !model) model=cliModel(cli || defaultAgentCli());
+    if (!previous && !model) model=newAgentModel(cli || defaultAgentCli());
     const duplicate = q('SELECT id FROM studio_agents WHERE name=?').get(name);
     if (duplicate && duplicate.id !== id) throw failure(409, '已存在同名 Agent：' + name);
     const key = id || randomUUID();
@@ -617,7 +628,7 @@ export function openStore(file, { readOnly = false } = {}) {
       throw failure(400, '要设为全局的节点列表无效');
     for (const n of graph?.nodes ?? []) if (n.scope==='local' && !n.localAgent.model &&
         !current?.graph.nodes.some(old=>old.id===n.id && old.scope==='local' && old.localAgent.cli===n.localAgent.cli)) {
-      const model=cliModel(n.localAgent.cli); if(model)n.localAgent.model=model;
+      const model=newAgentModel(n.localAgent.cli); if(model)n.localAgent.model=model;
     }
     for (const nodeId of shareNodes) {
       const node = graph?.nodes.find(item => item.id === nodeId);
@@ -937,6 +948,8 @@ export function openStore(file, { readOnly = false } = {}) {
     eggModel: () => studioSetting('egg_model') ?? '',
     setEggModel: model => setStudioSetting('egg_model', model ?? ''),
     defaultAgentCli,
+    modelOrder,
+    setModelOrder,
     cliModel,
     applyCliModel:(cli,model)=>tx(()=>{
       if (!executionClis.includes(cli) || !model) throw failure(400,'请选择 CLI 和模型');
@@ -984,7 +997,11 @@ export function openStore(file, { readOnly = false } = {}) {
       }
       return { cli, globals, locals };
     }),
-    setDefaultAgentCli: cli => setStudioSetting('default_agent_cli', cli),
+    setDefaultAgentCli: cli => {
+      const order = modelOrder();
+      const first = order.models.find(candidate => candidate.cli === cli) ?? { cli, model: cliModel(cli) };
+      setModelOrder({ ...order, models: [first, ...order.models.filter(candidate => candidate !== first)] });
+    },
     cliDirectory: cli => studioSetting('cli_directory/' + cli) ?? '',
     setCliDirectory: (cli, directory) => setStudioSetting('cli_directory/' + cli, directory),
     saveStudioAgent: input => tx(() => writeStudioAgent(input)),

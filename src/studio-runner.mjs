@@ -10,6 +10,7 @@ import { runPluginTool } from './tool-plugin-host.mjs';
 import { linearWorkflow, orderedWorkflow } from './workflow-graph.mjs';
 import { invocationFromInput } from './cli-invocation.mjs';
 import { safeText } from './store.mjs';
+import { selectRankedModel } from './cli-model-order.mjs';
 import { githubDailyDelivery } from './workflow-github-delivery.mjs';
 import { newsWireTool } from './news-wire.mjs';
 
@@ -121,7 +122,8 @@ function upstreamInputs(graph, node, results, required) {
 }
 
 export async function runStudioWorkflow({ workflow, directoryFor, rules = [], triggerInput, schedule, workspace = process.cwd(),
-  runId = randomUUID(), skillsDirectory, execute = executeAgent, readHistory = toolMaitianXHistory, onNode = () => {}, checkRunnable = () => {}, replay }) {
+  runId = randomUUID(), skillsDirectory, execute = executeAgent, readHistory = toolMaitianXHistory, onNode = () => {}, checkRunnable = () => {},
+  replay, modelOrder, selectModel = selectRankedModel }) {
   const graph = workflow.graph ?? linearWorkflow(workflow.agentNodes.map(agent => agent.id));
   const agents = new Map(workflow.agentNodes.map(agent => [agent.id, agent]));
   if (!graph.nodes.length || graph.nodes.some(node => !agents.has(node.agentId) || agents.get(node.agentId).builtin))
@@ -180,8 +182,15 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
       }
     }
     const workdirs = new Set(rules.filter(rule => rule.botKind === 'workflow' && rule.botId === workflow.id && rule.cwd).map(rule => rule.cwd));
-    const agent = agents.get(node.agentId), profile = agentProfile(agent, rules, workdirs.size === 1 ? [...workdirs][0] : workspace);
+    let agent = agents.get(node.agentId);
     try {
+      if (node.useModelOrder && modelOrder && !agent.execution?.toolId) {
+        checkRunnable(node.agentId);
+        record(node, 'running', { input: '检查排序模型的剩余额度', inputSent: false });
+        const selected = await selectModel(modelOrder, agent, directoryFor);
+        agent = { ...agent, ...selected };
+      }
+      const profile = agentProfile(agent, rules, workdirs.size === 1 ? [...workdirs][0] : workspace);
       // 必填与否以工具契约为准（required:false 的输入允许没有上游）；插件工具查不到契约时退回节点声明。
       const requiredInputs = requiredInputNames(agent.execution?.toolId, profile.inputs);
       // A tested research node rewrites on the record of its last full round instead of researching again.
@@ -277,8 +286,8 @@ export async function runStudioWorkflow({ workflow, directoryFor, rules = [], tr
 }
 
 export async function runStudioConversation({ kind, bot, prompt, inputs = {}, provided, preset, history, automation, sessionId, runId = randomUUID(),
-  workspace, cwd, rules = [], directoryFor, onNode, workflowRun, skillsDirectory, checkRunnable = () => {}, replay }) {
-  if (workflowRun || kind === 'workflow') return runStudioWorkflow({ workflow: bot, runId, directoryFor, onNode, workspace, rules, skillsDirectory, checkRunnable, replay });
+  workspace, cwd, rules = [], directoryFor, onNode, workflowRun, skillsDirectory, checkRunnable = () => {}, replay, modelOrder }) {
+  if (workflowRun || kind === 'workflow') return runStudioWorkflow({ workflow: bot, runId, directoryFor, onNode, workspace, rules, skillsDirectory, checkRunnable, replay, modelOrder });
   const profile = agentProfile(bot, rules, workspace);
   const task = preset ? [profile.task, provided && '本轮用户提供的材料：\n' + provided,
     Object.keys(inputs).length && '本轮输入：\n' + JSON.stringify(inputs)].filter(Boolean).join('\n\n')

@@ -28,6 +28,8 @@ export function parseAgyUsage(body) {
     const short = colon > 0 ? full.slice(0, colon) : full;
     return (group.buckets ?? []).map((bucket, index) => ({
       label: (index === 0 ? full : short) + (bucket.window === 'weekly' ? '·周额度' : '·5小时额度'),
+      pool: group.name,
+      remaining: typeof bucket.remaining_fraction === 'number' ? bucket.remaining_fraction * 100 : null,
       percent: Math.round((bucket.remaining_fraction ?? 0) * 100),
       resetAt: bucket.reset_time
     }));
@@ -60,7 +62,8 @@ export function parseGrokUsage(body) {
   if (body.status !== 'ok') throw new Error(body.error || 'grok usage 查询失败');
   return {
     plan: body.plan,
-    items: [{ label: body.period === 'weekly' ? '周额度' : '额度', percent: Math.round(100 - body.usedPercent), resetAt: body.resetsAt }]
+    items: [{ label: body.period === 'weekly' ? '周额度' : '额度', remaining: 100 - body.usedPercent,
+      percent: Math.round(100 - body.usedPercent), resetAt: body.resetsAt }]
   };
 }
 
@@ -89,12 +92,12 @@ export async function codexQuota(home = os.homedir()) {
     originator: 'Codex Desktop',
     'User-Agent': 'codex-usage-local/1.0'
   });
-  const window = body.rate_limit?.primary_window;
-  const items = window ? [{
+  const windows = [body.rate_limit?.primary_window, body.rate_limit?.secondary_window];
+  const items = windows.filter(window => Number.isFinite(window?.used_percent)).map(window => ({
     label: window.limit_window_seconds === 604800 ? '周额度' : '额度',
     percent: 100 - window.used_percent,
     resetAt: window.reset_at ? new Date(window.reset_at * 1000).toISOString() : undefined
-  }] : [];
+  }));
   return { plan: body.plan_type, items };
 }
 

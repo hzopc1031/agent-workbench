@@ -9,7 +9,7 @@ import {parseAgyUsage,codexQuota,parseZcodeQuota,zcodeQuota,fetchZcodeQuota,pars
 test('normalizes grok usage json',()=>{
   const {items,plan}=parseGrokUsage({status:'ok',plan:'Premium',period:'weekly',usedPercent:5.612,resetsAt:'2026-12-12T10:50:44Z'});
   assert.equal(plan,'Premium');
-  assert.deepEqual(items,[{label:'周额度',percent:94,resetAt:'2026-12-12T10:50:44Z'}]);
+  assert.deepEqual(items,[{label:'周额度',remaining:100-5.612,percent:94,resetAt:'2026-12-12T10:50:44Z'}]);
   assert.throws(()=>parseGrokUsage({status:'error',error:'boom'}),/boom/);
 });
 
@@ -21,9 +21,9 @@ test('parses agy usage groups into chinese labels',()=>{
     {name:'Claude and GPT models',buckets:[
       {id:'3p-weekly',window:'weekly',remaining_fraction:1,reset_time:'1970-01-01T00:00:00Z'}]}]}}});
   assert.deepEqual(items,[
-    {label:'Gemini 模型（含 neon/carbon/hydrogen/编排器）·周额度',percent:88,resetAt:'2026-12-12T23:00:26Z'},
-    {label:'Gemini 模型·5小时额度',percent:54,resetAt:'2026-12-06T04:00:26Z'},
-    {label:'Claude/GPT 模型（含 opus/sonnet 5.5）·周额度',percent:100,resetAt:'1970-01-01T00:00:00Z'}]);
+    {label:'Gemini 模型（含 neon/carbon/hydrogen/编排器）·周额度',pool:'Gemini Models',remaining:0.8783*100,percent:88,resetAt:'2026-12-12T23:00:26Z'},
+    {label:'Gemini 模型·5小时额度',pool:'Gemini Models',remaining:0.5446*100,percent:54,resetAt:'2026-12-06T04:00:26Z'},
+    {label:'Claude/GPT 模型（含 opus/sonnet 5.5）·周额度',pool:'Claude and GPT models',remaining:100,percent:100,resetAt:'1970-01-01T00:00:00Z'}]);
 });
 
 test('normalizes codex usage response',async()=>{

@@ -600,12 +600,12 @@ function sourceDetails(agent) {
     }, 'primary')));
 }
 
-function modelSelect(choices, cliId, currentModel = '', fieldName = 'model') {
+function modelSelect(choices, cliId, currentModel = '', fieldName = 'model', emptyLabel = '默认模型') {
   const control = node('select', { name: fieldName });
   function sync(nextCli, keepValue = '') {
     const models = [...(choices.find(option => option.id === nextCli)?.models ?? [])];
     if (keepValue && !models.includes(keepValue)) models.unshift(keepValue);
-    const items = [['', '默认模型'], ...models.map(item => [item, item])];
+    const items = [['', emptyLabel], ...models.map(item => [item, item])];
     control.replaceChildren(...items.map(([id, label]) => node('option', { value: id }, label)));
     control.value = keepValue && models.includes(keepValue) ? keepValue : '';
   }
@@ -1199,18 +1199,55 @@ function editCliDirectory(cli) {
   }));
 }
 
-function editDefaultAgentCli(choices) {
-  const control = select(choices.map(cli => [cli.id, cli.label + (cli.available ? '' : '（未找到）')]),
-    defaultAgentCli(), { name: 'default-cli' });
-  openDialog('默认执行 CLI', dialogForm('保存默认 CLI', [
-    field('新建 Agent 的执行 CLI', control),
-    text('创建时可选择其他 CLI。')
+function editModelOrder(choices, order) {
+  const ranked = structuredClone(order.models);
+  const threshold = input('minimum', { type: 'number', min: 1, max: 100, step: 1, required: true });
+  threshold.value = order.minimum;
+  const list = node('div', { class: 'stack' });
+  const cliOptions = choices.map(cli => [cli.id, cli.label + (cli.available ? '' : '（未找到）')]);
+  function renderRows() {
+    list.replaceChildren(...ranked.map((candidate, index) => {
+      const cli = select(cliOptions, candidate.cli, { 'aria-label': '第 ' + (index + 1) + ' 项 CLI' });
+      const picker = modelSelect(choices, candidate.cli, candidate.model, 'model', 'CLI 当前模型');
+      picker.control.setAttribute('aria-label', '第 ' + (index + 1) + ' 项模型');
+      cli.addEventListener('change', () => {
+        candidate.cli = cli.value;
+        candidate.model = '';
+        picker.sync(cli.value);
+      });
+      picker.control.addEventListener('change', () => { candidate.model = picker.control.value; });
+      const move = offset => {
+        const other = index + offset;
+        [ranked[index], ranked[other]] = [ranked[other], ranked[index]];
+        renderRows();
+      };
+      const up = button('上移', () => move(-1));
+      const down = button('下移', () => move(1));
+      const remove = button('移除', () => { ranked.splice(index, 1); renderRows(); });
+      up.disabled = index === 0;
+      down.disabled = index === ranked.length - 1;
+      remove.disabled = ranked.length === 1;
+      return node('div', { class: 'model-order-row' }, text(index === 0 ? '1 · 默认' : String(index + 1)), cli, picker.control,
+        node('div', { class: 'model-order-actions' }, up, down, remove));
+    }));
+  }
+  const add = button('添加模型', () => {
+    const choice = choices.find(cli => cli.available && !ranked.some(candidate => candidate.cli === cli.id)) ?? choices[0];
+    ranked.push({ cli: choice.id, model: choice.appliedModel ?? '' });
+    renderRows();
+  });
+  renderRows();
+  openDialog('模型优先顺序', dialogForm('保存顺序', [
+    field('最低剩余额度（%）', threshold),
+    text('跟随排序的节点开跑前逐项检查，低于门槛就看下一项。'),
+    list, add
   ], async form => {
-    const result = await api('/api/cli/default', { cli: form.get('default-cli') });
-    model.desk.studio.defaultCli = result.cli;
+    const result = await api('/api/cli/model-order', { minimum: Number(form.get('minimum')), models: ranked });
+    model.desk.studio.modelOrder = result;
+    model.desk.studio.defaultCli = result.models[0].cli;
     dialog.close();
     render();
-    notify('已保存默认执行 CLI');
+    notify('已保存模型优先顺序');
   }));
 }
 
@@ -1227,7 +1264,7 @@ function chooseAllAgentClis(choices) {
   control.addEventListener('change',update); update();
   openDialog('切换所有 Agent 的 CLI', dialogForm('应用到全部 Agent', [
     field('执行 CLI', control), warning,
-    text('同时更新 Egg Bot、全局 Agent、所有工作流的局部 Agent 和新建默认值。切换引擎的节点将使用新 CLI 的默认模型，已保存的运行记录保留。')
+    text('同时更新 Egg Bot、全局 Agent 和工作流的局部 Agent。跟随排序的节点按「模型优先顺序」选择执行模型。')
   ], async form => {
     const result = await api('/api/cli/all', {cli:form.get('cli'), allowMissing:missing()});
     dialog.close();
@@ -1356,6 +1393,8 @@ function cliSettingsPage() {
   // 额度进页面自动拉一次，不再要求手动点「刷新额度」才显示。
   if (!cliQuotaAutoLoaded) { cliQuotaAutoLoaded = true; void refreshAllQuotas(); }
   const choices = eggData().choices ?? [];
+  const order = studioData().modelOrder;
+  const first = order?.models[0];
   const readyCount = choices.filter(c => c.available).length;
   const totalModels = choices.reduce((sum, c) => sum + (c.models?.length ?? 0), 0);
   const cards = choices.map(cli => {
@@ -1399,11 +1438,12 @@ function cliSettingsPage() {
     node('div', { class: 'kpi-card static is-success' }, node('span', { class: 'kpi-label' }, '就绪引擎'), node('strong', { class: 'kpi-value' }, readyCount + ' / ' + choices.length)),
     node('div', { class: 'kpi-card static is-accent' }, node('span', { class: 'kpi-label' }, '已发现模型'), node('strong', { class: 'kpi-value' }, totalModels)),
     node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, 'Egg Bot 当前引擎'), node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(eggData().cli))),
-    studioData().defaultCli && node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '默认执行 CLI'),
-      node('strong', { class: 'kpi-value cli-kpi-name' }, eggCliLabel(defaultAgentCli()))));
+    first && node('div', { class: 'kpi-card static' }, node('span', { class: 'kpi-label' }, '排序首选'),
+      node('strong', { class: 'kpi-value cli-kpi-name' }, first.model || eggCliLabel(first.cli)),
+      text(order.minimum + '% 最低剩余额度')));
   return [heading('CLI 设置', '管理本机执行引擎的安装目录、登录方式和可用模型。',
     button('刷新额度', refreshAllQuotas),
-    studioData().defaultCli && button('设置默认 CLI', () => editDefaultAgentCli(choices)),
+    order && button('模型优先顺序', () => editModelOrder(choices, order)),
     studioData().canSwitchAllClis && button('切换所有 Agent 的 CLI', () => chooseAllAgentClis(choices), 'primary')),
     kpi,
     !studioData().canRunAgents && text('普通 Agent 的执行入口将在工作台服务更新后显示。'),
@@ -2243,7 +2283,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       const refAgent = nodeAgent(item);
       const kind = nodeKindOf(item);
       const cliLabel = { agy: 'AGY', dsh: 'DSH', codex: 'Codex', codebuddy: 'CodeBuddy', claude: 'Claude', zcode: 'ZCode' }[refAgent?.cli] ?? '';
-      const subMeta = [cliLabel, refAgent?.model].filter(Boolean).join(' · ');
+      const subMeta = item.useModelOrder && !refAgent?.execution?.toolId ? '按模型排序' : [cliLabel, refAgent?.model].filter(Boolean).join(' · ');
       const previewText = item.instructions || refAgent?.execution?.task || refAgent?.description || '';
       const runState = nodeRunStates.get(item.id)?.state ?? '';
       const tile = node('article', {
@@ -2534,8 +2574,14 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     executor.addEventListener('change', () => { item.agentId = executor.value; markDirty(); updateLabel(); updateFields(); });
     const incoming = graph.edges.filter(edge => edge.to === item.id);
     const local = item.scope === 'local';
+    const followOrder = input('node-model-order', { type: 'checkbox' });
+    followOrder.checked = item.useModelOrder === true;
+    followOrder.addEventListener('change', () => { item.useModelOrder = followOrder.checked; markDirty(); renderGraph(); });
+    const orderField = node('label', { class: 'graph-share' }, followOrder, '跟随 CLI 设置的模型优先顺序');
+    orderField.hidden = !studioData().modelOrder || Boolean(nodeAgent(item)?.execution?.toolId);
     const definitionFields = local ? agentSettingsFields(item.localAgent, definition => {
       item.localAgent = definition;
+      orderField.hidden = !studioData().modelOrder || Boolean(definition.execution?.toolId);
       markDirty(); updateLabel();
     }).fields : [field('引用全局 Agent', executor)];
     const share = local && node('input', { type: 'checkbox', name: 'share-agent' });
@@ -2549,7 +2595,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     const research = input('node-research-draft', {type:'checkbox'});
     research.checked = !!item.researchDraft;
     research.addEventListener('change', () => { item.researchDraft=research.checked; markDirty(); });
-    return [...definitionFields, share && node('label', { class: 'graph-share' }, share, '保存为全局 Agent，供其他工作流引用'),
+    return [...definitionFields, orderField, share && node('label', { class: 'graph-share' }, share, '保存为全局 Agent，供其他工作流引用'),
       item.awaitingConnection && linkButton('上游已断开。将此节点设为独立起点', () => {
         pushSnapshot(); delete item.awaitingConnection; markDirty(); renderGraph(); updateFields();
       }),

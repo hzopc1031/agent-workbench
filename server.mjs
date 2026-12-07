@@ -270,7 +270,7 @@ export async function application({
     dispatches: store.dispatchHistory(), conversations: store.recentConversations(group), studio: { ...studio, ...studioSchedule(group), canChatBots: true, canPauseBots:true,
       canEditWorkflowGraph: true, canInspectWorkflowNodes: true, canViewWorkflowNodeHistory: true, canRunWorkflows: true,
       canViewEggHistory: true, canConsultEgg: true, canUseLocalAgents: true, agentNodeExecution: true, tools: studioTools(),
-      defaultCli: store.defaultAgentCli(), canSwitchAllClis: true, canApplyCliModel:true, canLoginClis:true, canConfigureSkills: true },
+      defaultCli: store.defaultAgentCli(), modelOrder: store.modelOrder(), canSwitchAllClis: true, canApplyCliModel:true, canLoginClis:true, canConfigureSkills: true },
     egg: eggSettings(), autoloop: true
     };
   }
@@ -578,6 +578,7 @@ export async function application({
         if (key === '/api/cli/zcode/account') return send(res, 200, zcodeAccountInfo());
         if (key === '/api/cli/zcode/login') return send(res, 200, {...zcodeLogin.status(), account:zcodeAccountInfo()});
         if (key === '/api/cli/default') return send(res, 200, { cli: store.defaultAgentCli() });
+        if (key === '/api/cli/model-order') return send(res, 200, store.modelOrder());
         if (key === '/api/studio/skills') return send(res, 200, { skills: await skillCatalog(skillsDirectory) });
         if (key === '/api/health') return send(res, 200, { ok: true, service: 'agent-workbench' });
         if (key.startsWith(xReplyLinksPath + '/')) {
@@ -782,6 +783,22 @@ export async function application({
         const cli = choice(input, 'cli', executionClis);
         store.setDefaultAgentCli(cli);
         return send(res, 200, { cli });
+      }
+      if (key === '/api/cli/model-order') {
+        const { minimum, models } = input;
+        if (!Number.isInteger(minimum) || minimum < 1 || minimum > 100)
+          throw failure(400, '最低额度须是 1 到 100 的整数百分比');
+        if (!Array.isArray(models) || !models.length || models.length > 30)
+          throw failure(400, '请保留 1 到 30 个排序模型');
+        const candidates = models.map(item => {
+          object(item);
+          return { cli: choice(item, 'cli', executionClis), model: modelName(item, 'model') };
+        });
+        if (new Set(candidates.map(({ cli, model }) => cli + '/' + model)).size !== candidates.length)
+          throw failure(400, '排序中有重复的 CLI 和模型');
+        const order = { minimum, models: candidates };
+        store.setModelOrder(order);
+        return send(res, 200, order);
       }
       if (key === '/api/cli/quota') {
         const cli = choice(input, 'cli', ['agy', 'codex', 'grok', 'zcode']);

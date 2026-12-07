@@ -185,6 +185,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
           automatic = store.chatAutomations(kind, botId).find(item => !running.has(item.state) && item.text);
         }
         const execOpts = { kind, bot, runId: id, prompt: message, history, automation: automatic?.text.slice(0, 8000), sessionId, workflowRun,
+          ...(kind === 'workflow' && { modelOrder: store.modelOrder() }),
           ...(kind === 'agent' && bot.execution?.toolId && { placement: { workflowId: botId, nodeId: botId, terminal: true, schedule: { at: new Date().toISOString() } } }),
           workspace, skillsDirectory, rules, preset, inputs, provided: preset ? prompt : undefined,
           checkRunnable: agentId => {
@@ -237,6 +238,7 @@ export function studioConversation({ store, autoloop, run, assertAvailable, work
       const material = node.researchDraft && own?.state === 'finished' && own.fields?.submission && { research: own.output, draft: own.fields.submission };
       if (!material && !(own && ['finished', 'failed'].includes(own.state) && parents.every(parent => records.some(record => record.id === parent)))) continue;
       return run({ kind: 'workflow', bot, runId: randomUUID(), workflowRun: true, replay: { nodeId, material, records },
+        modelOrder: store.modelOrder(),
         rules: autoloop.definitions?.()?.rules ?? [], workspace, skillsDirectory,
         cwd: path.join(workspaces, bot.id), directoryFor: cli => store.cliDirectory(cli),
         checkRunnable: agentId => { store.assertBotRunnable('workflow', botId); if (agentId) store.assertBotRunnable('agent', agentId); } });
