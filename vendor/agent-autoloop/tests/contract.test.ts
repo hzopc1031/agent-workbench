@@ -149,7 +149,7 @@ test("a block needing the owner is handed off without restarting completed work"
 });
 
 test("the first line says how it ended", () => {
-  assert.deepEqual(readMessage("修好了首页的数字\n\n细节在 PR 里。"), { outcome: "done", summary: "修好了首页的数字" });
+  assert.deepEqual(readMessage("修好了首页的数字\n\n细节在 PR 里。"), { outcome: "done", summary: "修好了首页的数字\n细节在 PR 里。" });
   assert.deepEqual(readMessage("\n\n  **修好了**  \n"), { outcome: "done", summary: "修好了" });
   assert.deepEqual(readMessage("没跑成：连不上数据库。"), { outcome: "failed", error: "连不上数据库。" });
   assert.deepEqual(readMessage("**没跑成**：连不上数据库"), { outcome: "failed", error: "连不上数据库" });
@@ -187,13 +187,19 @@ test("the receipt is the last code block of its kind, wherever it sits", () => {
     '做完了\n\n```js\nconsole.log(1)\n```\n\n```agent-autoloop\n{"notice":[{"title":"看一眼","text":"这个"}]}\n```\n';
   assert.deepEqual(readMessage(body), {
     outcome: "done",
-    summary: "做完了",
+    summary: "做完了\n```js\nconsole.log(1)\n```",
     receipt: { notice: [{ title: "看一眼", text: "这个" }] },
   });
   const twice =
     '做完了\n```agent-autoloop\n{"notice":[]}\n```\n改一下：\n```agent-autoloop\n{"later":[{"key":"k","cancel":true}]}\n```\n以上。';
   assert.deepEqual(readMessage(twice).receipt, { later: [{ key: "k", cancel: true }] });
   assert.equal(readMessage("```agent-autoloop\n{}\n```").summary, "");
+});
+
+test("every content line reaches the summary, not just the first", () => {
+  const message = readMessage("第 31 条评论已核验 https://x.com/a/status/1\n发给 @a：午觉能睡就睡\n原帖：下午好");
+  assert.equal(message.outcome, "done");
+  assert.equal(message.summary, "第 31 条评论已核验 https://x.com/a/status/1\n发给 @a：午觉能睡就睡\n原帖：下午好");
 });
 
 test("a code fence inside the receipt's strings is part of the text, not where the receipt ends", () => {

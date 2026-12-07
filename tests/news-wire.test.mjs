@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { anchorItems, articleExcerpt, clusterNews, collectNews, newsWireTool, plain, rssItems } from '../src/news-wire.mjs';
 
+// 摘要时间跟着当前时间走：写死日期会老化出 24 小时窗口，测试隔天就红。
+const freshDate = new Date(Date.now() - 3600 * 1000).toUTCString();
 const feed = `<?xml version="1.0" encoding="UTF-8"?><rss><channel>
 <item><title>MSRA 开源 Agent 框架</title><link>https://www.qbitai.com/2026/12/515599.html</link>
-<pubDate>Sun, 06 Dec 2026 04:13:24 +0000</pubDate><description><![CDATA[一句话摘要]]></description></item>
+<pubDate>${freshDate}</pubDate><description><![CDATA[一句话摘要]]></description></item>
 <item><title>没有链接的条目</title><description>跳过</description></item>
 </channel></rss>`;
 
@@ -13,7 +15,7 @@ test('rssItems 取标题、链接、时间与摘要，丢弃没有链接的条�
   assert.equal(items.length, 1);
   assert.equal(items[0].title, 'MSRA 开源 Agent 框架');
   assert.equal(items[0].url, 'https://www.qbitai.com/2026/12/515599.html');
-  assert.equal(items[0].time, '2026-12-06T04:13:24.000Z');
+  assert.equal(items[0].time, new Date(freshDate).toISOString());
   assert.equal(items[0].summary, '一句话摘要');
 });
 

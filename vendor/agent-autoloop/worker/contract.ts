@@ -119,16 +119,15 @@ export function fit(text: string, limit: number) {
 export function readMessage(said: string): Message {
   const blocks = [...said.matchAll(BLOCK)];
   const lines = said.replace(BLOCK, "").split("\n");
-  const firstLine = lines.map((line) => line.trim()).find(Boolean) ?? "";
-  const first = firstLine
-    .replace(/^[#>*\s]+/, "")
-    .replace(/\*\*/g, "")
-    .trim();
+  const kept = lines
+    .map((line) => line.replace(/^[#>*\s]+/, "").replace(/\*\*/g, "").trim())
+    .filter(Boolean);
+  const first = kept[0] ?? "";
   if (!said.trim()) return { outcome: "failed", error: "没留下结果" };
   const rest = (word: string) => first.slice(word.length).replace(/^[\s:：]+/, "");
   const failed = FAILED.find((word) => first.startsWith(word));
   const nothing = NOTHING.find((word) => first.startsWith(word));
-  let message: Message = { outcome: "done", summary: first };
+  let message: Message = { outcome: "done", summary: kept.join("\n") };
   if (failed) message = { outcome: "failed", error: rest(failed) || "没说原因" };
   else if (nothing) message = { outcome: "nothing", summary: rest(nothing) };
   const block = blocks.at(-1)?.[1];
