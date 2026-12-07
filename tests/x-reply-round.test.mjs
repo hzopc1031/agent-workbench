@@ -45,6 +45,29 @@ test('短链只接受 is.gd 返回的短地址', async () => {
   await assert.rejects(shortXLink('https://x.com/a/status/1', { request: async () => new Response('', { status: 500 }) }), /短链/);
 });
 
+test('指定中文的两栏只收中文原帖，人物栏可保留英文', async () => {
+  const mixed = Object.fromEntries(keys.map((key, index)=>[key, [{ ...groups[key][0],
+    language:index === 1 ? 'en' : 'zh-CN' }]]));
+  mixed.news.unshift({ id:'2128180097371021404', author:'english', language:'en' });
+  const options = {
+    config:{ queries:{news:'news',leaders:'leaders',practice:'practice'}, chineseOriginals:['news','practice'] },
+    collect:async ({queries})=>{
+      assert.deepEqual(queries,{news:'news lang:zh',leaders:'leaders',practice:'practice lang:zh'});
+      return mixed;
+    },
+    choose:async candidates=>{
+      assert.deepEqual(keys.map(key=>candidates[key].map(post=>post.id)),ids.map(id=>[id]));
+      return selection;
+    },
+    short:shortener([])
+  };
+  assert.equal((await runXReplyRound(options)).fields.state,'preview');
+  mixed.practice[0].language='en';
+  const insufficient=await runXReplyRound(options);
+  assert.equal(insufficient.fields.state,'nothing');
+  assert.match(insufficient.text,/实用干货.*中文/);
+});
+
 test('定时同一小时只进一次微信队列，手动预览和缺类都不发送', async t=>{
   const root=mkdtempSync(path.join(tmpdir(),'x-reply-round-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));

@@ -78,7 +78,7 @@ export async function collectXReplyCandidates({ accountKey, queries, cutoff, exc
           if (!['original','quote'].includes(card.kind) || !card.url || !permitted.has(card.url.toLowerCase()) ||
             card.permalinkAuthor?.toLowerCase() === route.handle.toLowerCase() || excluded.has(card.id) || date < minimum || date > cutoff ||
             !Number.isFinite(date) || !card.text?.trim() || card.text.length > 4000) continue;
-          const candidate = { id:card.id, url:card.url, author:card.permalinkAuthor, at:card.created_at, text:card.text };
+          const candidate = { id:card.id, url:card.url, author:card.permalinkAuthor, at:card.created_at, text:card.text, language:card.language };
           if (permitted.get(card.url.toLowerCase())) found.set(card.id, candidate);
           else needsDetail.set(card.id, candidate);
         }
@@ -93,7 +93,7 @@ export async function collectXReplyCandidates({ accountKey, queries, cutoff, exc
         const card = cards.find(item => item.id === candidate.id && item.url === candidate.url);
         const permitted = new Map(await page.evaluate(permittedReplies));
         if (card?.text?.trim() && card.text.length <= 4000 && permitted.get(candidate.url.toLowerCase())) {
-          found.set(candidate.id, { ...candidate, text:card.text });
+          found.set(candidate.id, { ...candidate, text:card.text, language:card.language });
         }
       }
       groups[category] = [...found.values()].slice(0, 10);

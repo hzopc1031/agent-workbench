@@ -93,10 +93,13 @@ export async function runXReplyRound({ config, placement, runId, skillText, now 
       const newerThan = new Date(stamp - 7 * 24 * 60 * 60 * 1000).toISOString();
       const prior = db?.prepare('SELECT ids FROM batches WHERE slot>?').all(newerThan) ?? [];
       const excluded = new Set(prior.flatMap(row=>JSON.parse(row.ids)));
-      const groups = await collect({ accountKey:config.accountKey,
-        queries:Object.fromEntries(keys.map(key=>[key,config.queries[key]])), cutoff:stamp, excluded });
+      const chinese = new Set(config.chineseOriginals);
+      const candidates = await collect({ accountKey:config.accountKey,
+        queries:Object.fromEntries(keys.map(key=>[key, config.queries[key] + (chinese.has(key) ? ' lang:zh' : '')])), cutoff:stamp, excluded });
+      const groups = Object.fromEntries(keys.map(key=>[key, chinese.has(key)
+        ? candidates[key]?.filter(post=>/^zh(?:-|$)/i.test(post.language ?? '')) : candidates[key]]));
       const missing = keys.filter(key=>!groups[key]?.length);
-      if (missing.length) return idle('本轮缺少「' + missing.map(key=>categories[key]).join('、') + '」的合格原帖');
+      if (missing.length) return idle('本轮缺少' + missing.map(key=>'「'+categories[key]+'」的'+(chinese.has(key)?'中文':'')+'合格原帖').join('、'));
       const formatted = await formatXReplyRound(groups, await choose(groups, config, skillText), short);
       if (!formatted) return idle('未得到三条不同原帖的有效拟回复');
       batch = { slot, message:formatted.message, ids:JSON.stringify(formatted.ids) };

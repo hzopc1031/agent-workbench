@@ -54,12 +54,13 @@ export function visibleXPosts() {
     // 回复提示是正文外的渲染文本；正文中提到 “Replying to” 不算回复。
     const reply = [...article.querySelectorAll('[data-testid="replyingTo"], div, span')].some(el => visible(el) && owned(el) && !el.closest('[data-testid="tweetText"]') && !el.querySelector('[data-testid="tweetText"]') &&
       (el.getAttribute('data-testid') === 'replyingTo' || /^(?:Replying to\s+@|回复\s*@|返信先[:：])/i.test((el.innerText || '').trim())));
-    const text = renderedXText([...article.querySelectorAll('[data-testid="tweetText"]')].find(el => owned(el)));
+    const body = [...article.querySelectorAll('[data-testid="tweetText"]')].find(el => owned(el));
+    const text = renderedXText(body);
     const quote = [...article.querySelectorAll('[data-testid="quoteTweet"],div[role="link"]')].some(el => visible(el) &&
       [...el.querySelectorAll('a[href]')].some(a => visible(a) && /^\/[A-Za-z0-9_]+\/status\/\d+$/.test(new URL(a.href, location.href).pathname)));
     result.push({ id: match?.[2] || null, author, permalinkAuthor: match?.[1] || null,
       url: match ? `https://x.com/${match[1]}/status/${match[2]}` : null,
-      created_at: time?.getAttribute('datetime') || null, text, pinned:/pinned|置顶/i.test(context), kind: repost ? 'repost' : reply ? 'reply' : quote ? 'quote' : 'original' });
+      created_at: time?.getAttribute('datetime') || null, text, language: body?.getAttribute('lang') || null, pinned:/pinned|置顶/i.test(context), kind: repost ? 'repost' : reply ? 'reply' : quote ? 'quote' : 'original' });
   }
   return result;
 }
