@@ -1,6 +1,6 @@
 import { deliverColumn } from '../src/maitian-column.mjs';
 import { githubDailySubmission } from '../src/github-daily.mjs';
-import { runXReplyRound } from '../src/x-reply-round.mjs';
+import { runXReplyRound } from '../.local/editorial/reply-round.mjs';
 import { readFile } from 'node:fs/promises';
 try {
   const chunks = [];

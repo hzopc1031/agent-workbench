@@ -12,7 +12,7 @@ export function columnManifest(p, reply) {
   const manifest={schemaVersion:1,id:'editorial',name:'麦田栏目交稿',version:'1.0.0',package:{root:'../..',files:[
     file,'src/maitian-column.mjs','src/maitian-draft-reader.mjs','src/maitian-public-reader.mjs','src/x-links.mjs','src/github-daily.mjs',
     'maitian/src/x-publication-text.mjs',
-    'src/x-reply-round.mjs','src/x-reply-reader.mjs','scripts/column-tool.mjs','.local/maitian-columns.json']},
+    'src/x-reply-reader.mjs','scripts/column-tool.mjs','.local/maitian-columns.json']},
     env:['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','NODE_USE_ENV_PROXY','MAITIAN_ORIGIN','MAITIAN_REPO'],
     command:{program:process.execPath,args:['${packageRoot}/scripts/column-tool.mjs'],cwd:'${packageRoot}'},
     tools:[{id:'editorial.deliver',name:'麦田 · 栏目交稿',description:'按此工作流在本机登记的账号、栏目和定时权限投递并核验。手动画布只预览。',
@@ -33,10 +33,10 @@ export function columnManifest(p, reply) {
     if (!path.isAbsolute(reply.database)) throw Error('回复通知记录须指定本地绝对路径');
     manifest.env.push('USERPROFILE','APPDATA','LOCALAPPDATA','CODEX_HOME',
       'AGENT_DESK_TOOL_PLUGINS','AGENT_DESK_TOOL_LOGS','AGENT_WORKBENCH_ORIGIN');
-    manifest.package.files.push(replyFile);
+    manifest.package.files.push(replyFile, '.local/editorial/reply-round.mjs');
     manifest.tools.push({id:'editorial.x-reply-round',name:'筛选 X 原帖并生成微信回复链接',
       acceptsSkills:true,
-      description:'从已配置的三个公开帖子分类各筛一条、生成拟回复。正常定时把三条链接合成一条微信；手动仅预览。',
+      description:'从已配置的三个公开帖子分类里筛合格原帖并生成拟回复；缺哪一栏就只发其余栏，三栏全缺才不发。正常定时把本轮选中的链接合成一条微信；手动仅预览。',
       timeoutMs:420000,sideEffect:'external-write',inputs:[],outputs:[{name:'state',type:'string',required:true},{name:'noticeId',type:'string',required:true}],
       permissions:{read:[path.join(root,replyFile)],write:[reply.database],spawn:['本机 CLI','专用 X 浏览器','已绑定 ClawBot 工具'],
         network:{hosts:['x.com','127.0.0.1:9336','127.0.0.1:8787','ilinkai.weixin.qq.com','is.gd']}}});
