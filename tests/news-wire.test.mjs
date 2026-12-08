@@ -148,7 +148,7 @@ test('新增媒体、独立作者与官方博客使用各自的原始发布时�
     'https://www.cnblogs.com/author/p/456': '<meta property="bytedance:published_time" content="' + localTime + '">',
     'https://www.ithome.com/rss/': item('国产智能体发布全新版本', 'https://www.ithome.com/1/1.htm')
       + item('全新列车开始试运行', 'https://www.ithome.com/1/2.htm'),
-    'https://blogs.nvidia.com/feed/': item('NeurIPS publishes its program', 'https://blogs.nvidia.com/blog/neurips/')
+    'https://blogs.nvidia.com/feed/': item('NVIDIA Open Models Invite Researchers to Break Ground Across Fields', 'https://blogs.nvidia.com/blog/neurips/')
   };
   const calls = [];
   const request = async url => {

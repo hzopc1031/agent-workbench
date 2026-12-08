@@ -22,7 +22,7 @@ export const newsSources = [
   { name: 'NVIDIA 官方博客', type: 'rss', url: 'https://blogs.nvidia.com/feed/', filterTopic: true }
 ];
 
-const AI_WORDS = /\bAI\b|AIGC|人工智能|大模型|智能体|模型|算力|芯片|机器人|Agent|GPT|Gemini|Claude|DeepSeek|OpenAI|Anthropic|NeurIPS|英伟达|写作|编程助手/i;
+const AI_WORDS = /\bAI\b|AIGC|人工智能|大模型|智能体|模型|算力|芯片|机器人|Agent|GPT|Gemini|Claude|DeepSeek|OpenAI|Anthropic|NeurIPS|\b(?:open|language|foundation|reasoning|diffusion) models?\b|英伟达|写作|编程助手/i;
 const AI_PEOPLE = /黄仁[勋勳]|Jensen Huang|[馬马]斯克|Elon Musk|奥[尔爾]?特曼|Sam Altman|阿莫[代迪伊]|Dario Amodei|哈萨比斯|Demis Hassabis|李[飞飛][飞飛]|Fei-Fei Li|梁文[锋鋒]|杨植麟|闫俊杰|卡帕西|Andrej Karpathy|苏茨克维|Ilya Sutskever|辛顿|Geoffrey Hinton|杨立昆|Yann LeCun|扎克伯格|Mark Zuckerberg/i;
 
 const entities = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ', '&ldquo;': '“', '&rdquo;': '”', '&mdash;': '—', '&middot;': '·' };
