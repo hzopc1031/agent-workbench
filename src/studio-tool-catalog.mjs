@@ -25,10 +25,12 @@ export const builtinTools = [{
   outputSpecs: [{ name: 'proof', type: 'json', required: true, description: '实际文案检查和标题盲测通过回执' }]
 }, {
   id:'workbench.news-wire',name:'AI 新闻取材',
-  description:'抓取国内新闻平台与英文科技媒体的 AI 报道，按事件聚类，附正文摘要和覆盖源数，供选题评审。',
-  inputs:[],inputSpecs:[],outputs:['candidates','recentlyWritten'],
+  description:'读取指定的过去 24 小时 AI 新闻，返回有时间证据的事件候选、查重资料及采集缺口。',
+  inputs:[],inputSpecs:[],outputs:['candidates','recentlyWritten','window','issues'],
   outputSpecs:[{name:'candidates',type:'json',required:true,description:'候选事件：标题、来源列表、原文链接、时间、正文摘要'},
-    {name:'recentlyWritten',type:'json',required:true,description:'最近 24 小时已存草稿的标题，用来避开同一件事'}]
+    {name:'recentlyWritten',type:'json',required:true,description:'近三天已写的新闻标题及简报小标题'},
+    {name:'window',type:'json',required:true,description:'覆盖区间：from 包含，until 不含，均为带时区的 ISO 时间'},
+    {name:'issues',type:'json',required:true,description:'抓取失败或发布时间未核实的独立条目和原因'}]
 }, {
   id:'workbench.github-daily-delivery',name:'读取并交付 GitHub 日榜',
   description:'按官方日榜生成稿件，在同一节点按已有栏目权限交付并核验。手动运行仅预览。',

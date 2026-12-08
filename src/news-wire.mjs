@@ -1,4 +1,4 @@
-// 每小时取材：抓国内新闻平台与英文科技媒体的 AI 报道，按事件聚类，附正文摘要。
+// 从公开新闻源取材，按报道时间筛选并按事件聚类。
 // 只做取数，不判断能不能发；选题、质量与热度评审交给下游 Agent 节点。
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
@@ -34,13 +34,16 @@ export function plain(html = '') {
 
 export function rssItems(xml, source, base) {
   const items = [];
-  for (const [, block] of String(xml).matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/g)) {
-    const title = plain(block.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
-    const link = plain(block.match(/<link>([\s\S]*?)<\/link>/)?.[1]);
+  for (const [, , block] of String(xml).matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const title = plain(block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]);
+    const link = plain(block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] ?? block.match(/<link\b[^>]*\bhref=["']([^"']+)/i)?.[1]);
     if (!title || !/^https?:\/\//.test(link)) continue;
-    const date = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1] ?? block.match(/<updated>([\s\S]*?)<\/updated>/)?.[1];
+    const date = block.match(/<(?:pubDate|published)>([^<]+)<\//i)?.[1];
     const time = date && !Number.isNaN(Date.parse(date)) ? new Date(date).toISOString() : null;
-    items.push({ title, url: new URL(link, base).href, source, time, summary: plain(block.match(/<description>([\s\S]*?)<\/description>/)?.[1]) });
+    try {
+      items.push({ title, url: new URL(link, base).href, source, time,
+        summary: plain(block.match(/<(?:description|summary)\b[^>]*>([\s\S]*?)<\/(?:description|summary)>/i)?.[1]).slice(0, 600) });
+    } catch { /* A malformed entry does not discard the rest of the feed. */ }
   }
   return items;
 }
@@ -88,7 +91,8 @@ export function clusterNews(items, threshold = 0.6) {
   }
   return clusters.map(cluster => {
     const first = cluster.items.slice().sort((a, b) => (a.time ?? '9') < (b.time ?? '9') ? -1 : 1)[0];
-    return { title: first.title, url: first.url, urls: cluster.items.map(item => item.url), time: first.time, summary: first.summary, sources: cluster.sources };
+    return { title: first.title, url: first.url, urls: [...new Set(cluster.items.map(item => item.url))],
+      time: first.time, summary: first.summary, excerpt: first.excerpt, sources: cluster.sources };
   });
 }
 
@@ -119,45 +123,90 @@ export function articleExcerpt(html) {
   return plain(body.match(/<meta\b[^>]*name="description"[^>]*content="([^"]{20,})"/i)?.[1] ?? '');
 }
 
-export async function collectNews({ at = new Date(), request = fetch, detailLimit = 12, used = new Set() } = {}) {
+export function articlePublishedAt(html, localOffset = '') {
+  const keys = /^(?:article:published_time|datePublished|pubdate|publishdate|publication_date|publish_time|originalpublicationdate)$/i;
+  const dates = [...String(html).matchAll(/<meta\b[^>]+>/gi)].flatMap(([tag]) => {
+    const attrs = Object.fromEntries([...tag.matchAll(/([\w:-]+)\s*=\s*["']([^"']*)["']/g)]
+      .map(([, key, value]) => [key.toLowerCase(), value]));
+    return keys.test(attrs.property ?? attrs.name ?? attrs.itemprop ?? '') ? [attrs.content ?? ''] : [];
+  });
+  dates.push(...[...String(html).matchAll(/"datePublished"\s*:\s*"([^"]+)"/gi)].map(([, value]) => value));
+  for (const value of dates) {
+    const date = value.trim().replace(' ', 'T');
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(date)) continue;
+    const zone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(date) ? '' : localOffset;
+    if (!zone && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(date)) continue;
+    const time = Date.parse(date + zone);
+    if (Number.isFinite(time)) return new Date(time).toISOString();
+  }
+  return null;
+}
+
+const dayMs = 24 * 60 * 60 * 1000;
+const withinWindow = (time, end) => Date.parse(time) >= end - dayMs && Date.parse(time) < end;
+
+export async function collectNews({ at = new Date(), request = fetch, detailLimit = 72, used = new Set(), issues = [] } = {}) {
+  const end = at.getTime();
   const lists = await Promise.allSettled(newsSources.map(async source => {
     const html = await grab(source.url, request);
-    return source.type === 'rss' ? rssItems(html, source.name, source.url) : anchorItems(html, source.name, source.url);
+    const items = source.type === 'rss' ? rssItems(html, source.name, source.url) : anchorItems(html, source.name, source.url);
+    return items.filter(item => !item.time || withinWindow(item.time, end)).slice(0, 8)
+      .map(item => ({ ...item, localOffset: source.type === 'html' ? '+08:00' : '' }));
   }));
-  const cutoff = at.getTime() - 24 * 3600 * 1000;
-  const items = lists.flatMap(list => list.status === 'fulfilled' ? list.value : [])
-    .filter(item => !item.time || Date.parse(item.time) >= cutoff);
-  if (!items.length) throw Error('所有新闻源本轮都没有取到 AI 报道');
-  // 同一件事可能从别的平台被抓到：只要这一簇里有一条链接已经存过稿，整簇都不再进候选。
-  const candidates = pickCandidates(clusterNews(items).filter(cluster => !cluster.urls.some(url => used.has(url))));
-  await Promise.allSettled(candidates.slice(0, detailLimit).map(async candidate => {
-    candidate.excerpt = articleExcerpt(await grab(candidate.url, request));
-  }));
-  return candidates.map(candidate => ({ ...candidate, excerpt: candidate.excerpt ?? candidate.summary ?? '' }));
+  const queues = lists.map((list, index) => {
+    if (list.status === 'fulfilled') return list.value;
+    issues.push({ source: newsSources[index].name, reason: list.reason.message });
+    return [];
+  });
+  const unique = new Map();
+  for (let rank = 0; rank < 8; rank++) {
+    for (const queue of queues) {
+      const item = queue[rank];
+      if (item && !unique.has(item.url)) unique.set(item.url, item);
+    }
+  }
+  const items = [...unique.values()].slice(0, detailLimit);
+  const verified = [];
+  for (let start = 0; start < items.length; start += 12) {
+    const group = items.slice(start, start + 12);
+    const details = await Promise.allSettled(group.map(item => grab(item.url, request)));
+    details.forEach((detail, index) => {
+      const item = group[index];
+      if (detail.status === 'rejected') issues.push({ source: item.source, url: item.url, reason: detail.reason.message });
+      const html = detail.status === 'fulfilled' ? detail.value : '';
+      const time = articlePublishedAt(html, item.localOffset) ?? item.time;
+      if (!time && detail.status === 'fulfilled') issues.push({ source: item.source, url: item.url, reason: '未核实发布时间' });
+      if (withinWindow(time, end)) verified.push({ ...item, time, excerpt: articleExcerpt(html) || item.summary });
+    });
+  }
+  return pickCandidates(clusterNews(verified).filter(cluster => !cluster.urls.some(url => used.has(url))), 36);
 }
 
 const maitian = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
 const urlPattern = /https?:\/\/[^\s，。；）)\]】]+/g;
 
-// 一小时一条，别把同一篇稿子连发：最近 24 小时的草稿里出现过的链接和标题都带出来。
+// 带出近三天的来源链接、单条稿和早报内的新闻小标题。
 export async function recentPosts(at = new Date()) {
   const response = await fetch(maitian + '/api/prep/posts', { signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw Error('读不到已存草稿：HTTP ' + response.status);
   const { posts = [] } = await response.json();
-  const cutoff = at.getTime() - 24 * 3600 * 1000;
-  const recent = posts.filter(post => Date.parse(post.createdAt) >= cutoff)
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 12);
+  const cutoff = at.getTime() - 3 * dayMs;
+  const recent = posts.filter(post => post.column === 'AI热点新闻' && Date.parse(post.createdAt) >= cutoff && Date.parse(post.createdAt) < at.getTime());
   return {
     urls: new Set(recent.flatMap(post => [...String(post.master?.content ?? '').matchAll(urlPattern)].map(match => match[0]))),
-    titles: recent.map(post => post.master?.title).filter(Boolean)
+    titles: recent.flatMap(post => [post.master?.title,
+      ...[...String(post.master?.content ?? '').matchAll(/^\d{2}｜(.+)$/gm)].map(([, title]) => title)]).filter(Boolean)
   };
 }
 
-export async function newsWireTool({ at = new Date(), request = fetch, recent = null } = {}) {
+export async function newsWireTool({ placement, at = new Date(placement?.schedule?.at ?? Date.now()), request = fetch, recent = null } = {}) {
   const written = recent ?? (await recentPosts(at));
-  const candidates = await collectNews({ at, request, used: written.urls });
-  if (!candidates.length) return { text: '最近 24 小时没有新的 AI 报道。', fields: { candidates: [], recentlyWritten: written.titles } };
-  const text = candidates.map((item, index) => (index + 1) + '. [' + item.sources.join(' / ') + '] ' + item.title
-    + '\n   ' + item.url + (item.time ? '\n   ' + item.time : '')).join('\n');
-  return { text, fields: { candidates, recentlyWritten: written.titles } };
+  const issues = [];
+  const candidates = await collectNews({ at, request, used: written.urls, issues });
+  const window = { from: new Date(at.getTime() - dayMs).toISOString(), until: at.toISOString() };
+  const headlines = candidates.map((item, index) => (index + 1) + '. [' + item.sources.join(' / ') + '] ' + item.title
+    + '\n   ' + item.url + '\n   ' + item.time).join('\n');
+  const failures = issues.map(issue => [issue.source, issue.url, issue.reason].filter(Boolean).join(' ')).join('\n');
+  const text = [headlines || '最近 24 小时没有核实到新的候选报道。', failures && '取材缺口\n' + failures].filter(Boolean).join('\n\n');
+  return { text, fields: { candidates, recentlyWritten: written.titles, window, issues } };
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorItems, articleExcerpt, clusterNews, collectNews, newsWireTool, plain, rssItems } from '../src/news-wire.mjs';
+import { anchorItems, articleExcerpt, articlePublishedAt, clusterNews, collectNews, newsWireTool, plain, rssItems } from '../src/news-wire.mjs';
 
 // 摘要时间跟着当前时间走：写死日期会老化出 24 小时窗口，测试隔天就红。
 const freshDate = new Date(Date.now() - 3600 * 1000).toUTCString();
@@ -56,9 +56,11 @@ test('plain 还原常见实体与去除标签', () => {
   assert.equal(plain('<b>AI&amp;算力</b>&nbsp;&#39;x&#39;'), "AI&算力 'x'");
 });
 
-test('collectNews 在全部来源失败时报错，不硬造候选', async () => {
+test('全部新闻源失败时记录各来源错误，供独立研究继续', async () => {
   const request = async () => new Response('no', { status: 500 });
-  await assert.rejects(collectNews({ request }), /都没有取到 AI 报道/);
+  const issues = [];
+  assert.deepEqual(await collectNews({ request, issues }), []);
+  assert(issues.length > 1 && issues.every(item => /HTTP 500/.test(item.reason)));
 });
 
 test('newsWireTool 返回候选字段与简报文本', async () => {
@@ -86,14 +88,35 @@ test('资讯和财经报道进入候选，AI 人物单源新闻能在普通单�
         return new Response('<a href="/a/1.html">质询黄仁勋多数议员被曝收Anthropic献金，合计超120万美元</a>'
           + '<a href="/a/2.html">梁文锋首次在行业论坛回应创业团队近况</a>');
       default:
-        return new Response('<p>公开报道的正文会在进入候选之后补充给评审节点。</p>');
+        return new Response('<meta property="article:published_time" content="' + new Date(freshDate).toISOString() + '"><p>公开报道的正文会在进入候选之后补充给评审节点。</p>');
     }
   };
   const candidates = await collectNews({ request });
-  assert.equal(candidates.length, 20);
+  assert.equal(candidates.length, 10);
   assert.deepEqual(candidates[0].sources, ['凤凰资讯', '东方财富']);
   assert.match(candidates[1].title, /梁文锋/);
   assert.match(candidates[1].excerpt, /公开报道/);
+});
+
+test('08:00 截止按调度时间，旧稿和缺发布时间的网页不入选，来源失败不挡其他来源', async () => {
+  const until = '2026-12-09T00:00:00.000Z', from = '2026-12-08T00:00:00.000Z';
+  const request = async url => {
+    if (url === 'https://www.thepaper.cn/channel_119908') return new Response([
+      '<a href="/1">模型亮相公开开发环境</a>', '<a href="/2">智能体行业独立论文问世</a>',
+      '<a href="/3">发布人工智能有关法规</a>', '<a href="/4">大型芯片公司停止扩张</a>'
+    ].join(''));
+    if (url === 'https://www.thepaper.cn/1') return new Response('<script type="application/ld+json">{"datePublished":"2026-12-08T08:00:00+08:00"}</script>');
+    if (url === 'https://www.thepaper.cn/2') return new Response('<meta content="' + until + '" property="article:published_time">');
+    if (url === 'https://www.thepaper.cn/3') return new Response('<meta property="article:modified_time" content="' + from + '">');
+    if (url === 'https://www.thepaper.cn/4') return new Response('<meta name="pubdate" content="2026-12-08 07:59:59">');
+    return new Response('', {status: 503});
+  };
+  const { fields } = await newsWireTool({ request, placement: { schedule: { at: until } }, recent: { urls: new Set(), titles: [] } });
+  assert.deepEqual(fields.window, { from, until });
+  assert.deepEqual(fields.candidates.map(c => c.url), ['https://www.thepaper.cn/1']);
+  assert(fields.issues.some(issue => issue.url === 'https://www.thepaper.cn/3'));
+  assert(fields.issues.some(issue => issue.source === '量子位'));
+  assert.equal(articlePublishedAt('<meta name="pubdate" content="2026-12-08">','+08:00'), null);
 });
 
 test('已经存过稿的链接整簇不再进候选，并带出最近写过的标题', async () => {
@@ -108,5 +131,5 @@ test('已经存过稿的链接整簇不再进候选，并带出最近写过的�
   const result = await newsWireTool({ request, recent });
   assert.deepEqual(result.fields.candidates, []);
   assert.deepEqual(result.fields.recentlyWritten, ['昨天写过的标题']);
-  assert.match(result.text, /最近 24 小时没有新的 AI 报道/);
+  assert.match(result.text, /最近 24 小时没有核实到新的候选报道/);
 });
