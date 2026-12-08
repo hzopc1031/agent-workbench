@@ -4,7 +4,7 @@ import { executionClis, openStore } from '../src/store.mjs';
 import { runStudioText, runStudioWorkflow } from '../src/studio-runner.mjs';
 import { agentProfile, manualAgentInputs } from '../src/studio-agent.mjs';
 import { workflowEventPrefix } from '../src/workflow-graph.mjs';
-import { autoloopHome, createAutoloop } from '../src/autoloop.mjs';
+import { autoloopHome, createAutoloop, readAutoloopJson } from '../src/autoloop.mjs';
 import { readAutoloopWorkflowNodes } from '../src/autoloop-output.mjs';
 import { recoverTerminalReceipt } from '../src/workflow-receipt.mjs';
 import { isBackgroundCli } from '../src/cli-types.mjs';
@@ -22,7 +22,8 @@ try {
   checkRunnable();
   const bot = kind === 'agent' ? store.studioAgent(id) : store.studioWorkflow(id);
   const directories = Object.fromEntries(executionClis.map(cli => [cli, store.cliDirectory(cli)]));
-  const rules = createAutoloop({ home: process.env.AGENT_AUTOLOOP_HOME || autoloopHome }).definitions().rules;
+  const home = process.env.AGENT_AUTOLOOP_HOME || autoloopHome;
+  const rules = createAutoloop({ home }).definitions().rules;
   const trigger = rules.find(rule => rule.botKind === kind && rule.botId === id &&
     dispatch.split('\n').includes('Agent 自动化中台按规则「' + rule.name + '」把这件活派给你。发生了：'));
   const contextFile = process.env.AGENT_AUTOLOOP_CONTEXT;
@@ -31,7 +32,10 @@ try {
     .filter(key => Array.isArray(context[key]) && context[key].length).map(key => [key, context[key]]));
   const triggerInput = [trigger?.prompt !== bot.description && trigger?.prompt,
     Object.keys(materials).length && JSON.stringify(materials)].filter(Boolean).join('\n\n');
-  const tick = botSchedule(trigger, context.events);
+  // An owner-dispatched manual event can use a locally approved slot without changing the cron.
+  const manualSlot = kind === 'workflow' && context.events?.some(event => event.type === 'run.manual')
+    ? readAutoloopJson(home, 'manual-workflow-slots.json')?.[id] : undefined;
+  const tick = botSchedule(trigger, context.events, Date.now(), manualSlot);
   const schedule = tick.at ? tick : undefined;
   let result;
   if (kind === 'agent') {
