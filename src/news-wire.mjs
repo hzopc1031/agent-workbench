@@ -206,12 +206,14 @@ const maitian = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
 const urlPattern = /https?:\/\/[^\s，。；）)\]】]+/g;
 
 // 带出近三天的来源链接、单条稿和早报内的新闻小标题。
-export async function recentPosts(at = new Date()) {
-  const response = await fetch(maitian + '/api/prep/posts', { signal: AbortSignal.timeout(10000) });
+export async function recentPosts(at = new Date(), request = fetch) {
+  const response = await request(maitian + '/api/prep/posts', { signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw Error('读不到已存草稿：HTTP ' + response.status);
   const { posts = [] } = await response.json();
   const cutoff = at.getTime() - 3 * dayMs;
-  const recent = posts.filter(post => post.column === 'AI热点新闻' && Date.parse(post.createdAt) >= cutoff && Date.parse(post.createdAt) < at.getTime());
+  const recent = posts.filter(post => post.column === 'AI热点新闻' &&
+    !post.note?.endsWith(' | 返工旧稿，不参与去重') &&
+    Date.parse(post.createdAt) >= cutoff && Date.parse(post.createdAt) < at.getTime());
   return {
     urls: new Set(recent.flatMap(post => [...String(post.master?.content ?? '').matchAll(urlPattern)].map(match => match[0]))),
     titles: recent.flatMap(post => [post.master?.title,

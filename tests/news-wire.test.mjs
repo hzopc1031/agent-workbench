@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorItems, articleExcerpt, articlePublishedAt, clusterNews, collectNews, newsWireTool, plain, rssItems } from '../src/news-wire.mjs';
+import { anchorItems, articleExcerpt, articlePublishedAt, clusterNews, collectNews, newsWireTool, plain, recentPosts, rssItems } from '../src/news-wire.mjs';
 
 // 摘要时间跟着当前时间走：写死日期会老化出 24 小时窗口，测试隔天就红。
 const freshDate = new Date(Date.now() - 3600 * 1000).toUTCString();
@@ -135,6 +135,19 @@ test('已经存过稿的链接整簇不再进候选，并带出最近写过的�
   assert.deepEqual(result.fields.candidates, []);
   assert.deepEqual(result.fields.recentlyWritten, ['昨天写过的标题']);
   assert.match(result.text, /最近 24 小时没有核实到新的候选报道/);
+});
+
+test('已撤下的返工旧稿不会占用新闻选题，其他稿件仍查重', async () => {
+  const at = new Date('2026-12-08T04:00:00Z');
+  const shared = { column: 'AI热点新闻', createdAt: '2026-12-08T02:00:00Z' };
+  const posts = [
+    { ...shared, note: 'ai-news-brief:2026-12-08/08:00 | Agent 工作台 | 返工旧稿，不参与去重',
+      master: { title: '前一版草稿', content: '1. 本期仍可选的新闻\nhttps://example.org/rework' } },
+    { ...shared, master: { title: '仍有效的稿件', content: '1. 已用过的新闻\nhttps://example.org/active' } }
+  ];
+  const result = await recentPosts(at, async () => Response.json({ posts }));
+  assert.deepEqual(result.urls, new Set(['https://example.org/active']));
+  assert.deepEqual(result.titles, ['仍有效的稿件', '已用过的新闻']);
 });
 
 test('新增媒体、独立作者与官方博客使用各自的原始发布时间', async () => {
