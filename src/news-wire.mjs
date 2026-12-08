@@ -222,7 +222,10 @@ export async function recentPosts(at = new Date()) {
 export async function newsWireTool({ placement, at = new Date(placement?.schedule?.at ?? Date.now()), request = fetch, recent = null } = {}) {
   const written = recent ?? (await recentPosts(at));
   const issues = [];
-  const candidates = await collectNews({ at, request, used: written.urls, issues });
+  const stories = await collectNews({ at, request, used: written.urls, issues });
+  // The research node opens the originals for shortlisted stories. Send one
+  // short excerpt per story so the candidate list fits the CLI's direct input.
+  const candidates = stories.map(({ summary, excerpt, ...story }) => ({ ...story, excerpt: excerpt.slice(0, 240) }));
   const window = { from: new Date(at.getTime() - dayMs).toISOString(), until: at.toISOString() };
   const headlines = candidates.map((item, index) => (index + 1) + '. [' + item.sources.join(' / ') + '] ' + item.title
     + '\n   ' + item.url + '\n   ' + item.time).join('\n');

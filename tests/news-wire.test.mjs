@@ -68,12 +68,15 @@ test('newsWireTool 返回候选字段与简报文本', async () => {
     if (url.includes('qbitai.com/feed'))
       return new Response(feed, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
     if (url.includes('qbitai.com/2026/12'))
-      return new Response('<html><body><p>MSRA 开源了一个 Agent 框架，用 bash 就能跑。</p></body></html>', { status: 200 });
+      return new Response('<html><body><p>MSRA 开源了一个 Agent 框架，用 bash 就能跑。'
+        + '用于筛选的文章包含更多细节。'.repeat(40) + '</p></body></html>', { status: 200 });
     return new Response('', { status: 404 });
   };
   const result = await newsWireTool({ request, recent: { urls: new Set(), titles: [] } });
   assert.equal(result.fields.candidates.length, 1);
   assert.match(result.fields.candidates[0].excerpt, /MSRA 开源了一个 Agent 框架/);
+  assert.equal(result.fields.candidates[0].excerpt.length, 240);
+  assert(!Object.hasOwn(result.fields.candidates[0], 'summary'));
   assert.match(result.text, /\[量子位\] MSRA 开源 Agent 框架/);
 });
 
