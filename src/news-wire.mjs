@@ -15,10 +15,14 @@ export const newsSources = [
   { name: '新浪科技', type: 'html', url: 'https://tech.sina.com.cn/' },
   { name: 'TechCrunch', type: 'rss', url: 'https://techcrunch.com/category/artificial-intelligence/feed/' },
   { name: 'The Verge', type: 'rss', url: 'https://www.theverge.com/rss/ai-artificial-intelligence/index.xml' },
-  { name: 'WIRED', type: 'rss', url: 'https://www.wired.com/feed/tag/ai/latest/rss' }
+  { name: 'WIRED', type: 'rss', url: 'https://www.wired.com/feed/tag/ai/latest/rss' },
+  { name: '财联社', type: 'html', url: 'https://www.cls.cn/', articlePath: /^\/detail\/\d+$/, publishedAt: clsPublishedAt },
+  { name: 'IT之家', type: 'rss', url: 'https://www.ithome.com/rss/', filterTopic: true },
+  { name: '博客园 AI', type: 'html', url: 'https://www.cnblogs.com/cate/ai', articlePath: /^\/[^/]+\/p\/\d+(?:\.html)?$/, dedicatedTopic: true },
+  { name: 'NVIDIA 官方博客', type: 'rss', url: 'https://blogs.nvidia.com/feed/', filterTopic: true }
 ];
 
-const AI_WORDS = /AI|人工智能|大模型|智能体|模型|算力|芯片|机器人|Agent|GPT|Gemini|Claude|DeepSeek|OpenAI|Anthropic|英伟达|写作|编程助手/i;
+const AI_WORDS = /\bAI\b|AIGC|人工智能|大模型|智能体|模型|算力|芯片|机器人|Agent|GPT|Gemini|Claude|DeepSeek|OpenAI|Anthropic|NeurIPS|英伟达|写作|编程助手/i;
 const AI_PEOPLE = /黄仁[勋勳]|Jensen Huang|[馬马]斯克|Elon Musk|奥[尔爾]?特曼|Sam Altman|阿莫[代迪伊]|Dario Amodei|哈萨比斯|Demis Hassabis|李[飞飛][飞飛]|Fei-Fei Li|梁文[锋鋒]|杨植麟|闫俊杰|卡帕西|Andrej Karpathy|苏茨克维|Ilya Sutskever|辛顿|Geoffrey Hinton|杨立昆|Yann LeCun|扎克伯格|Mark Zuckerberg/i;
 
 const entities = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ', '&ldquo;': '“', '&rdquo;': '”', '&mdash;': '—', '&middot;': '·' };
@@ -48,14 +52,16 @@ export function rssItems(xml, source, base) {
   return items;
 }
 
-export function anchorItems(html, source, base) {
+export function anchorItems(html, source, base, { articlePath, dedicatedTopic } = {}) {
   const seen = new Set(), items = [];
   for (const [, href, raw] of String(html).matchAll(/<a\b[^>]*href="([^"#]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
     // 门户列表常把发布时间拼在标题后面，例如「… 16:03」。
     const title = plain(raw).replace(/\s+\d{1,2}:\d{2}$/, '');
-    if (title.length < 8 || title.length > 80 || !/[\u4e00-\u9fa5]/.test(title) || !(AI_WORDS.test(title) || AI_PEOPLE.test(title))) continue;
+    if (title.length < 8 || title.length > 80 || !/[\u4e00-\u9fa5]/.test(title)) continue;
     let url;
     try { url = new URL(href, base).href; } catch { continue; }
+    if (articlePath && !articlePath.test(new URL(url).pathname)) continue;
+    if (!dedicatedTopic && !(AI_WORDS.test(title) || AI_PEOPLE.test(title))) continue;
     if (!/^https?:/.test(url) || seen.has(url)) continue;
     seen.add(url);
     items.push({ title, url, source, time: null, summary: '' });
@@ -124,7 +130,7 @@ export function articleExcerpt(html) {
 }
 
 export function articlePublishedAt(html, localOffset = '') {
-  const keys = /^(?:article:published_time|datePublished|pubdate|publishdate|publication_date|publish_time|originalpublicationdate)$/i;
+  const keys = /^(?:article:published_time|bytedance:published_time|datePublished|pubdate|publishdate|publication_date|publish_time|originalpublicationdate)$/i;
   const dates = [...String(html).matchAll(/<meta\b[^>]+>/gi)].flatMap(([tag]) => {
     const attrs = Object.fromEntries([...tag.matchAll(/([\w:-]+)\s*=\s*["']([^"']*)["']/g)]
       .map(([, key, value]) => [key.toLowerCase(), value]));
@@ -142,6 +148,18 @@ export function articlePublishedAt(html, localOffset = '') {
   return null;
 }
 
+function clsPublishedAt(html) {
+  const data = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
+  if (!data) return null;
+  try {
+    const seconds = JSON.parse(data).props?.pageProps?.articleDetail?.ctime;
+    const time = new Date(seconds * 1000);
+    return Number.isFinite(seconds) && Number.isFinite(time.getTime()) ? time.toISOString() : null;
+  } catch {
+    return null; // A malformed article cannot establish its publication time.
+  }
+}
+
 const dayMs = 24 * 60 * 60 * 1000;
 const withinWindow = (time, end) => Date.parse(time) >= end - dayMs && Date.parse(time) < end;
 
@@ -149,9 +167,10 @@ export async function collectNews({ at = new Date(), request = fetch, detailLimi
   const end = at.getTime();
   const lists = await Promise.allSettled(newsSources.map(async source => {
     const html = await grab(source.url, request);
-    const items = source.type === 'rss' ? rssItems(html, source.name, source.url) : anchorItems(html, source.name, source.url);
-    return items.filter(item => !item.time || withinWindow(item.time, end)).slice(0, 8)
-      .map(item => ({ ...item, localOffset: source.type === 'html' ? '+08:00' : '' }));
+    const items = source.type === 'rss' ? rssItems(html, source.name, source.url) : anchorItems(html, source.name, source.url, source);
+    return items.filter(item => (!item.time || withinWindow(item.time, end))
+      && (!source.filterTopic || AI_WORDS.test(item.title) || AI_PEOPLE.test(item.title))).slice(0, 8)
+      .map(item => ({ ...item, config: source }));
   }));
   const queues = lists.map((list, index) => {
     if (list.status === 'fulfilled') return list.value;
@@ -174,7 +193,8 @@ export async function collectNews({ at = new Date(), request = fetch, detailLimi
       const item = group[index];
       if (detail.status === 'rejected') issues.push({ source: item.source, url: item.url, reason: detail.reason.message });
       const html = detail.status === 'fulfilled' ? detail.value : '';
-      const time = articlePublishedAt(html, item.localOffset) ?? item.time;
+      const time = articlePublishedAt(html, item.config.type === 'html' ? '+08:00' : '')
+        ?? item.config.publishedAt?.(html) ?? item.time;
       if (!time && detail.status === 'fulfilled') issues.push({ source: item.source, url: item.url, reason: '未核实发布时间' });
       if (withinWindow(time, end)) verified.push({ ...item, time, excerpt: articleExcerpt(html) || item.summary });
     });

@@ -133,3 +133,31 @@ test('已经存过稿的链接整簇不再进候选，并带出最近写过的�
   assert.deepEqual(result.fields.recentlyWritten, ['昨天写过的标题']);
   assert.match(result.text, /最近 24 小时没有核实到新的候选报道/);
 });
+
+test('新增媒体、独立作者与官方博客使用各自的原始发布时间', async () => {
+  const until = '2026-12-08T02:00:00Z';
+  const localTime = '2026-12-08T09:14:00+08:00';
+  const secs = Date.parse(localTime) / 1000;
+  const item = (title, url) => '<item><title>' + title + '</title><link>' + url + '</link><pubDate>'
+    + new Date(localTime).toUTCString() + '</pubDate></item>';
+  const pages = {
+    'https://www.cls.cn/': '<a href="/detail/123">AI算力需求引发企业扩产</a>',
+    'https://www.cls.cn/detail/123': '<script id="__NEXT_DATA__" type="application/json">'
+      + JSON.stringify({ props: { pageProps: { articleDetail: { ctime: secs } } } }) + '</script>',
+    'https://www.cnblogs.com/cate/ai': '<a href="/author/p/456">票据 OCR 上生产的实战细节</a><a href="/tags/">全部文章标签</a>',
+    'https://www.cnblogs.com/author/p/456': '<meta property="bytedance:published_time" content="' + localTime + '">',
+    'https://www.ithome.com/rss/': item('国产智能体发布全新版本', 'https://www.ithome.com/1/1.htm')
+      + item('全新列车开始试运行', 'https://www.ithome.com/1/2.htm'),
+    'https://blogs.nvidia.com/feed/': item('NeurIPS publishes its program', 'https://blogs.nvidia.com/blog/neurips/')
+  };
+  const calls = [];
+  const request = async url => {
+    calls.push(url);
+    return new Response(pages[url] ?? '', { status: 200 });
+  };
+  const results = await collectNews({ at: new Date(until), request });
+  assert.deepEqual(results.flatMap(result => result.sources).sort(), ['IT之家', 'NVIDIA 官方博客', '博客园 AI', '财联社'].sort());
+  assert(results.every(result => result.time === new Date(localTime).toISOString()));
+  assert(!calls.includes('https://www.ithome.com/1/2.htm'));
+  assert(!calls.includes('https://www.cnblogs.com/tags/'));
+});
