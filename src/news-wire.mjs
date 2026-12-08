@@ -215,7 +215,7 @@ export async function recentPosts(at = new Date()) {
   return {
     urls: new Set(recent.flatMap(post => [...String(post.master?.content ?? '').matchAll(urlPattern)].map(match => match[0]))),
     titles: recent.flatMap(post => [post.master?.title,
-      ...[...String(post.master?.content ?? '').matchAll(/^\d{2}｜(.+)$/gm)].map(([, title]) => title)]).filter(Boolean)
+      ...[...String(post.master?.content ?? '').matchAll(/^\d{1,2}(?:｜|\. )(.+)$/gm)].map(([, title]) => title)]).filter(Boolean)
   };
 }
 
