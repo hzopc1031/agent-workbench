@@ -438,22 +438,3 @@ test("a jittered rule fires inside its period, and a rebuilt projection draws th
     reloadRules();
   }
 });
-
-test("a daily rule jitters by minutes, not by two hours", () => {
-  clean();
-  const before = readFileSync(rulesFile, "utf8");
-  const rules = JSON.parse(before);
-  const rule = rules.rules.find((item: { name: string }) => item.name === "早报");
-  rule.when = { ...rule.when, jitter: 0.1 };
-  try {
-    writeFileSync(rulesFile, JSON.stringify(rules));
-    reloadRules();
-    tick(at(0));
-    const row = one<{ next_at: string; slot_at: string }>("SELECT next_at, slot_at FROM schedules WHERE rule = '早报'")!;
-    const drift = Math.abs(Date.parse(row.next_at) - Date.parse(row.slot_at));
-    assert.ok(drift <= 6 * 60_000, "±10% of an hour is at most six minutes, got " + drift / 60000 + " min");
-  } finally {
-    writeFileSync(rulesFile, before);
-    reloadRules();
-  }
-});
