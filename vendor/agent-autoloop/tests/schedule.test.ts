@@ -418,7 +418,7 @@ test("a jittered rule fires inside its period, and a rebuilt projection draws th
   const before = readFileSync(rulesFile, "utf8");
   const rules = JSON.parse(before);
   const rule = rules.rules.find((item: { name: string }) => item.name === "巡检");
-  rule.when = { ...rule.when, jitter: 0.1 };
+  rule.when = { ...rule.when, jitter: 0.1, every: 300 };
   try {
     writeFileSync(rulesFile, JSON.stringify(rules));
     reloadRules();
@@ -466,6 +466,7 @@ test("不写 jitter 也浮动：默认 10%", () => {
   const rules = JSON.parse(before);
   const rule = rules.rules.find((item: { name: string }) => item.name === "巡检");
   delete rule.when.jitter;
+  rule.when.every = 300;
   try {
     writeFileSync(rulesFile, JSON.stringify(rules));
     reloadRules();
@@ -485,7 +486,7 @@ test("一天最后一轮按常规间隔浮动，不会被隔夜那段放大", ()
   const before = readFileSync(rulesFile, "utf8");
   const rules = JSON.parse(before);
   const rule = rules.rules.find((item: { name: string }) => item.name === "早报");
-  rule.when = { cron: "0 7-22 * * *", jitter: 0.1 };
+  rule.when = { cron: "0 7-22 * * *", jitter: 0.1, every: 3600 };
   try {
     writeFileSync(rulesFile, JSON.stringify(rules));
     reloadRules();

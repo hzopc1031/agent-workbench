@@ -33,6 +33,8 @@ const isCount: Check = (value) => Number.isInteger(value) && (value as number) >
 const isTypes: Check = (value) => isSomeWords(value) && (value as string[]).every((type) => TYPE_PATTERN.test(type));
 const isCron: Check = (value) => typeof value === "string" && parseCron(value) !== null;
 /** How far a fire may move within its period, as a share of it: 0.1 is ±10%. */
+/** 规则自己的间隔（秒），浮动按它算：一小时写 3600。 */
+const isEvery: Check = (value) => Number.isInteger(value) && (value as number) >= 5 && (value as number) <= 604800;
 const isJitter: Check = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 0.5;
 /** How many small rounds one fire runs, how long between them, and how far each gap may move: the task's own loop. */
 const isBatch: Check = (value) =>
@@ -111,6 +113,7 @@ function checkRule(issues: string[], rules: Rules, rule: Rule, names: Set<string
     }
     checkFields(issues, `${where}的 when `, when, [["cron", isCron, "不是有效的 cron"],
       ["jitter", isJitter, "要是 0 到 0.5 之间的数", true],
+      ["every", isEvery, "要是 5 到 604800 之间的整数秒", true],
       ["batch", isBatch, "要有 rounds（1–100）、everySeconds（5–3600）和 jitter（0–0.5）", true]]);
   }
   if (!isObject(rule)) return;

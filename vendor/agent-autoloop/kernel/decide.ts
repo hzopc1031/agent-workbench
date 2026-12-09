@@ -45,18 +45,6 @@ const RESEND_WINDOW = 57 * MINUTE;
 /** 没写 jitter 的规则按这个比例浮动：不踩点，才不像机器。 */
 const DEFAULT_JITTER = 0.1;
 
-/** 这条 cron 的常规间隔：取接下来几个间隔中最短的那个，隔夜那一大段就不会把浮动放大。 */
-function regularGap(cron: ReturnType<typeof parseCron>, from: number, zone: string) {
-  let at = from, gap = Infinity;
-  for (let step = 0; step < 10; step++) {
-    const next = nextRun(cron!, at, zone);
-    if (next === null) break;
-    gap = Math.min(gap, next - at);
-    at = next;
-  }
-  return Number.isFinite(gap) ? gap : 24 * 60 * MINUTE;
-}
-
 /**
  * Where a fire sits inside its period. The same rule and the same slot always get the same offset, so a restart lands on
  * the minute it already recorded instead of drawing again; every slot still gets its own.
@@ -678,11 +666,12 @@ function tick(draft: Draft) {
     // The fire moves inside its period; the slot it belongs to stays on the clock, so restarts neither skip nor repeat.
     const plan = () => {
       const nominal = nextRun(cron, now, timezone)!;
-      const gap = regularGap(cron, nominal, timezone);
-      // 浮动只在按小时或更密的规则上默认开：写 0 或写别的都照写的来；一天一次那种没有轮次，保持准时。
+      // 间隔写在规则里（every，秒）。浮动只乘这个数，不看别的槽位，跨天也一样。
+      const every = (rule.when as { every?: number }).every;
       const written = (rule.when as { jitter?: number }).jitter;
-      const spread = written ?? (gap <= 60 * MINUTE ? DEFAULT_JITTER : 0);
-      return { at: iso(nominal + jitterOffset(rule.name, nominal, gap, spread)), slot: iso(nominal) };
+      const spread = written ?? (every && every <= 3600 ? DEFAULT_JITTER : 0);
+      const base = (every ?? 0) * 1000;
+      return { at: iso(nominal + jitterOffset(rule.name, nominal, base, spread)), slot: iso(nominal) };
     };
     if (!schedule || schedule.cron !== text) {
       const first = plan();
