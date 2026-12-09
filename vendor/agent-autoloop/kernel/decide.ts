@@ -41,6 +41,20 @@ export type Input = { type: string; args: any[] };
 const RESEND_AT = [0, 1, 3, 7, 15, 25, 35, 45, 55];
 /** The last resend and the minute it holds the card: after this a channel has given up. */
 const RESEND_WINDOW = 57 * MINUTE;
+
+/**
+ * Where a fire sits inside its period. The same rule and the same slot always get the same offset, so a restart lands on
+ * the minute it already recorded instead of drawing again; every slot still gets its own.
+ */
+function jitterOffset(rule: string, slot: number, period: number, spread: number) {
+  if (!spread) return 0;
+  let hash = 2166136261;
+  for (const char of `${rule}:${slot}`) {
+    hash ^= char.codePointAt(0)!;
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.round(period * spread * (2 * (hash >>> 0) / 4294967296 - 1));
+}
 const LIMIT_LONGEST = 8 * 24 * 60 * MINUTE;
 /** How long a chain of events causing events can get before it stops being dispatched. */
 const MAX_HOPS = 8;
@@ -646,23 +660,35 @@ function tick(draft: Draft) {
     const text = cronOf(rule);
     const cron = parseCron(text)!;
     const schedule = draft.view.get("schedules", rule.name);
-    const nextAt = () => iso(nextRun(cron, now, timezone)!);
+    // The fire moves inside its period; the slot it belongs to stays on the clock, so restarts neither skip nor repeat.
+    const plan = () => {
+      const nominal = nextRun(cron, now, timezone)!;
+      const following = nextRun(cron, nominal, timezone) ?? nominal + 24 * 60 * MINUTE;
+      const spread = (rule.when as { jitter?: number }).jitter ?? 0;
+      return { at: iso(nominal + jitterOffset(rule.name, nominal, following - nominal, spread)), slot: iso(nominal) };
+    };
     if (!schedule || schedule.cron !== text) {
-      put(draft, "schedules", rule.name, { rule: rule.name, cron: text, next_at: nextAt() });
+      const first = plan();
+      put(draft, "schedules", rule.name, { rule: rule.name, cron: text, next_at: first.at, slot_at: first.slot });
       continue;
     }
     if (now < Date.parse(schedule.next_at)) continue;
-    const slot = iso(latestBefore(cron, Date.parse(schedule.next_at), now, timezone));
+    // Woken late, the fire belongs to the latest slot that has come due, counted from the slot it was planned for (the
+    // fire itself may sit before or after that slot once it is jittered).
+    const planned = Date.parse(schedule.slot_at ?? schedule.next_at);
+    const slot = iso(latestBefore(cron, planned, now, timezone));
     // Paused, the moment passes without a run, and the next one is the next one: a resume owes nothing.
     if (pauseOf(draft.view, rule, now)) {
-      put(draft, "schedules", rule.name, { next_at: nextAt(), skipped_at: slot });
+      const next = plan();
+      put(draft, "schedules", rule.name, { next_at: next.at, slot_at: next.slot, skipped_at: slot });
       continue;
     }
     const key = `${rule.name}@${slot}`;
     if (!rows(draft.view, "events", { source: SCHEDULE, key }).length) {
       enqueue(draft, rule, recordEvent(draft, SCHEDULE, { id: key, type: "schedule.tick" }, [rule.name]), "");
     }
-    put(draft, "schedules", rule.name, { next_at: nextAt() });
+    const next = plan();
+    put(draft, "schedules", rule.name, { next_at: next.at, slot_at: next.slot });
   }
   const due = rows(draft.view, "timers", { event_id: null }).filter((timer) => Date.parse(timer.at) <= now);
   for (const timer of due.sort((a, b) => a.at.localeCompare(b.at))) {

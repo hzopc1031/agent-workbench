@@ -412,3 +412,29 @@ test("a card closed while the rules file is still gone stays closed, and going a
     tick(at(5));
   }
 });
+
+test("a jittered rule fires inside its period, and a rebuilt projection draws the same minute", () => {
+  clean();
+  const before = readFileSync(rulesFile, "utf8");
+  const rules = JSON.parse(before);
+  const rule = rules.rules.find((item: { name: string }) => item.name === "巡检");
+  rule.when = { ...rule.when, jitter: 0.1 };
+  try {
+    writeFileSync(rulesFile, JSON.stringify(rules));
+    reloadRules();
+    tick(at(0));
+    const first = one<{ next_at: string; slot_at: string }>("SELECT next_at, slot_at FROM schedules WHERE rule = '巡检'")!;
+    const drift = Math.abs(Date.parse(first.next_at) - Date.parse(first.slot_at));
+    assert.ok(drift > 0, "a jittered rule moves off the clock");
+    assert.ok(drift <= 30_000, "±10% of five minutes is at most 30 seconds, got " + drift);
+    // The slot stays on the clock: it is what the fire is deduplicated by.
+    assert.match(first.slot_at, /:(00|05|10|15|20|25|30|35|40|45|50|55)\.000Z$/);
+    clean();
+    tick(at(0));
+    const again = one<{ next_at: string }>("SELECT next_at FROM schedules WHERE rule = '巡检'")!;
+    assert.equal(again.next_at, first.next_at, "the same slot gets the same minute, not a new draw");
+  } finally {
+    writeFileSync(rulesFile, before);
+    reloadRules();
+  }
+});

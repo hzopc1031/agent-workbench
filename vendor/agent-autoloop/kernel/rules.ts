@@ -14,7 +14,8 @@ export type Agent = AgentOptions & { name: string; worker: string; use: string; 
 export type Channel = { name: string; answerers?: string[]; links?: boolean };
 export type Tell = "always" | "needed" | "never";
 type EventFilter = { source: string; types: string[] };
-type When = EventFilter | { cron: string };
+/** `jitter` is the share of one period a fire may move either way (0.1 = ±10%); the slot itself stays on the clock. */
+type When = EventFilter | { cron: string; jitter?: number };
 type RuleWords = { skill?: string; prompt?: string };
 /** A session's name for clients that take it from the first line: {subject} and {id} filled in by the worker. */
 type RuleOptions = RuleWords & {
