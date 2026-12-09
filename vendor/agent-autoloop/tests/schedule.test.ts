@@ -438,3 +438,24 @@ test("a jittered rule fires inside its period, and a rebuilt projection draws th
     reloadRules();
   }
 });
+
+test("一次到点按小轮次排后面的几轮，任务自己不用管", () => {
+  clean();
+  const before = readFileSync(rulesFile, "utf8");
+  const rules = JSON.parse(before);
+  const rule = rules.rules.find((item: { name: string }) => item.name === "巡检");
+  rule.when = { ...rule.when, batch: { rounds: 3, everySeconds: 60, jitter: 0 } };
+  try {
+    writeFileSync(rulesFile, JSON.stringify(rules));
+    reloadRules();
+    tick(at(0));
+    tick(at(5));
+    const timers = all<{ key: string; at: string }>("SELECT key, at FROM timers WHERE rule = '巡检' ORDER BY key");
+    assert.deepEqual(timers.map((timer) => timer.key).sort(), ["批次:2026-10-18T02:05:00.000Z:2", "批次:2026-10-18T02:05:00.000Z:3"]);
+    const gaps = timers.map((timer) => (Date.parse(timer.at) - at(5)) / 1000).sort((a, b) => a - b);
+    assert.deepEqual(gaps, [60, 120], "每轮隔一个间隔");
+  } finally {
+    writeFileSync(rulesFile, before);
+    reloadRules();
+  }
+});

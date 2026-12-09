@@ -686,6 +686,16 @@ function tick(draft: Draft) {
     const key = `${rule.name}@${slot}`;
     if (!rows(draft.view, "events", { source: SCHEDULE, key }).length) {
       enqueue(draft, rule, recordEvent(draft, SCHEDULE, { id: key, type: "schedule.tick" }, [rule.name]), "");
+      // 一批里的其余几轮由这里排：一次到点，按小轮次的数量和间隔把同一条规则再叫起来，任务本身只管做一次。
+      const batch = (rule.when as { batch?: { rounds: number; everySeconds: number; jitter: number } }).batch;
+      const gap = batch ? batch.everySeconds * 1000 : 0;
+      for (let step = 2; batch && gap > 0 && step <= batch.rounds; step++) {
+        const at = now + (step - 1) * gap + jitterOffset(`${rule.name}#${slot}`, step, gap, batch.jitter ?? 0);
+        add(draft, "timers", {
+          rule: rule.name, lane: "", key: `批次:${slot}:${step}`, source: SCHEDULE, agent: rule.to, session: null,
+          about: "同批的下一轮", at: iso(at), event_id: null, created_at: draft.at,
+        });
+      }
     }
     put(draft, "schedules", rule.name, { next_at: next.at, slot_at: next.slot });
   }
