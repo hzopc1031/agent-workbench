@@ -677,9 +677,9 @@ function tick(draft: Draft) {
     // fire itself may sit before or after that slot once it is jittered).
     const planned = Date.parse(schedule.slot_at ?? schedule.next_at);
     const slot = iso(latestBefore(cron, planned, now, timezone));
+    const next = plan();
     // Paused, the moment passes without a run, and the next one is the next one: a resume owes nothing.
     if (pauseOf(draft.view, rule, now)) {
-      const next = plan();
       put(draft, "schedules", rule.name, { next_at: next.at, slot_at: next.slot, skipped_at: slot });
       continue;
     }
@@ -687,7 +687,6 @@ function tick(draft: Draft) {
     if (!rows(draft.view, "events", { source: SCHEDULE, key }).length) {
       enqueue(draft, rule, recordEvent(draft, SCHEDULE, { id: key, type: "schedule.tick" }, [rule.name]), "");
     }
-    const next = plan();
     put(draft, "schedules", rule.name, { next_at: next.at, slot_at: next.slot });
   }
   const due = rows(draft.view, "timers", { event_id: null }).filter((timer) => Date.parse(timer.at) <= now);
