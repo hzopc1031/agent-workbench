@@ -101,14 +101,17 @@ export function agentResult(raw, expected = []) {
   const json = (source.startsWith('{') ? source : source.slice(source.lastIndexOf('\n{') + 1)).replace(/\s*```$/, '');
   let value;
   try { value = JSON.parse(json, (_, item) => typeof item === 'string' ? safeText(item) : item); } catch { /* Report the original reply below. */ }
-  if (!value || !['completed', 'blocked', 'nothing'].includes(value.status) || !Object.hasOwn(value, 'output')) {
+  // 2026-12-09 娱乐热帖核源连撞两次：一次把命名输出放进 output，一次放在顶层、output 整个没有。
+  // 两种都把值交上来了，只是没按 {status, output, fields} 分层；按命名输出收下，缺字段仍照常报缺。
+  const named = value?.fields && typeof value.fields === 'object' && !Array.isArray(value.fields) ? value.fields : {};
+  const extra = Object.fromEntries(Object.entries(value ?? {}).filter(([key]) => key !== 'status' && key !== 'fields' && key !== 'output'));
+  const loose = Object.keys(extra).length > 0;
+  if (!value || !['completed', 'blocked', 'nothing'].includes(value.status) || !(Object.hasOwn(value, 'output') || loose)) {
     return { failed: true, text: 'CLI 未返回可识别的任务回执。\n' + safeText(raw) };
   }
-  const named = value.fields && typeof value.fields === 'object' && !Array.isArray(value.fields) ? value.fields : {};
-  // 2026-12-09 16:00 娱乐热帖核源：CLI 把 material、sourceUrls 这些命名输出放进了 output，fields 没给。
-  // 值确实交上来了，只差一层；这种回执当 fields 用，缺字段仍照常报缺。
-  const fields = Object.keys(named).length || typeof value.output !== 'object' || value.output === null || Array.isArray(value.output)
-    ? named : value.output;
+  const fields = Object.keys(named).length ? named
+    : loose ? extra
+      : typeof value.output !== 'object' || value.output === null || Array.isArray(value.output) ? named : value.output;
   const display = item => typeof item === 'string' ? item.trim() : item == null ? '' : JSON.stringify(item, null, 2);
   const outputText = display(value.output);
   const text = outputText || (Object.keys(fields).length ? display(fields) : '');

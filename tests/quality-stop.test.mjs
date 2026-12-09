@@ -41,6 +41,11 @@ test('status nothing is a stop, not a failure', () => {
   assert.notEqual(nested.failed, true);
   assert.equal(nested.fields.material, '材料');
   assert.equal(agentResult('{"status":"completed","output":{"material":"材料"}}', ['material','sourceUrls']).failed, true);
+  // 同日 16:24 重跑：命名输出直接放在顶层，output 没有；值同样算交上来了。
+  const topLevel = agentResult('{"status":"completed","material":"材料","sourceUrls":["https://a.example"]}', ['material','sourceUrls']);
+  assert.notEqual(topLevel.failed, true);
+  assert.equal(topLevel.fields.material, '材料');
+  assert.equal(agentResult('{"status":"completed","material":"材料"}', ['material','sourceUrls']).failed, true);
   assert.equal(agentResult('只有进度说明，没有回执').failed, true);
 });
 
