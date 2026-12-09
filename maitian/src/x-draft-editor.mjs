@@ -229,6 +229,29 @@ function existingXEditor(url) {
   } catch { return false; }
 }
 
+// 残留编辑页里有没有人写过的字。读不到就当有内容，宁可不关；读的结果记进证据，下次能看出是哪一步。
+async function readEditorState(send, targetId, delay) {
+  const out = { targetId, sessionId: null, text: null, error: null };
+  try {
+    const attached = await send('Target.attachToTarget', { targetId, flatten: true });
+    out.sessionId = attached?.sessionId ?? null;
+    if (!out.sessionId) { out.error = '没有取得调试会话'; return out; }
+    await send('Runtime.enable', {}, out.sessionId).catch(() => {});
+    for (let i = 0; i < 6; i++) {
+      const result = await send('Runtime.evaluate', {
+        expression: `(() => { const ed = document.querySelector('[data-testid="tweetTextarea_0"]'); return ed ? (ed.innerText || ed.textContent || '').trim() : ''; })()`,
+        returnByValue: true,
+      }, out.sessionId);
+      if (!result?.exceptionDetails) { out.text = String(result?.result?.value ?? ''); return out; }
+      out.error = result.exceptionDetails.text ?? '页面脚本异常';
+      if (delay) await delay(300);
+    }
+    return out;
+  } catch (error) { out.error = error.message; return out; }
+  finally { if (out.sessionId) await send('Target.detachFromTarget', { sessionId: out.sessionId }).catch(() => {}); }
+}
+
+
 // Read the saved draft in a separate window. A stale or unresponsive composer
 // after Save must not be navigated, cleared or submitted a second time.
 export async function verifySavedXDraft(browser,{account,text,imageCount,folder,onCleanup=()=>{}}){
@@ -319,7 +342,7 @@ export async function verifySavedXDraft(browser,{account,text,imageCount,folder,
 
 // 只管理本次新建的目标。留窗或未确认时保留可能有内容的编辑页。
 export async function fillXEditor({ account, profile, port:browserPort=9336, job, folder }, connect = connectDedicatedBrowser, { saveDraft = false, publish = false, waitHuman=humanDelay,publicationWait=ms=>delay(ms),publicationNow=()=>Date.now(),publicationRounds=40 } = {}) {
-  if (!/^[A-Za-z0-9_]{1,15}$/.test(account) || !isDedicatedXProfile(profile,browserPort) || browserPort!==9336&&connect===connectDedicatedBrowser || job.submit !== false ||
+  if (!/^[A-Za-z0-9_]{1,15}$/.test(account) || !isDedicatedXProfile(profile,browserPort) || (connect===connectDedicatedBrowser && !matchesSharedXRoute(profile,browserPort)) || job.submit !== false ||
       !job.content.trim() || job.content.length > 25000 || job.images.length > 4) {
     throw new Error('X 文图草稿配置或素材未通过校验');
   }
@@ -327,6 +350,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
   const record = () => fs.writeFileSync(path.join(folder, 'x-editor.json'), JSON.stringify(evidence, null, 2));
   record();
   let browser,editorTarget,editorSession,receipt,failure;
+  let closedEmpty = new Set();
   let handedOff=false;
   try {
     browser = await connect(profile);
@@ -339,10 +363,24 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     const tabs = async () => (await send('Target.getTargets')).targetInfos.filter(target => target.type === 'page');
     const oldTabs = await tabs();
     evidence.existingTabs = oldTabs.length;
-    if (oldTabs.some(target => existingXEditor(target.url))) {
-      evidence.code='X_EDITOR_OCCUPIED';
-      evidence.mayHaveSent=false;
-      throw Object.assign(Error('专用 Chrome 已有 X 编辑页，本次未填写、未发送；请先核对该页'),{code:evidence.code});
+    const occupied = oldTabs.filter(target => existingXEditor(target.url));
+    if (occupied.length) {
+      // 2026-12-09：失败的填写和被杀掉的回复进程会留下没人用的编辑页，下一次填写就被挡住（当天 4 次）。
+      // 空编辑页没有内容可保，直接关掉再填；有字或读不到的照旧停下，等人核对。
+      const checks = [];
+      for (const target of occupied) checks.push(await readEditorState(send, target.targetId, ms=>new Promise(r=>setTimeout(r,ms))));
+      const kept = checks.filter(check => check.text === null || check.text !== '').map(check => check.targetId);
+      evidence.editorChecks = checks;
+      if (kept.length) {
+        evidence.code='X_EDITOR_OCCUPIED';
+        evidence.mayHaveSent=false;
+        evidence.occupiedTargets=kept;
+        throw Object.assign(Error('专用 Chrome 已有 X 编辑页，本次未填写、未发送；请先核对该页'),{code:evidence.code});
+      }
+      for (const target of occupied) await send('Target.closeTarget', { targetId: target.targetId });
+      evidence.closedEmptyEditors = occupied.map(target => target.targetId);
+      closedEmpty = new Set(evidence.closedEmptyEditors);
+      record();
     }
     const text = job.content.replace(/\r\n?/g, '\n');
     evidence.stage = 'open-new-editor';
@@ -410,7 +448,8 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     }, '未读回完整 X 正文及已载入的全部图片，请本人核对新标签');
     if (!await identity()) throw new Error('读回时 X 身份已变化');
     const currentTabs = await tabs();
-    if (oldTabs.some(target => !currentTabs.some(current => current.targetId === target.targetId))) {
+    // 本次主动关掉的空编辑页不算“旧标签消失”。
+    if (oldTabs.some(target => !closedEmpty.has(target.targetId) && !currentTabs.some(current => current.targetId === target.targetId))) {
       throw new Error('旧标签集合已变化，请本人核对');
     }
     evidence.after = await shot('x-editor-after', after.clip);
