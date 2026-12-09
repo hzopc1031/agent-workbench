@@ -34,6 +34,12 @@ const isTypes: Check = (value) => isSomeWords(value) && (value as string[]).ever
 const isCron: Check = (value) => typeof value === "string" && parseCron(value) !== null;
 /** How far a fire may move within its period, as a share of it: 0.1 is ±10%. */
 const isJitter: Check = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 0.5;
+/** How many small rounds one fire runs, how long between them, and how far each gap may move: the task's own loop. */
+const isBatch: Check = (value) =>
+  isObject(value) &&
+  Number.isInteger(value.rounds) && (value.rounds as number) >= 1 && (value.rounds as number) <= 100 &&
+  Number.isInteger(value.everySeconds) && (value.everySeconds as number) >= 5 && (value.everySeconds as number) <= 3600 &&
+  isJitter(value.jitter);
 // One word, as a client may name a session after the first word of its first message. It leads the prompt, which goes to
 // the Agent's command line as an argument: started with a subject from outside it could be read as an option or command.
 const isTitle: Check = (value) =>
@@ -104,7 +110,8 @@ function checkRule(issues: string[], rules: Rules, rule: Rule, names: Set<string
       issues.push(`${where}的定时永远不会到来：${when.cron}`);
     }
     checkFields(issues, `${where}的 when `, when, [["cron", isCron, "不是有效的 cron"],
-      ["jitter", isJitter, "要是 0 到 0.5 之间的数", true]]);
+      ["jitter", isJitter, "要是 0 到 0.5 之间的数", true],
+      ["batch", isBatch, "要有 rounds（1–100）、everySeconds（5–3600）和 jitter（0–0.5）", true]]);
   }
   if (!isObject(rule)) return;
   // A plain command needs no words: a script that polls something is an agent too.
