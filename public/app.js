@@ -4286,8 +4286,6 @@ function editAutoRule(rule, preset) {
   }
   const hourlyMatch = /^(\d{1,2}) (\d{1,2})(?:-(\d{1,2}))? \* \* \*$/.exec(cron.value.trim());
   const intervalMatch = /^\*\/(\d{1,2}) \* \* \* \*$/.exec(cron.value.trim());
-  const hourOptions = Array.from({ length: 24 }, (_, index) => [String(index), String(index).padStart(2, '0') + ':00']);
-  const minuteOptions = Array.from({ length: 60 }, (_, index) => [String(index), String(index).padStart(2, '0') + ' 分']);
   const mode = select([['hourly', '每小时（可设分钟）'], ['interval', '每隔 N 分钟'], ['daily', '每天（可设到分钟）'], ['custom', '自定义（Cron 表达式）']],
     cron.value.trim().startsWith('@daily') ? 'daily' : intervalMatch ? 'interval' : hourlyMatch ? 'hourly' : 'custom', { name: 'mode' });
   // 每小时一次的任务按「起始时间 + 大轮次数量」配置：07:30 起 12 轮 = 07:30…18:30，19:30 结束。
@@ -4302,7 +4300,7 @@ function editAutoRule(rule, preset) {
   // 时间抖动：每次触发在基准时刻前后浮动这个比例（±10% 即一小时 ±6 分钟），0 表示准时。
   const jitter = input('jitter', { type: 'number', min: '0', max: '50', step: '1',
     value: String(Math.round((rule?.when?.jitter != null ? Number(rule.when.jitter) : 0.1) * 100)) });
-  const jitterField = field('时间抖动（%，默认 10，0 表示准时）', jitter);
+  const jitterField = field('时间抖动（%，默认 10，按周期算：一小时 ±6 分钟，0 表示准时）', jitter);
   // 小轮次：一次触发里分几轮做、每轮之间等多久（从上一轮做完算起），以及每轮间隔的抖动。
   const batchRounds = input('batchRounds', { type: 'number', min: '1', max: '100', step: '1',
     value: String(rule?.when?.batch?.rounds ?? 15) });
