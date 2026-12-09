@@ -4278,39 +4278,111 @@ function editAutoRule(rule, preset) {
   const name = input('name', { required: true, maxlength: 120, readonly: Boolean(rule) });
   name.value = rule?.name ?? '';
   const trigger = select([['cron', '定时'], ['event', '事件']], rule?.when?.source ? 'event' : 'cron', { name: 'trigger' });
-  const cron = input('cron', { maxlength: 512, placeholder: '0 * * * *' });
-  cron.value = rule?.when?.cron ?? '0 * * * *';
+  const cron = input('cron', { maxlength: 512, placeholder: '0 7-22 * * *' });
+  cron.value = rule?.when?.cron ?? '0 7-22 * * *';
   const cronHint = node('p', { class: 'schedule-preview', 'aria-live': 'polite' });
   function updatePreview() {
     cronHint.textContent = cron.value.trim() ? ruleTiming({ cron: cron.value }, configuration?.timezone) : '请输入运行时间';
   }
-  updatePreview();
-  cron.addEventListener('input', updatePreview);
+  const hourlyMatch = /^(\d{1,2}) (\d{1,2})(?:-(\d{1,2}))? \* \* \*$/.exec(cron.value.trim());
+  const intervalMatch = /^\*\/(\d{1,2}) \* \* \* \*$/.exec(cron.value.trim());
+  const hourOptions = Array.from({ length: 24 }, (_, index) => [String(index), String(index).padStart(2, '0') + ':00']);
+  const minuteOptions = Array.from({ length: 60 }, (_, index) => [String(index), String(index).padStart(2, '0') + ' 分']);
+  const mode = select([['hourly', '每小时（可设分钟）'], ['interval', '每隔 N 分钟'], ['daily', '每天（可设到分钟）'], ['custom', '自定义（Cron 表达式）']],
+    cron.value.trim().startsWith('@daily') ? 'daily' : intervalMatch ? 'interval' : hourlyMatch ? 'hourly' : 'custom', { name: 'mode' });
+  // 每小时一次的任务按「起始时间 + 大轮次数量」配置：07:30 起 12 轮 = 07:30…18:30，19:30 结束。
+  const pad2 = value => String(value).padStart(2, '0');
+  const hourlyStart = pad2(Number(hourlyMatch?.[2] ?? 7)) + ':' + pad2(Number(hourlyMatch?.[1] ?? 0));
+  const hourlyRounds = Math.max(1, Number(hourlyMatch?.[3] ?? hourlyMatch?.[2] ?? 7) - Number(hourlyMatch?.[2] ?? 7) + 1);
+  const startTime = input('startTime', { type: 'time', value: hourlyStart });
+  const rounds = input('rounds', { type: 'number', min: '1', max: '24', step: '1', value: String(hourlyRounds) });
+  const hourlyNote = node('p', { class: 'muted' });
+  const hourlyField = node('div', { class: 'stack' }, field('起始时间', startTime),
+    field('大轮次数量（每小时一次）', rounds), hourlyNote);
+  // 时间抖动：每次触发在基准时刻前后浮动这个比例（±10% 即一小时 ±6 分钟），0 表示准时。
+  const jitter = input('jitter', { type: 'number', min: '0', max: '50', step: '1',
+    value: String(Math.round((rule?.when?.jitter != null ? Number(rule.when.jitter) : 0.1) * 100)) });
+  const jitterField = field('时间抖动（%，默认 10，0 表示准时）', jitter);
+  // 小轮次：一次触发里分几轮做、每轮之间等多久（从上一轮做完算起），以及每轮间隔的抖动。
+  const batchRounds = input('batchRounds', { type: 'number', min: '1', max: '100', step: '1',
+    value: String(rule?.when?.batch?.rounds ?? 15) });
+  const batchEvery = input('batchEvery', { type: 'number', min: '5', max: '3600', step: '1',
+    value: String(rule?.when?.batch?.everySeconds ?? 60) });
+  const batchJitter = input('batchJitter', { type: 'number', min: '0', max: '50', step: '1',
+    value: String(Math.round((rule?.when?.batch?.jitter ?? 0.1) * 100)) });
+  const batchField = node('div', { class: 'stack' },
+    node('p', { class: 'muted' }, '小轮次：一次触发里分批做几轮、每轮之间等多久（从上一轮做完算起）。不用轮次的任务可以留默认。'),
+    field('小轮次数量', batchRounds), field('轮间隔（秒）', batchEvery), field('轮间隔抖动（%）', batchJitter));
+  const interval = select([['1', '每 1 分钟'], ['5', '每 5 分钟'], ['10', '每 10 分钟'], ['15', '每 15 分钟'], ['20', '每 20 分钟'], ['30', '每 30 分钟'], ['45', '每 45 分钟']],
+    intervalMatch?.[1] ?? '30', { name: 'interval' });
+  const intervalField = field('每隔', interval);
+  const dailyTimes = input('dailyTimes', { placeholder: '例如 08:30、11:30、15:00', 'aria-label': '每天的运行时间' });
+  dailyTimes.value = cron.value.startsWith('@daily ') ? cron.value.slice(7).replaceAll(',', '、') : '';
+  const dailyField = field('每天的运行时间，可填多个', dailyTimes);
+  const cronNote = node('p', { class: 'muted' }, '0 7-22 * * * = 每天 07:00–22:00，每个整点一次；30 7-22 * * * = 每天 07:30–22:30，每小时一次；*/30 * * * * = 每 30 分钟一次；@daily 09:00 = 每天 09:00 一次。');
+  const cronDetails = node('details', {}, node('summary', {}, '自定义时间（Cron 表达式）'), field('Cron 表达式', cron));
   const cronPresets = [
-    ['每小时', '0 * * * *'], ['每天 09:00', '0 9 * * *'], ['每天 21:00', '0 21 * * *'],
-    ['周一至周五 09:00', '0 9 * * 1-5'], ['每周一 09:00', '0 9 * * 1'], ['每 30 分钟', '*/30 * * * *'],
-    ['08:00–20:00 每 2 小时', '0 8-20/2 * * *']
+    ['每小时 07:00–22:00', '0 7-22 * * *'],
+    ['每小时 07:30–22:30', '30 7-22 * * *'],
+    ['每 30 分钟', '*/30 * * * *'],
+    ['每 15 分钟', '*/15 * * * *'],
+    ['每天 08:30、13:30', '@daily 08:30,13:30'],
+    ['每天 09:00', '0 9 * * *'],
+    ['周一至周五 09:00', '0 9 * * 1-5']
   ];
+  const cronField = node('div', { class: 'stack cron-group' }, field('频率', mode),
+    hourlyField, intervalField, dailyField, jitterField, batchField, cronHint, cronNote,
+    node('div', { class: 'query-examples', 'aria-label': '常用定时预设' },
+      cronPresets.map(([label, expr]) => node('button', { type: 'button', class: 'chip', onclick: () => {
+        cron.value = expr;
+        const hourly = /^(\d{1,2}) (\d{1,2})(?:-(\d{1,2}))? \* \* \*$/.exec(expr);
+        const intervalExpr = /^\*\/(\d{1,2}) \* \* \* \*$/.exec(expr);
+        if (expr.startsWith('@daily ')) { mode.value = 'daily'; dailyTimes.value = expr.slice(7).replaceAll(',', '、'); }
+        else if (hourly) { mode.value = 'hourly'; startTime.value = pad2(hourly[2]) + ':' + pad2(hourly[1]); rounds.value = String(Number(hourly[3] ?? hourly[2]) - Number(hourly[2]) + 1); }
+        else if (intervalExpr) { mode.value = 'interval'; interval.value = intervalExpr[1]; }
+        else mode.value = 'custom';
+        syncScheduleMode();
+      } }, label))),
+    cronDetails);
+  function syncScheduleMode() {
+    const current = mode.value;
+    hourlyField.hidden = current !== 'hourly';
+    intervalField.hidden = current !== 'interval';
+    dailyField.hidden = current !== 'daily';
+    cronDetails.hidden = current !== 'custom';
+    cronDetails.open = current === 'custom';
+    if (current === 'hourly') {
+      // 起始时间 + 轮数换成 cron 的小时区间；结束时间只是显示，跟着轮数走。
+      const [h, m] = (startTime.value || '07:00').split(':').map(Number);
+      const n = Math.max(1, Math.min(24, Number(rounds.value) || 1));
+      const last = Math.min(23, h + n - 1);
+      cron.value = last === h ? m + ' ' + h + ' * * *' : m + ' ' + h + '-' + last + ' * * *';
+      const endMinutes = h * 60 + m + n * 60;
+      const day = Math.floor(endMinutes / 1440), end = endMinutes % 1440;
+      hourlyNote.textContent = '每天 ' + pad2(h) + ':' + pad2(m) + ' 起，每小时一次，共 ' + n + ' 轮；' +
+        pad2(Math.floor(end / 60)) + ':' + pad2(end % 60) + ' 结束' + (day ? '（次日）' : '') +
+        (h + n - 1 > 23 ? '；超过当天 24 点，只跑到 23 点' : '');
+    } else if (current === 'interval') {
+      const n = Number(interval.value);
+      cron.value = n === 1 ? '* * * * *' : '*/' + n + ' * * * *';
+    } else if (current === 'daily') {
+      let times = dailyTimes.value.trim().split(/[、，,\s]+/).filter(Boolean);
+      if (!times.length) { times = ['09:00']; dailyTimes.value = '09:00'; }
+      cron.value = '@daily ' + times.join(',');
+    }
+    updatePreview();
+  }
+  mode.addEventListener('change', syncScheduleMode);
+  startTime.addEventListener('change', () => { if (mode.value === 'hourly') syncScheduleMode(); });
+  rounds.addEventListener('input', () => { if (mode.value === 'hourly') syncScheduleMode(); });
+  interval.addEventListener('change', () => { if (mode.value === 'interval') syncScheduleMode(); });
+  dailyTimes.addEventListener('input', () => { if (mode.value === 'daily') syncScheduleMode(); });
+  cron.addEventListener('input', updatePreview);
+  syncScheduleMode();
   const sources = configuration?.sources ?? ['local'];
   const source = select(sources.map(id => [id, id === 'local' ? '工作台' : id]), rule?.when?.source ?? 'local', { name: 'source' });
   const types = input('types', { placeholder: '例如 topic.new 或 topic.*' });
   types.value = rule?.when?.types?.join(', ') ?? '';
-  const dailyTimes = input('dailyTimes', { placeholder: '例如 08:30、11:30、15:00', 'aria-label': '每天的运行时间' });
-  dailyTimes.value = cron.value.startsWith('@daily ') ? cron.value.slice(7).replaceAll(',', '、') : '';
-  dailyTimes.addEventListener('input', () => {
-    const times = dailyTimes.value.trim().split(/[、，,\s]+/).filter(Boolean);
-    cron.value = times.length ? '@daily ' + times.join(',') : '';
-    updatePreview();
-  });
-  cron.addEventListener('input', () => { dailyTimes.value = cron.value.startsWith('@daily ') ? cron.value.slice(7) : ''; });
-  const cronField = node('div', { class: 'stack cron-group' }, field('每天的运行时间，可填多个', dailyTimes),
-    cronHint,
-    node('div', { class: 'query-examples', 'aria-label': '常用定时预设' },
-      cronPresets.map(([label, expr]) => node('button', { type: 'button', class: 'chip', onclick: () => {
-        cron.value = expr; dailyTimes.value = '';
-        updatePreview();
-      } }, label))),
-    node('details', {}, node('summary', {}, '自定义时间（Cron）'), field('Cron 表达式', cron)));
   const eventFields = node('div', { class: 'stack' }, field('事件来源', source), field('事件类型，多个用逗号分隔', types));
   function updateTrigger() {
     cronField.hidden = trigger.value !== 'cron';
@@ -4336,7 +4408,18 @@ function editAutoRule(rule, preset) {
     try { advanced = JSON.parse(form.get('options') || '{}'); }
     catch { throw new Error('高级设置需要有效的 JSON 对象'); }
     if (!advanced || Array.isArray(advanced) || typeof advanced !== 'object') throw new Error('高级设置需要 JSON 对象');
-    const when = form.get('trigger') === 'cron' ? { cron: form.get('cron').trim() }
+    const percent = Number(form.get('jitter'));
+    const batchRoundsValue = Number(form.get('batchRounds'));
+    const batchEveryValue = Number(form.get('batchEvery'));
+    const batchPercent = Number(form.get('batchJitter'));
+    const batch = Number.isInteger(batchRoundsValue) && batchRoundsValue >= 1 && batchRoundsValue <= 100 &&
+      Number.isInteger(batchEveryValue) && batchEveryValue >= 5 && batchEveryValue <= 3600
+      ? { rounds: batchRoundsValue, everySeconds: batchEveryValue,
+        jitter: Math.min(Math.max(Number.isFinite(batchPercent) ? batchPercent : 10, 0), 50) / 100 }
+      : null;
+    const when = form.get('trigger') === 'cron'
+      ? { cron: form.get('cron').trim(), ...(Number.isFinite(percent) && percent > 0 ? { jitter: Math.min(percent, 50) / 100 } : {}),
+        ...(batch ? { batch } : {}) }
       : { source: form.get('source'), types: form.get('types').split(',').map(part => part.trim()).filter(Boolean) };
     const [botKind, botId] = bot.value.split('/');
     await api(autoEndpoint + '/rules', { botKind, botId, projectId: form.get('projectId'),
