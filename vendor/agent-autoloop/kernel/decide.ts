@@ -669,7 +669,7 @@ function tick(draft: Draft) {
       // 间隔写在规则里（every，秒）。浮动只乘这个数，不看别的槽位，跨天也一样。
       const every = (rule.when as { every?: number }).every;
       const written = (rule.when as { jitter?: number }).jitter;
-      const spread = written ?? (every && every <= 3600 ? DEFAULT_JITTER : 0);
+      const spread = written ?? (every && every < 86400 ? DEFAULT_JITTER : 0);
       const base = (every ?? 0) * 1000;
       return { at: iso(nominal + jitterOffset(rule.name, nominal, base, spread)), slot: iso(nominal) };
     };
