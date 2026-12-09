@@ -97,13 +97,18 @@ export function manualAgentInputs(profile, values, text = '') {
 export function agentResult(raw, expected = []) {
   const source = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
   // Antigravity concatenates its interim progress lines before the final JSON; the receipt is the last object.
-  const json = source.startsWith('{') ? source : source.slice(source.lastIndexOf('\n{') + 1);
+  // A ```json fence after those lines leaves its closing fence in the tail, which is not part of the receipt.
+  const json = (source.startsWith('{') ? source : source.slice(source.lastIndexOf('\n{') + 1)).replace(/\s*```$/, '');
   let value;
   try { value = JSON.parse(json, (_, item) => typeof item === 'string' ? safeText(item) : item); } catch { /* Report the original reply below. */ }
   if (!value || !['completed', 'blocked', 'nothing'].includes(value.status) || !Object.hasOwn(value, 'output')) {
     return { failed: true, text: 'CLI 未返回可识别的任务回执。\n' + safeText(raw) };
   }
-  const fields = value.fields && typeof value.fields === 'object' && !Array.isArray(value.fields) ? value.fields : {};
+  const named = value.fields && typeof value.fields === 'object' && !Array.isArray(value.fields) ? value.fields : {};
+  // 2026-12-09 16:00 娱乐热帖核源：CLI 把 material、sourceUrls 这些命名输出放进了 output，fields 没给。
+  // 值确实交上来了，只差一层；这种回执当 fields 用，缺字段仍照常报缺。
+  const fields = Object.keys(named).length || typeof value.output !== 'object' || value.output === null || Array.isArray(value.output)
+    ? named : value.output;
   const display = item => typeof item === 'string' ? item.trim() : item == null ? '' : JSON.stringify(item, null, 2);
   const outputText = display(value.output);
   const text = outputText || (Object.keys(fields).length ? display(fields) : '');

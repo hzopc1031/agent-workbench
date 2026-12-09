@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentInput, agentResult } from '../src/studio-agent.mjs';
 import { runStudioWorkflow } from '../src/studio-runner.mjs';
@@ -32,6 +32,15 @@ test('status nothing is a stop, not a failure', () => {
   const prefixed = agentResult('正在核对来源；等待子任务结果。\n{\n  "status": "completed",\n  "output": "正文",\n  "fields": {}\n}');
   assert.notEqual(prefixed.failed, true);
   assert.equal(prefixed.text, '正文');
+  // 2026-12-09 16:00 娱乐热帖核源：CLI 先写进度说明，再把回执放进 ```json 围栏；结尾的围栏不能被当成回执内容。
+  const fenced = agentResult('事实已从两个来源核实，正在交付。\n\n```json\n{\n  "status": "completed",\n  "output": "正文",\n  "fields": {}\n}\n```');
+  assert.notEqual(fenced.failed, true);
+  assert.equal(fenced.text, '正文');
+  // 同一天的娱乐热帖核源：命名输出写进了 output，fields 没给；值算交上来了，缺字段照旧报缺。
+  const nested = agentResult('{"status":"completed","output":{"material":"材料","sourceUrls":["https://a.example"]}}', ['material','sourceUrls']);
+  assert.notEqual(nested.failed, true);
+  assert.equal(nested.fields.material, '材料');
+  assert.equal(agentResult('{"status":"completed","output":{"material":"材料"}}', ['material','sourceUrls']).failed, true);
   assert.equal(agentResult('只有进度说明，没有回执').failed, true);
 });
 
