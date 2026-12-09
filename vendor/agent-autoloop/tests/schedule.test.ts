@@ -521,3 +521,21 @@ test("新的一批到点，上一批没跑的轮次作废", () => {
     reloadRules();
   }
 });
+
+test("一天一次的规则没有定过浮动，就准时", () => {
+  clean();
+  const before = readFileSync(rulesFile, "utf8");
+  const rules = JSON.parse(before);
+  const rule = rules.rules.find((item: { name: string }) => item.name === "早报");
+  delete rule.when.jitter;
+  try {
+    writeFileSync(rulesFile, JSON.stringify(rules));
+    reloadRules();
+    tick(at(0));
+    const row = one<{ next_at: string; slot_at: string }>("SELECT next_at, slot_at FROM schedules WHERE rule = '早报'")!;
+    assert.equal(row.next_at, row.slot_at, "每天一次没有定过浮动，就该准时");
+  } finally {
+    writeFileSync(rulesFile, before);
+    reloadRules();
+  }
+});

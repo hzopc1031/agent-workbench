@@ -678,9 +678,11 @@ function tick(draft: Draft) {
     // The fire moves inside its period; the slot it belongs to stays on the clock, so restarts neither skip nor repeat.
     const plan = () => {
       const nominal = nextRun(cron, now, timezone)!;
-      // 不写就是 10%：像人一样不踩着点走。写 0 才准时。
-      const spread = (rule.when as { jitter?: number }).jitter ?? DEFAULT_JITTER;
-      return { at: iso(nominal + jitterOffset(rule.name, nominal, regularGap(cron, nominal, timezone), spread)), slot: iso(nominal) };
+      const gap = regularGap(cron, nominal, timezone);
+      // 浮动只在按小时或更密的规则上默认开：写 0 或写别的都照写的来；一天一次那种没有轮次，保持准时。
+      const written = (rule.when as { jitter?: number }).jitter;
+      const spread = written ?? (gap <= 60 * MINUTE ? DEFAULT_JITTER : 0);
+      return { at: iso(nominal + jitterOffset(rule.name, nominal, gap, spread)), slot: iso(nominal) };
     };
     if (!schedule || schedule.cron !== text) {
       const first = plan();

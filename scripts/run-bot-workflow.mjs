@@ -53,11 +53,7 @@ try {
     const inputs = manualAgentInputs(profile, eventInputs[0]);
     const prompt = usesPrompt
       ? [profile.task, triggerInput && '本轮定时规则与资料：\n' + triggerInput].filter(Boolean).join('\n\n') : undefined;
-    // 小轮次（每批做几轮、间隔多久、抖动多少）写在规则的 when.batch 里，跟着本轮交给任务自己用。
-    // 没有定时槽位就是手动运行：只跑一轮，不占轮次、不预约下一轮。
-    const batch = trigger?.when?.batch;
-    const placement = { workflowId: bot.id, nodeId: bot.id, terminal: true, ...(schedule ? {} : { manual: true }),
-      schedule: schedule && batch ? { ...schedule, batch } : schedule };
+    const placement = { workflowId: bot.id, nodeId: bot.id, terminal: true, schedule };
     result = { text: await runStudioText({ agent: bot, profile, inputs, cliDirectory: directories[bot.cli], prompt, placement, checkRunnable }) };
   } else {
     const onNode=node=>console.error(workflowEventPrefix + JSON.stringify(node));
