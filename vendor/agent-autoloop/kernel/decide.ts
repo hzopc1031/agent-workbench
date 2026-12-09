@@ -42,6 +42,9 @@ const RESEND_AT = [0, 1, 3, 7, 15, 25, 35, 45, 55];
 /** The last resend and the minute it holds the card: after this a channel has given up. */
 const RESEND_WINDOW = 57 * MINUTE;
 
+/** 没写 jitter 的规则按这个比例浮动：不踩点，才不像机器。 */
+const DEFAULT_JITTER = 0.1;
+
 /**
  * Where a fire sits inside its period. The same rule and the same slot always get the same offset, so a restart lands on
  * the minute it already recorded instead of drawing again; every slot still gets its own.
@@ -664,7 +667,8 @@ function tick(draft: Draft) {
     const plan = () => {
       const nominal = nextRun(cron, now, timezone)!;
       const following = nextRun(cron, nominal, timezone) ?? nominal + 24 * 60 * MINUTE;
-      const spread = (rule.when as { jitter?: number }).jitter ?? 0;
+      // 不写就是 10%：像人一样不踩着点走。写 0 才准时。
+      const spread = (rule.when as { jitter?: number }).jitter ?? DEFAULT_JITTER;
       return { at: iso(nominal + jitterOffset(rule.name, nominal, following - nominal, spread)), slot: iso(nominal) };
     };
     if (!schedule || schedule.cron !== text) {

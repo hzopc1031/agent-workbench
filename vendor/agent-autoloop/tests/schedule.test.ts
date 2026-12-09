@@ -459,3 +459,23 @@ test("一次到点按小轮次排后面的几轮，任务自己不用管", () =>
     reloadRules();
   }
 });
+
+test("不写 jitter 也浮动：默认 10%", () => {
+  clean();
+  const before = readFileSync(rulesFile, "utf8");
+  const rules = JSON.parse(before);
+  const rule = rules.rules.find((item: { name: string }) => item.name === "巡检");
+  delete rule.when.jitter;
+  try {
+    writeFileSync(rulesFile, JSON.stringify(rules));
+    reloadRules();
+    tick(at(0));
+    const row = one<{ next_at: string; slot_at: string }>("SELECT next_at, slot_at FROM schedules WHERE rule = '巡检'")!;
+    const drift = Math.abs(Date.parse(row.next_at) - Date.parse(row.slot_at));
+    assert.ok(drift > 0, "默认就该浮动，不是踩点");
+    assert.ok(drift <= 30_000, "±10% of five minutes is at most 30 seconds, got " + drift);
+  } finally {
+    writeFileSync(rulesFile, before);
+    reloadRules();
+  }
+});
