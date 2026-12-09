@@ -479,3 +479,45 @@ test("不写 jitter 也浮动：默认 10%", () => {
     reloadRules();
   }
 });
+
+test("一天最后一轮按常规间隔浮动，不会被隔夜那段放大", () => {
+  clean();
+  const before = readFileSync(rulesFile, "utf8");
+  const rules = JSON.parse(before);
+  const rule = rules.rules.find((item: { name: string }) => item.name === "早报");
+  rule.when = { cron: "0 7-22 * * *", jitter: 0.1 };
+  try {
+    writeFileSync(rulesFile, JSON.stringify(rules));
+    reloadRules();
+    tick(at(0));
+    // 21:50 到点前先算好下一次：22:00 这一轮，浮动用常规的 1 小时算，不超过 6 分钟。
+    tick(at(710));
+    const row = one<{ next_at: string; slot_at: string }>("SELECT next_at, slot_at FROM schedules WHERE rule = '早报'")!;
+    const drift = Math.abs(Date.parse(row.next_at) - Date.parse(row.slot_at));
+    assert.ok(drift <= 6 * 60_000, "22:00 那轮浮动不该超过 6 分钟，实际 " + drift / 60000 + " 分钟");
+  } finally {
+    writeFileSync(rulesFile, before);
+    reloadRules();
+  }
+});
+
+test("新的一批到点，上一批没跑的轮次作废", () => {
+  clean();
+  const before = readFileSync(rulesFile, "utf8");
+  const rules = JSON.parse(before);
+  const rule = rules.rules.find((item: { name: string }) => item.name === "巡检");
+  rule.when = { ...rule.when, batch: { rounds: 3, everySeconds: 60, jitter: 0 } };
+  try {
+    writeFileSync(rulesFile, JSON.stringify(rules));
+    reloadRules();
+    tick(at(0));
+    tick(at(5));
+    assert.equal(all("SELECT key FROM timers WHERE rule = '巡检'").length, 2, "第一批排了两轮");
+    tick(at(10));
+    const keys = all<{ key: string }>("SELECT key FROM timers WHERE rule = '巡检'").map((timer) => timer.key).sort();
+    assert.deepEqual(keys, ["批次:2026-10-18T02:10:00.000Z:2", "批次:2026-10-18T02:10:00.000Z:3"], "上一批剩下的被作废");
+  } finally {
+    writeFileSync(rulesFile, before);
+    reloadRules();
+  }
+});

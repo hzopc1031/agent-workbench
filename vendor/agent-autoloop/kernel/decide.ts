@@ -45,6 +45,18 @@ const RESEND_WINDOW = 57 * MINUTE;
 /** 没写 jitter 的规则按这个比例浮动：不踩点，才不像机器。 */
 const DEFAULT_JITTER = 0.1;
 
+/** 这条 cron 的常规间隔：取接下来几个间隔中最短的那个，隔夜那一大段就不会把浮动放大。 */
+function regularGap(cron: ReturnType<typeof parseCron>, from: number, zone: string) {
+  let at = from, gap = Infinity;
+  for (let step = 0; step < 10; step++) {
+    const next = nextRun(cron!, at, zone);
+    if (next === null) break;
+    gap = Math.min(gap, next - at);
+    at = next;
+  }
+  return Number.isFinite(gap) ? gap : 24 * 60 * MINUTE;
+}
+
 /**
  * Where a fire sits inside its period. The same rule and the same slot always get the same offset, so a restart lands on
  * the minute it already recorded instead of drawing again; every slot still gets its own.
@@ -666,10 +678,9 @@ function tick(draft: Draft) {
     // The fire moves inside its period; the slot it belongs to stays on the clock, so restarts neither skip nor repeat.
     const plan = () => {
       const nominal = nextRun(cron, now, timezone)!;
-      const following = nextRun(cron, nominal, timezone) ?? nominal + 24 * 60 * MINUTE;
       // 不写就是 10%：像人一样不踩着点走。写 0 才准时。
       const spread = (rule.when as { jitter?: number }).jitter ?? DEFAULT_JITTER;
-      return { at: iso(nominal + jitterOffset(rule.name, nominal, following - nominal, spread)), slot: iso(nominal) };
+      return { at: iso(nominal + jitterOffset(rule.name, nominal, regularGap(cron, nominal, timezone), spread)), slot: iso(nominal) };
     };
     if (!schedule || schedule.cron !== text) {
       const first = plan();
@@ -689,6 +700,11 @@ function tick(draft: Draft) {
     }
     const key = `${rule.name}@${slot}`;
     if (!rows(draft.view, "events", { source: SCHEDULE, key }).length) {
+      // 新的一批到点，上一批还没跑的直接作废，不顺延到这一批里。
+      for (const timer of rows(draft.view, "timers", { rule: rule.name })) {
+        if (timer.event_id === null && String(timer.key).startsWith("批次:") && !String(timer.key).startsWith(`批次:${slot}:`))
+          set(draft, "timers", timer.id, null);
+      }
       enqueue(draft, rule, recordEvent(draft, SCHEDULE, { id: key, type: "schedule.tick" }, [rule.name]), "");
       // 一批里的其余几轮由这里排：一次到点，按小轮次的数量和间隔把同一条规则再叫起来，任务本身只管做一次。
       const batch = (rule.when as { batch?: { rounds: number; everySeconds: number; jitter: number } }).batch;
