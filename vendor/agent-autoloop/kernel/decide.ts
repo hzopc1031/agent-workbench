@@ -1,7 +1,7 @@
 // Everything that can change the hub is decided here: given the view and one input, the facts to record and the answer
 // to give. Time and secrets come in as arguments, so the same input on the same view always decides the same.
 import { credential, digest, type Environment } from "./credentials.ts";
-import { latestBefore, nextRun, parseCron } from "./cron.ts";
+import { dayStart, latestBefore, nextRun, parseCron } from "./cron.ts";
 import { deadlines, MINUTE, offlineCard, OFFLINE_AFTER, RUN_LEASE, SEEN_EVERY, WORKER_FRESH } from "./due.ts";
 import { AuthError, Conflict, InputError, NotFound } from "./errors.ts";
 import { iso, rows, type Change, type Fact, type Row, type Table, type View } from "./evolve.ts";
@@ -660,12 +660,15 @@ function tick(draft: Draft) {
     const text = cronOf(rule);
     const cron = parseCron(text)!;
     const schedule = draft.view.get("schedules", rule.name);
-    // The fire moves inside its period; the slot it belongs to stays on the clock, so restarts neither skip nor repeat.
+    // 抖动落在“这一天的这一轮从哪开始”：同一天每轮用同一个偏移，轮间隔不变，起点和终点一起平移，中间不再各自乱跳。
+    // 偏移按轮间隔算，最多按一小时，所以一天一次的任务也只会偏几分钟。
     const plan = () => {
       const nominal = nextRun(cron, now, timezone)!;
       const following = nextRun(cron, nominal, timezone) ?? nominal + 24 * 60 * MINUTE;
+      const base = Math.min(following - nominal, 60 * MINUTE);
       const spread = (rule.when as { jitter?: number }).jitter ?? 0;
-      return { at: iso(nominal + jitterOffset(rule.name, nominal, following - nominal, spread)), slot: iso(nominal) };
+      const anchor = dayStart(nominal, timezone);
+      return { at: iso(nominal + jitterOffset(rule.name, anchor, base, spread)), slot: iso(nominal) };
     };
     if (!schedule || schedule.cron !== text) {
       const first = plan();
