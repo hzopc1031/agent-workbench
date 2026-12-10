@@ -1,4 +1,4 @@
-﻿// 自检：每个有投递节点的流程，写稿节点必须独立（textOnly、只挂 post-writing、吃研究字段）；
+﻿// 自检：每个有投递节点的流程，写稿节点必须独立（textOnly、有写作技能、吃研究字段）；
 // 再扫一遍全部流程，要写稿却没挂任何技能的节点点名。新建工作流或改了节点之后跑一次。
 // 用法：node scripts/check-write-nodes.mjs [工作台数据库]
 import {DatabaseSync} from 'node:sqlite';
@@ -10,13 +10,15 @@ for (const w of db.prepare('SELECT id,name FROM studio_workflows').all()) {
   const g = JSON.parse(db.prepare('SELECT definition FROM workflow_graphs WHERE workflow_id=?').get(w.id).definition);
   const delivers = g.nodes.some(n => n.localAgent?.execution?.toolId === 'editorial.deliver');
   if (!delivers) continue;
-  const writes = g.nodes.filter(n => n.localAgent?.execution?.skills?.includes('post-writing'));
+  // 当前图以 write 标记写稿节点，旧图仍可由通用写作技能识别。
+  const writes = g.nodes.filter(n => n.id === 'write' || n.localAgent?.execution?.skills?.includes('post-writing'));
   const problems = [];
   if (writes.length !== 1) problems.push('写稿节点数=' + writes.length + '（合并需 Liu 审核）');
   for (const n of writes) {
-    const e = n.localAgent.execution;
-    if (e.textOnly !== true) problems.push(n.id + ' 未设 textOnly');
-    if (!(e.inputs || []).length) problems.push(n.id + ' 没有声明输入字段');
+    const e = n.localAgent?.execution;
+    if (e?.textOnly !== true) problems.push(n.id + ' 未设 textOnly');
+    if (!e?.skills?.length) problems.push(n.id + ' 没有配置写作技能');
+    if (!e?.inputs?.length) problems.push(n.id + ' 没有声明输入字段');
   }
   const research = g.nodes.filter(n => g.edges.some(edge => edge.from === n.id && edge.to === writes[0]?.id));
   for (const n of research) if (n.localAgent?.execution?.skills?.includes('post-writing')) problems.push(n.id + ' 研究节点挂了 post-writing');
