@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { unifiedConfigFile } from './src/unified-config.mjs';
 import { embedScheduler } from './src/unified-scheduler.mjs';
 import { localRequestAllowed } from './maitian/src/web-auth.mjs';
+import { hasXPageMarks } from './maitian/src/x-page-owners.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const loopback = '127.0.0.1';
@@ -21,6 +22,27 @@ async function listen(server, port) {
 }
 function close(server) {
   return server?.listening ? new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) : Promise.resolve();
+}
+
+// 一轮跑完，把上一批被结束的任务留在 X 专用浏览器里的页面关掉；正在跑的页面按进程还活着，不动。
+let xSweepRunning = false;
+async function sweepXPages() {
+  if (xSweepRunning) return;
+  xSweepRunning = true;
+  try {
+    const [{ registeredXRoutes }, { connectDedicatedBrowser }, { closeDeadXPages }] = await Promise.all([
+      import('./maitian/src/x-shared-routes.mjs'), import('./maitian/src/x-draft-editor.mjs'), import('./maitian/src/x-page-owners.mjs')]);
+    for (const route of registeredXRoutes()) {
+      const probe = await fetch(`http://127.0.0.1:${route.port}/json/version`, { signal: AbortSignal.timeout(2000) }).catch(() => null);
+      if (!probe?.ok) continue;
+      const browser = await connectDedicatedBrowser(route.profile, route.port);
+      try {
+        const { closed } = await closeDeadXPages(browser);
+        if (closed) console.log(`X 陈旧页面已清理：${route.key} ${closed} 个`);
+      } finally { browser.close(); }
+    }
+  } catch (error) { console.error('X 页面清理失败：' + error.message); }
+  finally { xSweepRunning = false; }
 }
 
 export async function startUnified(options) {
@@ -49,7 +71,11 @@ export async function startUnified(options) {
     if (!ready) return reply(res, 503, { error: '工作台正在启动' });
     if (preview && !['GET','HEAD'].includes(req.method)) return reply(res, 405, { error:'本地合并预览只读' });
     const route = req.url.split('?')[0];
-    if (route.startsWith('/scheduler/')) return embedded.handle(req, res);
+    if (route.startsWith('/scheduler/')) {
+      await embedded.handle(req, res);
+      if (req.method === 'POST' && /^\/scheduler\/v1\/runs\/[1-9]\d*\/result$/.test(route) && hasXPageMarks()) void sweepXPages();
+      return;
+    }
     if (route === sharedBrowser.xBrowserRoute) {
       // 定时轮次里的进程被调度器的作业对象管着，轮次结束整棵进程树会被结束；
       // 常驻的专用 Chrome 只能由这里（服务进程）代为启动，才活得过那一轮。

@@ -7,6 +7,7 @@ import {visibleXIdentity} from './l1-x-dom.mjs';
 import {reportL1Progress} from './l1-progress.mjs';
 import {xPageExpression} from './x-rendered-text.mjs';
 import {closeOwnedXTarget} from './x-owned-target.mjs';
+import {ownXPage,disownXPage} from './x-page-owners.mjs';
 export async function sharedXDriver(){return import(pathToFileURL(path.join(xSkillRoot(),'scripts/lib/cdp.mjs')).href);}
 
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -71,6 +72,7 @@ export async function withOwnedXPage(browser,fn,{startup,wait=delay,newWindow=fa
  try{
   target||=(await browser.send('Target.createTarget',{url:'about:blank',...(newWindow?{newWindow:true}:{})})).targetId;
   if(!target)throw Error('未取得本轮X独立标签');
+  if(target!==startup)ownXPage(target);
   ({sessionId}=await browser.send('Target.attachToTarget',{targetId:target,flatten:true}));
   if(!sessionId)throw Error('未取得本轮X独立会话');
   const send=(m,p={})=>browser.send(m,p,sessionId);
@@ -84,7 +86,7 @@ export async function withOwnedXPage(browser,fn,{startup,wait=delay,newWindow=fa
   return await fn(page);
  }finally{
   if(target&&target!==startup){
-   try{await closeOwnedXTarget(browser,target,{wait,sessionId});onCleanup({kind:'page',targetId:target,closed:true});}
+   try{await closeOwnedXTarget(browser,target,{wait,sessionId});disownXPage(target);onCleanup({kind:'page',targetId:target,closed:true});}
    catch(error){onCleanup({kind:'page',targetId:target,closed:false,error:error.message});console.warn('X 本次操作页清理未确认：'+error.message);}
   }
  }

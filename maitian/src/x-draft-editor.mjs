@@ -10,6 +10,7 @@ import {visiblePostTokens} from './x-publication-text.mjs';
 import {renderedXEditorText,renderedXText,xPageExpression} from './x-rendered-text.mjs';
 import {closeOwnedXTarget,watchXBeforeUnload} from './x-owned-target.mjs';
 import {xDraftList,xDraftsUrl} from './x-draft-list.mjs';
+import {ownXPage,disownXPage} from './x-page-owners.mjs';
 
 const port = 9336;
 const xHome = 'https://x.com/home';
@@ -431,6 +432,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     const { targetId } = await send('Target.createTarget', { url: mediaAction ? xHome : compose, background: false,newWindow:true });
     if (!targetId || oldTabs.some(target => target.targetId === targetId)) throw new Error('没有确认新建独立 X 标签');
     editorTarget=targetId;
+    ownXPage(targetId);
     evidence.targetId=targetId;record();
     ({sessionId:editorSession}=await send('Target.attachToTarget',{targetId,flatten:true}));
     if (!editorSession) throw new Error('没有确认独立 X 标签调试会话');
@@ -625,12 +627,13 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       if(editorTarget&&!handedOff){
         try{
           await closeOwnedXTarget(browser,editorTarget,{sessionId:editorSession});
+          disownXPage(editorTarget);
           evidence.editorClosed=true;
         }catch(error){
           evidence.editorClosed=false;
           evidence.editorCleanupError=error.message;
         }
-      }
+      } else if(editorTarget) disownXPage(editorTarget);
       const cleanup=Object.fromEntries(['editorClosed','editorCleanupError','readerClosed','readerCleanupError']
         .filter(key=>key in evidence).map(key=>[key,evidence[key]]));
       if(receipt)Object.assign(receipt,cleanup);

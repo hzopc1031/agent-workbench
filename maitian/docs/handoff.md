@@ -1,3 +1,43 @@
+## 2026-12-10 任务结束后清理 X 专用浏览器里的任务页面
+
+问题：被取消/被杀掉的任务没跑到 `finally`，X 专用浏览器里留下编辑页、搜索页、回复页窗口，一天下来同一个 Chrome 进程里堆出好几个窗口（实测 9336 Peanut 3 个窗口、9337 Suki 1 个窗口 6 个标签）。浏览器进程上限本来只有 2 个（每账号一个），多出来的是页面。
+
+改动：
+- 新增 `src/x-page-owners.mjs`：建任务页时把创建进程登记到 `%TEMP%\dsh-x-pages\<targetId>.json`，页面关掉就销登记；`closeDeadXPages` 只关创建进程已退出的页面，常驻启动页（不登记）和活进程的页面不动，单页关不掉记进 `failed` 继续处理其余页面。
+- `src/x-shared-browser.mjs`、`src/x-draft-editor.mjs`：新建操作页/编辑页时登记；正常关闭时销登记；交给人工核对的窗口（`handedOff`）销登记、不参与自动清理。
+- `unified.mjs`：收到 `/scheduler/v1/runs/<id>/result` 且存在登记时调用 `sweepXPages`，连上正在监听的 9336/9337 关掉死进程留下的页面，日志写 `X 陈旧页面已清理：<key> N 个`。
+- `.local/suki-greeting/tick.mjs`：`openAccount` 开的页面同样登记、关闭时销登记；插件已重登记（摘要 `85df9267ce5d90b87c257f7f94ec9cf07d05781c5cdbfbf665498280c90c1337`）。
+
+验证：
+- 新增 `scripts/x-page-owners-selftest.mjs` 通过：活进程页保留、常驻页不动、未登记页不动、已关页面销登记、单个页面关不掉不中断其余。
+- platform-rules、prep-status、l1-web、x-shared-accounts、x-resident-browser、x-multi-account、comment-browser、x-editor-readback、x-publication-proof 通过。
+- 正式 8787 重启到 PID 39084（`/`、`/agents/` 200，`/api/integration/health` ok:true，scheduler 挂在同端口）。
+- 真实浏览器验收：经工作台服务拉起 9336（PID 20432），另开一个任务窗口并把登记写成已退出进程，再向 `/scheduler/v1/runs/999999/result` 发一次请求（返回 401 也会触发收尾）→ 12 秒内该窗口被关闭、登记清除、常驻 `about:blank` 保留；服务日志出现「X 陈旧页面已清理：peanut 1 个」。测试完关闭测试浏览器，9336/9337 现均未运行。
+
+未完成与已知：
+- `scripts/prep-columns-selftest.mjs` 有一条既有断言不匹配（期望 `/已存在/`，实际「本账户类型已有同名栏目」），本轮未改这些文件，未修。
+- Suki 造型/热帖等流程自己 `closeOwned` 的页面仍未登记，只有打招呼这一条纳入了自动清理。
+- 真实的「被杀轮次」场景要等 12-11 07:00 之后才会出现，届时核对日志里的清理记录。
+
+## 2026-12-10 X 新版草稿与图文路径
+
+同日补验：新版挂图后点左上角关闭只出现「放弃」，点右上角「草稿」会显示「保存帖子？」。Peanut 一图草稿已保存并同编号重开。麦田已接入该原生入口。[图文补验记录](../../evidence/x-frontend-20261210/验收.md#2026-12-10-图文实际入箱补验)。
+
+Codex 复核 736d997、2ab9dd5、9e53e96、df90ced。已查实新版透明行按钮和重开 `draft_tweet_id` 路由，修复按行定位、同稿读回和读取查重历史。图文预填已读回，挂图后平台仅提供「放弃」的实际限制单独记录。正式服务与清理结果见 [本轮验收](../../evidence/x-frontend-20261210/验收.md)。
+
+## 2026-12-09 残留 X 编辑页反复挡住存草稿
+
+Suki 存草稿当天四次报 `X_EDITOR_OCCUPIED`（10:50、12:13、14:29、16:31），每次都是专用 Chrome 里留着上一次没关掉的 `/compose/post` 页。页面来自失败或被杀掉的填写/回复轮次，之前只能人工逐个关。
+
+改动（`src/x-draft-editor.mjs`）：
+- 编辑页占用时先读页里的字：空的（`tweetTextarea_0` 无内容）直接关掉再填；有字或读不到的照旧停下等人核对，错误码不变。
+- 读页时先 `Runtime.enable` 再 `Runtime.evaluate`（之前扁平会话读不到，空页被当成有内容）。读取结果写进 `x-editor.json` 的 `editorChecks`。
+- 「旧标签集合已变化」这条守卫跳过本次主动关掉的空页，否则关完必然误报 unknown。
+
+验证：三组自测通过；正式 8787（PID 32408 起）真跑三轮 Suki 娱乐热帖：第一轮确认空页被读成空、关掉后填写成功但被旧标签守卫拦成 unknown（守卫已改）；第三轮核源→写稿→存草稿→微信通知全部通过，草稿 `draft_saved`（稿件 a810a0a2，Ziva 回归 NCIS 前传），微信 17:26 受理，Suki 浏览器里只剩 3 个非编辑页标签。
+
+未验证：回复/打招呼轮次被杀掉后新留下的编辑页，本次没有重新制造。
+
 ## 2026-12-07 专用 Chrome 随轮次消失、「MSFT_NetTCPConnection」整点误报
 
 「找不到任何匹配的 MSFT_NetTCPConnection 对象」是 Windows 在说 9336 端口没有监听，即专用 Chrome 没在运行；写稿流程查重用的只连接路径（`connectDedicatedBrowser`）因此失败。12-06 四次、12-07 两次（14:00、15:00），每次开工 1 秒多就报。
@@ -229,6 +269,8 @@ X 草稿验证：关闭编辑框 → 弹窗点「保存」→ 先读页面提示
 **2026-11-23 22:11 实测通过**：测试稿 `5a18a6eb` 走 `check → fill(mode:draft)`，状态 `draft_saved`，核验方式 `drafts-panel`，@PeanutPair 的 Drafts「Unsent posts」里确有其文。证据：`evidence/x-draft-20261123/`（drafts-panel.png、x-editor.json）。踩坑记录：关闭后的确认按钮是 `[data-testid="confirmationSheetConfirm"]`，用 `[role="dialog"]` 文本匹配会漏；保存后页面不一定有 toast，必须用 Drafts 列表核验。X 草稿箱里现留 2 条【测试】草稿，待本人删除。
 
 ## 今天做过的改动（2026-11-23 晚）
+
+2026-12-08 16:55 Agent 工作室 iframe 版本刷新：`src/web/health.js` 的 `renderAgentPanel` 给 `/agents/?panel=1` 加每次页面加载的 `v=Date.now()`，避免腾讯云中转继续用旧 `app.js`；页面本身已是 no-store。三组自测通过（platform-rules、prep-status、l1-web）。
 
 2026-11-29 20:24 完成上述十项修复与页面复验，证据、备份和初次失败均在[逐项台账](button-audit-20261129.md)。
 
