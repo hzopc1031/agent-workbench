@@ -51,27 +51,38 @@ export function openCommentTarget(targetId,targetHandle){
 }
 export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget,submitBy){
  if(modernPage()){
-  const seen=e=>e?.getClientRects().length>0;
+  const seen=e=>e?.getClientRects().length>0&&getComputedStyle(e).visibility==='visible';
   const no=reason=>action==='diagnose'?{ready:false,reason}:null;
   const menu=document.querySelector('button[aria-label="账号菜单"],button[aria-label="Account menu"]');
   if(!seen(menu))return no('account_menu_missing');
   const handles=[...new Set((menu.innerText.match(/@[A-Za-z0-9_]{1,15}/g)||[]).map(h=>h.slice(1).toLowerCase()))];
   if(handles.length!==1||handles[0]!==account.toLowerCase())return no('account_mismatch');
-  const editors=[...document.querySelectorAll('[role="dialog"] textarea')].filter(e=>seen(e)&&/回复|发布|Reply/i.test(e.getAttribute('aria-label')||''));
+  const modal=[...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(seen);
+  const selector=modal?'[role="dialog"] textarea':'main article form textarea';
+  const editors=[...document.querySelectorAll(selector)].filter(e=>seen(e)&&/回复|Reply/i.test(e.getAttribute('aria-label')||''));
   if(editors.length!==1)return no(editors.length>1?'multiple_editors':'editor_missing');
-  const editor=editors[0],dialog=editor.closest('[role="dialog"]');
+  const [editor]=editors;
+  const scope=editor.closest(modal?'[role="dialog"]':'form');
+  if([...scope.querySelectorAll('[role="alert"], [aria-busy="true"], button[aria-label^="移除 "], button[aria-label^="Remove "]')].some(seen))return no('composer_busy_or_blocked');
   const expectedUrl=('https://x.com/'+targetHandle+'/status/'+targetId).toLowerCase();
-  const previews=[...dialog.querySelectorAll('article')].map(modernArticle).filter(Boolean);
-  if(previews.length){
-   if(previews.length!==1||previews[0].url.toLowerCase()!==expectedUrl)return no('target_link_mismatch');
+  if(!modal){
+   const article=editor.closest('article');
+   const target=article&&modernArticle(article);
+   if(location.href.toLowerCase()!==expectedUrl||target?.url.toLowerCase()!==expectedUrl||
+      target.content!==expectedTarget?.content)return no('target_link_mismatch');
   }else{
-   if(!expectedTarget||String(expectedTarget.id)!==String(targetId)||expectedTarget.handle!==targetHandle||!expectedTarget.content)return no('target_snapshot_invalid');
-   const background=[...(document.querySelector('main')?.querySelectorAll('article')||[])].filter(a=>!a.closest('[role="dialog"]')).map(modernArticle).filter(Boolean).filter(a=>a.url.toLowerCase()===expectedUrl);
-   const expectedBody=String(expectedTarget.content).replace(/\r\n?/g,'\n');
-   if(background.length!==1||background[0].handle.toLowerCase()!==String(targetHandle).toLowerCase()||!background[0].content.startsWith(expectedBody))return no('background_target_unverified');
+   const previews=[...scope.querySelectorAll('article')].map(modernArticle).filter(Boolean);
+   if(previews.length){
+    if(previews.length!==1||previews[0].url.toLowerCase()!==expectedUrl)return no('target_link_mismatch');
+   }else{
+    if(!expectedTarget||String(expectedTarget.id)!==String(targetId)||expectedTarget.handle!==targetHandle||!expectedTarget.content)return no('target_snapshot_invalid');
+    const background=[...(document.querySelector('main')?.querySelectorAll('article')||[])].filter(a=>!a.closest('[role="dialog"]')).map(modernArticle).filter(Boolean).filter(a=>a.url.toLowerCase()===expectedUrl);
+    const expectedBody=String(expectedTarget.content).replace(/\r\n?/g,'\n');
+    if(background.length!==1||background[0].handle.toLowerCase()!==String(targetHandle).toLowerCase()||!background[0].content.startsWith(expectedBody))return no('background_target_unverified');
+   }
   }
   const text=editor.value||'';
-  const buttons=[...dialog.querySelectorAll('button')].filter(b=>seen(b)&&/^(回复|发布|发帖|Reply|Post)$/.test((b.innerText||'').trim()));
+  const buttons=[...scope.querySelectorAll('button')].filter(b=>seen(b)&&/^(回复|发布|发帖|Reply|Post)$/.test((b.innerText||'').trim()));
   const [button]=buttons;
   const ready=text===content&&buttons.length===1&&!button.disabled&&button.getAttribute('aria-disabled')!=='true';
   if(action==='diagnose')return text.trim()?no('existing_draft'):{ready:true,reason:'focus_not_confirmed'};

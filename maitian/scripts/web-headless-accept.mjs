@@ -404,6 +404,7 @@ const server=http.createServer(async(req,res)=>{
     res.end('fixture only');return;
   }
   if(req.url==='/__qa/x-rendered-text.mjs'&&['comments','x-publication-proof'].includes(current)){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-rendered-text.mjs')));return;}
+  if(req.url==='/__qa/x-publication-text.mjs'&&current==='x-publication-proof'){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-publication-text.mjs')));return;}
   if(req.url.startsWith('/__qa/emoji/')&&current==='x-publication-proof'){res.writeHead(200,{'content-type':'image/png'});res.end(fs.readFileSync(fixtureImage));return;}
   if(req.url==='/__qa/publication-dom'&&current==='x-publication-proof'){res.writeHead(200,{'content-type':'text/javascript'});res.end(fs.readFileSync(path.resolve('src/x-publication-proof.mjs')));return;}
   if(req.url==='/__qa/native-close'&&current==='x-native-login'){nativeFixture.open=false;res.end('ok');return;}

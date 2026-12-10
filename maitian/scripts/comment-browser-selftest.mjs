@@ -1,4 +1,4 @@
-// Injected browser: prove only startup and operation targets are closed.
+// Injected browser: prove the startup tab stays resident and only owned operation targets close.
 import assert from 'node:assert/strict';
 import {withSharedCommentPage} from '../src/x-comment-executor.mjs';
 
@@ -60,15 +60,15 @@ for(const warm of [false,true]){
  });
  assert.equal(result,'checked');
  assert.equal(f.launches.length,1);
- const source=warm?'page-1':'startup', reader=warm?'page-2':'page-1';
- assert.deepEqual(f.navigations.map(([id])=>id),[source,reader]);
+ const source='page-1',reader='page-2';
+ assert.deepEqual(f.navigations.map(([id])=>id),warm?[source,reader]:['startup',source,reader]);
  assert.deepEqual(f.closes,[reader,source]);
- assert.deepEqual([...f.targets.keys()],['protected']);
+ assert.deepEqual([...f.targets.keys()],warm?['protected']:['protected','startup']);
 }
 for(const options of [{badListener:true},{pidChange:true},{attachFails:true},{warm:true,attachFails:true}]){
  const f=fixture(options);
  await assert.rejects(f.run(async()=>assert.fail('Guard should reject before operation')),e=>e.code==='X_BROWSER_UNAVAILABLE');
- assert.deepEqual(f.closes,options.attachFails?[options.warm?'page-1':'startup']:[]);
+ assert.deepEqual(f.closes,options.attachFails&&options.warm?['page-1']:[]);
 }
 const bad=fixture({badRoute:true});
 await assert.rejects(bad.run(async()=>assert.fail()),e=>e.code==='X_BROWSER_ROUTE_MISMATCH');
@@ -76,4 +76,4 @@ assert.equal(bad.launches.length,0);
 const failed=fixture({warm:true});
 await assert.rejects(failed.run(async()=>{throw Object.assign(Error('identity mismatch'),{code:'ACCOUNT_MISMATCH'});}),e=>e.code==='ACCOUNT_MISMATCH');
 assert.deepEqual(failed.closes,['page-1']);
-console.log('COMMENT BROWSER PASS: exact routes and PID, cold marker reused and closed, warm browser preserved, distinct reader, cleanup on attach or operation failures. No platform action.');
+console.log('COMMENT BROWSER PASS: exact routes and PID, resident startup tab preserved, separate owned editor and reader cleaned up. No platform action.');

@@ -6,8 +6,49 @@ import path from 'node:path';
 import http from 'node:http';
 import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
+import vm from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
 import {setImmediate as nextTurn} from 'node:timers/promises';
+import {commentComposer} from '../src/x-comment-dom.mjs';
+import {xPageExpression} from '../src/x-rendered-text.mjs';
+
+{
+ const visible={getClientRects:()=>[{}]};
+ const menu={...visible,innerText:'@WorkDemo'};
+ let article;
+ const body={innerText:'target',contains:()=>false,querySelectorAll:()=>[],closest:()=>article};
+ const author={pathname:'/other',innerText:'@other',closest:()=>article};
+ const link={origin:'https://x.com',pathname:'/other/status/200',innerText:'1秒',closest:()=>article};
+ article={querySelectorAll:selector=>selector.includes('whitespace-pre-wrap')?[body]:selector.startsWith('a[href^=')?[author]:selector==='a[href*="/status/"]'?[link]:[]};
+ let clicks=0;
+ const button={...visible,innerText:'回复',disabled:false,getAttribute:()=>null,click(){clicks++;}};
+ const form={querySelectorAll:selector=>selector==='button'?[button]:[]};
+ const editor={...visible,value:'',getAttribute:()=> '发布你的回复',closest:selector=>selector==='article'?article:form,
+  focus(){document.activeElement=editor;}};
+ let modal=false;
+ const document={querySelector:selector=>selector.includes('账号菜单')?menu:null,querySelectorAll:selector=>
+  selector==='main article form textarea'?[editor]:selector.includes('alertdialog')&&modal?[visible]:[]};
+ const globals={document,location:new URL('https://x.com/other/status/200'),getComputedStyle:()=>({visibility:'visible'})};
+ const run=(action,target={id:'200',handle:'other',content:'target'})=>
+  vm.runInNewContext(xPageExpression(commentComposer,['200','other','WorkDemo','exact body',action,target]),globals);
+ assert.equal(run('focus'),true);
+ editor.value='exact body';
+ assert.equal(run('read').ready,true);
+ assert.equal(run('submit',{content:'changed target'}),null);
+ globals.location=new URL('https://x.com/other/status/201');
+ assert.equal(run('submit'),null);
+ globals.location=new URL('https://x.com/other/status/200');
+ link.pathname='/other/status/201';
+ assert.equal(run('submit'),null);
+ link.pathname='/other/status/200';
+ modal=true;
+ assert.equal(run('submit'),null);
+ modal=false;
+ assert.equal(run('focus'),null,'preserve an existing reply');
+ assert.equal(clicks,0);
+ assert.equal(run('submit'),true);
+ assert.equal(clicks,1);
+}
 const home=fs.mkdtempSync(path.join(os.tmpdir(),'maitian-comments-'));
 process.env.MAITIAN_HOME=home;process.env.MAITIAN_CONFIG=path.join(home,'config.json');
 fs.writeFileSync(process.env.MAITIAN_CONFIG,'{}');
