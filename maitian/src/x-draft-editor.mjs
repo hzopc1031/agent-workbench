@@ -297,23 +297,16 @@ export async function verifySavedXDraft(browser,{account,text,imageCount,folder,
     await goto('https://x.com/home');
     await waitFor(()=>identity('https://x.com/home'),'未确认草稿核验窗口的当前账号');
     await goto(compose);
-    const open=await waitFor(async()=>await identity(compose)&&read(()=>{
-      // 新版前端的草稿入口是个写着「草稿」的按钮，编辑框是 textarea。
-      const trigger=document.querySelector('[role="dialog"] [data-testid="unsentButton"]')
-        ||[...document.querySelectorAll('[role="dialog"] button')].find(b=>/^(草稿|Drafts)$/.test((b.innerText||'').trim()));
-      if(!trigger)return null;
-      const box=trigger.closest('[role="dialog"]');
-      const editor=box.querySelector('[data-testid="tweetTextarea_0"], [role="dialog"] textarea');
-      const text=editor?(editor.tagName==='TEXTAREA'?editor.value:renderedXEditorText(editor)):'';
-      if(!editor||text.trim()||box.querySelector('[data-testid="attachments"] img'))return null;
-      const rect=trigger.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
-      return trigger.contains(document.elementFromPoint(x,y))?{x,y}:null;
-    }), '没有核实空白编辑器中的草稿箱入口');
-    await click(open);
+    // 直接打开草稿箱：新版从编辑框点「草稿」的路由不稳，草稿箱地址是固定的。
+    // 必须把窗口提到前面，后台标签里 X 不渲染草稿列表。
+    await send('Page.bringToFront');
+    await goto('https://x.com/compose/post/unsent/drafts');
+    await send('Page.bringToFront');
+    await delay(3000);
     const draft=await waitFor(()=>read(expected=>{
       if(location.href!=='https://x.com/compose/post/unsent/drafts')return null;
       const visible=el=>el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
-      const textOf=el=>el.tagName==='TEXTAREA'?el.value:renderedXText(el).trim();
+      const textOf=el=>el.tagName==='TEXTAREA'?el.value:String(renderedXText(el)||'').trim();
       const rows=[...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"]')].filter(visible);
       const matches=rows.filter(el=>{
         const preview=textOf(el);
@@ -322,9 +315,10 @@ export async function verifySavedXDraft(browser,{account,text,imageCount,folder,
         return prefix&&expected.trim().startsWith(prefix);
       });
       // 新版草稿列表不是按钮：取最里层含正文开头的那块，点它或它里面的编辑按钮。
-      const needle=expected.trim().slice(0,60);
-      const blocks=[...document.querySelectorAll('[role="dialog"] *')].filter(el=>visible(el)&&textOf(el).includes(needle)
-        &&![...el.children].some(child=>textOf(child).includes(needle)));
+      const flat=s=>String(s||'').replace(/\s+/g,' ').trim();
+      const needle=flat(expected).slice(0,20);
+      const blocks=[...document.querySelectorAll('[role="dialog"] *')].filter(el=>visible(el)&&flat(textOf(el)).includes(needle)
+        &&![...el.children].some(child=>flat(textOf(child)).includes(needle)));
       const target=matches[0]||blocks[0];
       if((matches.length?matches:blocks).length!==1)return null;
       const clickable=target.closest('button,[role="button"]')||target.querySelector('button,[role="button"]')||target;
@@ -562,6 +556,8 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       evidence.stage='verify-saved-draft';
       evidence.draftSaveClickConfirmed=saved===true;
       record();
+      // 草稿箱要过几秒才把刚存进去的那条列出来。
+      await delay(8000);
       const proof=await verifySavedXDraft(browser,{account,text,imageCount:after.imageCount,folder,onCleanup:result=>Object.assign(evidence,result)});
       evidence.stage = 'draft-saved';
       evidence.draftSaved=true;
