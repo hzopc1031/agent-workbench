@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { visibleXIdentity } from './l1-x-dom.mjs';
 import {home} from './l1-config.mjs';
 import {matchesSharedXRoute} from './x-shared-routes.mjs';
-import {confirmXPublication,xSubmissionSignal,xPublishedCards,expandXPost} from './x-publication-proof.mjs';
+import {confirmXPublication,xSubmissionSignal,xPublishedCards,expandXPost,revealXPostMedia} from './x-publication-proof.mjs';
 import {visiblePostTokens} from './x-publication-text.mjs';
 import {renderedXEditorText,renderedXText,xPageExpression} from './x-rendered-text.mjs';
 import {closeOwnedXTarget,watchXBeforeUnload} from './x-owned-target.mjs';
@@ -539,8 +539,10 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
               const read=async(fn,...args)=>{const r=await readerCommand('Runtime.evaluate',{expression:xPageExpression(fn,args),returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('公开帖子读取失败');return r.result.value;};
               return {
                 async goto(url){const r=await readerCommand('Page.navigate',{url});if(r.errorText)throw Error('公开帖子导航失败');await readerCommand('Page.bringToFront');await publicationWait(1000);},
+                async refresh(){await readerCommand('Page.reload',{ignoreCache:true});await publicationWait(1000);},
                 identity:()=>read(visibleXIdentity),cards:()=>read(xPublishedCards),tokens:url=>read(visiblePostTokens,url),
                 expand:url=>read(expandXPost,url),
+                revealMedia:url=>read(revealXPostMedia,url),
                 async screenshot(){const r=await readerCommand('Page.captureScreenshot',{format:'png'});evidence.publicScreenshot=path.join(folder,'x-publication-verified.png');fs.writeFileSync(evidence.publicScreenshot,Buffer.from(r.data,'base64'));},
                 close:closeReader
               };

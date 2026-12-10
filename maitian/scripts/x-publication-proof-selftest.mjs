@@ -73,6 +73,22 @@ for(const mode of ['deleted','wrong','ambiguous']){
 }
 const longExpected={...expected,text:'这是用于核验长帖预览的完整内容。'.repeat(40)},longCard={...card,text:'这是用于核验长帖预览的完整内容。'.repeat(40)};let longUrl='';
 const longProof=await confirmXPublication({expected:longExpected,sourceSignal:async()=>({url:'https://x.com/home',success:true,message:'Your post was sent',links:[]}),openReader:async()=>({goto:async url=>{longUrl=url;},identity:async()=>({handle:'Example',url:longUrl}),cards:async()=>[{...longCard,text:longUrl.includes('/status/')?longExpected.text:longExpected.text.slice(0,90)+'…'}],close:async()=>{}}),wait:async()=>{},rounds:3});assert.equal(longProof.url,card.url);
+{
+ const wanted={...longExpected,imageCount:4};
+ let url='',refreshes=0,revealed=0;
+ const result=await confirmXPublication({expected:wanted,sourceSignal:async()=>({url:'https://x.com/home',success:false,links:[]}),
+  openReader:async()=>({goto:async value=>{url=value;},identity:async()=>({handle:'Example',url}),
+   refresh:async()=>{assert.equal(url,'https://x.com/Example');refreshes++;},
+   cards:async()=>url==='https://x.com/Example'
+    ?refreshes?[{...longCard,text:wanted.text.slice(0,90)+'…',imageCount:0,truncated:true}]:[]
+    :[{...longCard,imageCount:revealed?4:3}],
+   revealMedia:async value=>{assert.equal(value,card.url);revealed++;},close:async()=>{}}),
+  wait:async()=>{},rounds:15});
+ assert.equal(result.url,card.url);
+ assert.equal(result.imageCount,4);
+ assert.equal(refreshes,1);
+ assert.equal(revealed,1);
+}
 // 图片帖渲染慢：预算随图片数增加，前几轮图片还没出来不算没发出去。
 {
  const imgExpected={...expected,imageCount:2},imgCard={...card,imageCount:2};

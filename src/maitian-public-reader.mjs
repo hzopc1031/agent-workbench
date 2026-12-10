@@ -9,7 +9,7 @@ export { canonicalPostText };
 export async function readMaitianPublicPost({account,manuscript,imageCount,url,submissionIntentAt}) {
   const base=process.env.MAITIAN_REPO?pathToFileURL(path.resolve(process.env.MAITIAN_REPO,'src')+path.sep):new URL('../maitian/src/',import.meta.url);
   const load=name=>import(new URL(name+'.mjs',base));
-  const [{sharedXRoute},{withSharedXBrowser},{xPublishedCards,expandXPost,publicationMatches},{visibleXIdentity}]=
+  const [{sharedXRoute},{withSharedXBrowser},{xPublishedCards,expandXPost,revealXPostMedia,publicationMatches},{visibleXIdentity}]=
     await Promise.all(['x-shared-routes','x-shared-browser','x-publication-proof','l1-x-dom'].map(load));
   const route=sharedXRoute('peanut');
   if (account!==route.handle||route.port!==9336||!url.startsWith('https://x.com/'+account+'/status/')||!/^\d+$/.test(url.split('/status/')[1])) throw Error('原帖地址或账号路由不符');
@@ -25,6 +25,7 @@ export async function readMaitianPublicPost({account,manuscript,imageCount,url,s
       if(identity.handle?.replace(/^@/,'').toLowerCase()===account.toLowerCase() && identity.url===url && cards.length===1){
         const c=cards[0];
         if(c.truncated)await page.evaluate(expandXPost,url);
+        else if(c.imageCount!==imageCount)await page.evaluate(revealXPostMedia,url);
         else {
           const tokens=await page.evaluate(visiblePostTokens,url);
           if(tokens?.length){

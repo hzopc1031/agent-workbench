@@ -65,6 +65,27 @@ export function expandXPost(postUrl){
  matches[0].click();
  return true;
 }
+
+export function revealXPostMedia(postUrl){
+ const target=new URL(postUrl);
+ if(location.origin!=='https://x.com'||location.pathname.toLowerCase()!==target.pathname.toLowerCase())return false;
+ const articles=[...document.querySelectorAll('article')].filter(article=>{
+  const own=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
+  return [...article.querySelectorAll('time')].some(e=>own(e)&&e.closest('a[href]')?.pathname.toLowerCase()===target.pathname.toLowerCase())||
+   modernArticle(article)?.url.toLowerCase()===postUrl.toLowerCase();
+ });
+ if(articles.length!==1)return false;
+ const article=articles[0],prefix=target.pathname.toLowerCase()+'/photo/';
+ const pending=[...article.querySelectorAll('a[href*="/photo/"], [data-testid="tweetPhoto"]')].find(e=>{
+  if(e.closest('article')!==article||e.closest('[data-testid="quoteTweet"],div[role="link"]'))return false;
+  const link=e.closest('a[href]');
+  if(link&&(link.origin!==location.origin||!link.pathname.toLowerCase().startsWith(prefix)))return false;
+  return [...e.querySelectorAll('img')].some(img=>!img.complete||!img.naturalWidth);
+ });
+ if(!pending)return false;
+ pending.scrollIntoView({block:'center'});
+ return true;
+}
 const exactText=s=>typeof s==='string'?s.replace(/\r\n?/g,'\n').trim():null;
 function publicationMismatches(c,expected,now,candidateOnly){
  const account=expected.account.toLowerCase(),start=Date.parse(expected.submissionIntentAt);
@@ -75,7 +96,7 @@ function publicationMismatches(c,expected,now,candidateOnly){
   [expected.beforeIds?.includes(c.id),'already_visible_before_submit'],
   [c.author?.toLowerCase()!==account||c.permalinkAuthor?.toLowerCase()!==account,'author'],
   [c.repost||c.reply,'reply_or_repost'],
-  [c.imageCount!==expected.imageCount,'image_count'],
+  [!candidateOnly&&c.imageCount!==expected.imageCount,'image_count'],
   [!Number.isFinite(time)||time+(c.minutePrecision?59999:0)<start-10000||time>now+30000,'timestamp'],
   [c.truncated&&!candidateOnly,'collapsed_text'],
   [body!==wanted&&!(candidateOnly&&body?.length>=64&&body.slice(0,64)===wanted?.slice(0,64)),'full_text']
@@ -115,7 +136,7 @@ async function verifyPublishedText(card,expected,lookup,readTokens){
  return expandPublishedLinks(card,expected,lookup);
 }
 export async function confirmXPublication({expected,sourceSignal,openReader,onEvidence=()=>{},wait=ms=>new Promise(r=>setTimeout(r,ms)),now=()=>Date.now(),rounds=40,resolveShortLink=shortLinkDestination}){
- let reader,readerUrl='',lastCheck;const candidates=new Map(),expanded=new Set(),destinations=new Map();let feedback=null;
+ let reader,readerUrl='',lastCheck,profileRounds=0;const candidates=new Map(),expanded=new Set(),destinations=new Map();let feedback=null;
  // 图片帖的图片和正文在刚发出时渲染得慢：每张图多给 7.5 秒预算，避免把「还没渲染完」判成没发出去。
  const limit=rounds+(expected.imageCount??0)*15;
  const lookup=href=>{
@@ -131,6 +152,7 @@ export async function confirmXPublication({expected,sourceSignal,openReader,onEv
    persist();reader||=await openReader();
    const target=[...candidates.values()].at(-1)||`https://x.com/${expected.account}`;
    if(readerUrl!==target){await reader.goto(target);readerUrl=target;}
+   else if(!candidates.size&&++profileRounds%10===0)await reader.refresh?.();
    const identity=await reader.identity(),actual=identity.handle?.replace(/^@/,'').toLowerCase();
    if(identity.login||actual&&actual!==expected.account.toLowerCase())throw Error('提交后核验的当前X账户不符或已退出');
    if(actual===expected.account.toLowerCase()){
@@ -140,6 +162,7 @@ export async function confirmXPublication({expected,sourceSignal,openReader,onEv
      if(card.id!==current?.id){inspected.push(card);continue;}
      const mismatch=publicationMismatches(card,expected,now(),false);
      if(card.truncated&&!expanded.has(card.id)&&await reader.expand?.(card.url))expanded.add(card.id);
+     if(mismatch.includes('image_count'))await reader.revealMedia?.(card.url);
      inspected.push(mismatch.length===1&&mismatch[0]==='full_text'?await verifyPublishedText(card,expected,lookup,reader.tokens):card);
     }
     const subject=inspected.filter(c=>c.id===current?.id);
