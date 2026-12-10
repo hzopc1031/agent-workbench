@@ -1,7 +1,13 @@
 // Serialized into the owned X tab. Read only visible public content and controls.
-import {renderedXText} from './x-rendered-text.mjs';
+import {renderedXText, modernPage, modernTime, modernArticle} from './x-rendered-text.mjs';
 export function commentPageView(){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ if(modernPage()){
+  const cards=[...(document.querySelector('main')?.querySelectorAll('article')||[])].filter(visible).map(modernArticle).filter(Boolean)
+   .map(a=>({id:a.id,handle:a.handle.toLowerCase(),url:a.url,content:a.content.replace(/\r\n?/g,'\n'),createdAt:a.createdAt}));
+  const toastUrls=[...document.querySelectorAll('[role="alert"] a[href]')].filter(visible).map(a=>a.href).filter(u=>/^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/status\/[1-9]\d{0,24}$/.test(u));
+  return {url:location.href,cards,toastUrls};
+ }
  const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
  const cards=[];
  for(const article of column?.querySelectorAll('article')||[]){
@@ -19,6 +25,17 @@ export function commentPageView(){
  return {url:location.href,cards,toastUrls};
 }
 export function openCommentTarget(targetId,targetHandle){
+ if(modernPage()){
+  const seen=e=>e.getClientRects().length>0;
+  const target=String(targetHandle).toLowerCase();
+  const article=[...(document.querySelector('main')?.querySelectorAll('article')||[])].filter(seen).find(a=>{
+   const m=modernArticle(a);return m&&m.id===String(targetId)&&m.handle.toLowerCase()===target;
+  });
+  if(!article)return false;
+  const button=[...article.querySelectorAll('button[aria-label]')].find(b=>/回复/.test(b.getAttribute('aria-label')||''));
+  if(!button)return false;
+  button.scrollIntoView({block:'center'});button.click();return true;
+ }
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const column=document.querySelector('[data-testid="primaryColumn"]')||document.querySelector('main');
  const matches=[...column?.querySelectorAll('article')||[]].filter(article=>visible(article)&&[...article.querySelectorAll('time')].some(t=>{
@@ -31,6 +48,34 @@ export function openCommentTarget(targetId,targetHandle){
  buttons[0].scrollIntoView({block:'center'});buttons[0].click();return true;
 }
 export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget,submitBy){
+ if(modernPage()){
+  const seen=e=>e.getClientRects().length>0;
+  const no=reason=>action==='diagnose'?{ready:false,reason}:null;
+  const menu=document.querySelector('button[aria-label="账号菜单"]');
+  if(!seen(menu))return no('account_menu_missing');
+  const handles=[...new Set((menu.innerText.match(/@[A-Za-z0-9_]{1,15}/g)||[]).map(h=>h.slice(1).toLowerCase()))];
+  if(handles.length!==1||handles[0]!==account.toLowerCase())return no('account_mismatch');
+  const editors=[...document.querySelectorAll('[role="dialog"] textarea')].filter(e=>seen(e)&&/回复|发布/.test(e.getAttribute('aria-label')||''));
+  if(editors.length!==1)return no(editors.length>1?'multiple_editors':'editor_missing');
+  const editor=editors[0],dialog=editor.closest('[role="dialog"]');
+  const expectedUrl=('https://x.com/'+targetHandle+'/status/'+targetId).toLowerCase();
+  const previews=[...dialog.querySelectorAll('article')].map(modernArticle).filter(Boolean);
+  if(previews.length){
+   if(previews.length!==1||previews[0].url.toLowerCase()!==expectedUrl)return no('target_link_mismatch');
+  }else{
+   if(!expectedTarget||String(expectedTarget.id)!==String(targetId)||expectedTarget.handle!==targetHandle||!expectedTarget.content)return no('target_snapshot_invalid');
+   const background=[...(document.querySelector('main')?.querySelectorAll('article')||[])].filter(a=>!a.closest('[role="dialog"]')).map(modernArticle).filter(Boolean).filter(a=>a.url.toLowerCase()===expectedUrl);
+   const expectedBody=String(expectedTarget.content).replace(/\r\n?/g,'\n');
+   if(background.length!==1||background[0].handle.toLowerCase()!==String(targetHandle).toLowerCase()||!background[0].content.startsWith(expectedBody))return no('background_target_unverified');
+  }
+  const text=editor.value||'';
+  const button=[...dialog.querySelectorAll('button')].filter(seen).find(b=>/^(回复|发布|Reply|Post)$/.test((b.innerText||'').trim()));
+  const ready=text===content&&!!button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true';
+  if(action==='diagnose')return text.trim()?no('existing_draft'):{ready:true,reason:'focus_not_confirmed'};
+  if(action==='focus'){if(text.trim())return null;editor.focus();return document.activeElement===editor;}
+  if(action==='submit'){if(!ready)return null;if(submitBy&&Date.now()>Date.parse(submitBy))return 'expired';button.click();return true;}
+  return {empty:!text.trim(),ready,text};
+ }
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const reject=reason=>action==='diagnose'?{ready:false,reason}:null;
  const menu=document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');

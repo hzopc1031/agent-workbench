@@ -12,6 +12,19 @@ function permittedReplies() {
   const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
   const column = document.querySelector('[data-testid="primaryColumn"]') ?? document.querySelector('main');
   const links = [];
+  // 新版前端没有 data-testid：回复按钮看 aria-label，链接取 status 地址。
+  if (!document.querySelector('[data-testid="tweetText"]')) {
+    for (const card of column?.querySelectorAll('article') ?? []) {
+      if (!visible(card)) continue;
+      const link = [...card.querySelectorAll('a[href*="/status/"]')].map(node => node.href)
+        .find(href => /^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/status\/[1-9]\d{9,19}$/.test(href));
+      if (!link) continue;
+      const reply = [...card.querySelectorAll('button[aria-label]')].find(node => /回复/.test(node.getAttribute('aria-label') || ''));
+      if (!reply || reply.disabled || reply.getAttribute('aria-disabled') === 'true') continue;
+      links.push([link.toLowerCase(), true]);
+    }
+    return links;
+  }
   for (const card of column?.querySelectorAll('article') ?? []) {
     if (!visible(card)) continue;
     const own = node => node.closest('article') === card && !node.closest('[data-testid="quoteTweet"],div[role="link"]');
@@ -40,11 +53,11 @@ async function visibleIdentity(page, view, expected, location) {
 }
 
 async function loadCards(page, visibleXPosts) {
-  for (let attempt = 0; attempt < 15; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++) {
     const cards = await page.evaluate(visibleXPosts);
     if (cards.length) return cards;
     if (await page.evaluate(() => Boolean(document.querySelector('[data-testid="emptyState"]')))) return [];
-    await delay(400);
+    await delay(1000);
   }
   throw Error('X 搜索未返回可读取的公开结果');
 }
@@ -75,7 +88,7 @@ export async function collectXReplyCandidates({ accountKey, queries, cutoff, exc
         const permitted = new Map(await page.evaluate(permittedReplies));
         for (const card of cards) {
           const date = Date.parse(card.created_at);
-          if (!['original','quote'].includes(card.kind) || !card.url || !permitted.has(card.url.toLowerCase()) ||
+          if (card.kind !== 'original' || !card.url || !permitted.has(card.url.toLowerCase()) ||
             card.permalinkAuthor?.toLowerCase() === route.handle.toLowerCase() || excluded.has(card.id) || date < minimum || date > cutoff ||
             !Number.isFinite(date) || !card.text?.trim() || card.text.length > 4000) continue;
           const candidate = { id:card.id, url:card.url, author:card.permalinkAuthor, at:card.created_at, text:card.text, language:card.language };
