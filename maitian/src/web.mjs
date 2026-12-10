@@ -449,10 +449,11 @@ export async function handle(req, res, { agentRoute } = {}) {
       }
       if(req.method==='POST'&&u.pathname==='/api/prep/posts') {
         let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>prepRequestLimit)return send(res,413,{code:'TOO_LARGE',error:'请求过大'});}
-        const a=JSON.parse(body);if(!a||Object.keys(a).some(k=>!['type','id','platform','platforms','input','actor','column','scheduledAt','note','mode','assignments','accountId'].includes(k)))throw Object.assign(Error('操作字段不对；不接受 submit 或发布授权'),{code:'INVALID_INPUT'});
+        const a=JSON.parse(body);if(!a||Object.keys(a).some(k=>!['type','id','platform','platforms','input','actor','column','scheduledAt','note','mode','assignments','accountId','resumeAfter'].includes(k)))throw Object.assign(Error('操作字段不对；不接受 submit 或发布授权'),{code:'INVALID_INPUT'});
         if(['publish','submit'].includes(a.type))return send(res,403,{code:'PUBLISH_DISABLED',error:'Liu要求最后一步由本人操作；接口只填写，不发布'});
         if(actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'另一个操作正在运行，请先查状态'});
         if(a.accountId!==undefined&&!['create','fill','select-x-account'].includes(a.type))throw Object.assign(Error('X账户只能在建稿、选择账号或执行时指定'),{code:'INVALID_INPUT'});
+        if(a.resumeAfter!==undefined&&(a.type!=='fill'||a.platform!=='x'||a.mode!=='publish'||typeof a.resumeAfter!=='string'))throw Object.assign(Error('仅 X 发布可指定原操作回执继续'),{code:'INVALID_INPUT'});
         if(a.type==='columns')return send(res,200,reclassifyColumns(db,a.assignments,a.actor));
         if(a.type==='create')return send(res,200,{ok:true,post:posts.create(a.input,a.actor,{column:a.column,scheduledAt:a.scheduledAt,note:a.note,accountId:a.accountId})});
         if(a.type==='meta')return send(res,200,{ok:true,post:posts.meta(a.id,{column:a.column,scheduledAt:a.scheduledAt,note:a.note},a.actor)});
@@ -460,7 +461,7 @@ export async function handle(req, res, { agentRoute } = {}) {
         if(a.type==='generate')return send(res,202,{ok:true,post:posts.generate(a.id,a.platforms,a.actor)});
         if(a.type==='check')return send(res,200,{ok:true,...posts.check(a.id,a.platform,a.actor)});
         if(a.type==='select-x-account')return send(res,200,{ok:true,post:posts.selectXAccount(a.id,a.accountId,a.actor)});
-        if(a.type==='fill')return send(res,202,{ok:true,post:posts.fill(a.id,a.platform,a.actor,a.mode,a.accountId)});
+        if(a.type==='fill')return send(res,202,{ok:true,post:posts.fill(a.id,a.platform,a.actor,a.mode,a.accountId,a.resumeAfter)});
       }
       return send(res,404,{code:'NOT_FOUND',error:'接口或动作不存在'});
     }catch(e){return send(res,e.code==='NOT_FOUND'?404:['BUSY','DUPLICATE_CONTENT'].includes(e.code)?409:400,{code:e.code??'PREP_FAILED',error:redactL1(e.message,[W.key,W.widgetToken])});}

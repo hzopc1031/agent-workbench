@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {confirmXPublication,publicationMatches,xStatusUrl} from '../src/x-publication-proof.mjs';
 import {fillXEditor,openXDraftSavePrompt} from '../src/x-draft-editor.mjs';
+import {xPublishResumeAfter} from '../src/prep-owner.mjs';
 import {xDraftList} from '../src/x-draft-list.mjs';
 import {xPageExpression} from '../src/x-rendered-text.mjs';
 import vm from 'node:vm';
@@ -191,6 +192,39 @@ assert.deepEqual(early.events.filter(([m])=>m==='Target.closeTarget').map(([,p])
 const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT)');
 const service=createPrepService({db,home:root,root,config:{xHandle:'Example',publishPrep:{x:{browserExecution:true,browserProfile:'D:/fixture/agent-publish/x/chrome-profile'}}},canUseXAccount:()=>true,runX:async()=>{throw Object.assign(Error('公开结果未核实'),{publicationEvidence:{submitted:true,mayHaveSent:true,submissionIntentAt:stamp,platformFeedback:{message:'Your post was sent',observedAt:stamp},candidateUrls:[],publicVerified:false}});}});
 const pending=service.create({platform:'x',content:'offline evidence propagation'});service.start(pending.id,'publish',undefined,undefined,'default');await new Promise(r=>setImmediate(r));const receipt=service.get(pending.id);assert.equal(receipt.state,'unknown');assert.equal(receipt.evidence.submitted,true);assert.equal(receipt.evidence.publicVerified,false);assert.match(receipt.note,/已收到平台发送提示/);assert.throws(()=>service.start(pending.id,'publish',undefined,undefined,'default'),/核对|重跑/);
+assert.equal(xPublishResumeAfter(receipt),undefined);
+assert.throws(()=>service.start(pending.id,'publish',undefined,undefined,'default',receipt.operations.at(-1).finishedAt),/回执已变更/);
+
+let calls=0;
+const resumeService=createPrepService({db,home:root,root,config:{xHandle:'Example',publishPrep:{x:{browserExecution:true,browserProfile:'D:/fixture/agent-publish/x/chrome-profile'}}},canUseXAccount:()=>true,
+  runX:async()=>{
+    if (++calls===1) throw Object.assign(Error('没有点发帖'),{publicationEvidence:{submitted:false,mayHaveSent:false,publicVerified:false},xCleanup:{editorClosed:true}});
+    return {submitted:true,publicVerified:true,url:card.url};
+  }});
+const resumable=resumeService.create({platform:'x',content:'offline original to resume'});
+resumeService.start(resumable.id,'publish',undefined,undefined,'default');
+await new Promise(r=>setImmediate(r));
+let previous=resumeService.get(resumable.id);
+assert.equal(previous.state,'failed');
+assert.match(previous.note,/未提交/);
+// The old release persisted identical evidence under unknown.
+previous.state=previous.operations.at(-1).state='unknown';
+db.prepare('UPDATE publish_preparations SET record=? WHERE id=?').run(JSON.stringify(previous),previous.id);
+const resumeAfter=xPublishResumeAfter(previous);
+assert.ok(resumeAfter);
+assert.throws(()=>resumeService.start(resumable.id,'publish',undefined,undefined,'default','old'),/回执已变更/);
+assert.throws(()=>resumeService.start(resumable.id,'publish',undefined,undefined,'default'),/重跑/);
+assert.equal(resumeService.start(resumable.id,'publish',undefined,undefined,'default',resumeAfter).state,'running');
+assert.throws(()=>resumeService.start(resumable.id,'publish',undefined,undefined,'default',resumeAfter),/在运行/);
+await new Promise(r=>setImmediate(r));
+const resumed=resumeService.get(resumable.id);
+assert.equal(resumed.state,'published');
+assert.equal(resumed.operations.length,2);
+assert.equal(resumed.operations[0].finishedAt,resumeAfter);
+assert.equal(resumed.operations[0].evidence.submitted,false);
+assert.equal(resumed.operations[1].state,'published');
+assert.equal(calls,2);
+
 const blockedBrowser=fakeBrowser(false);
 const originalSend=blockedBrowser.send;
 blockedBrowser.send=(method,...args)=>method==='Target.getTargets'

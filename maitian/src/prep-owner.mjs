@@ -1,5 +1,13 @@
 export const duplicateContentMessage = '此 X 稿件与已有准备记录的内容相同，本稿未提交，请先核对原记录';
 
+export function xPublishResumeAfter(record) {
+  const operation = record?.operations?.at(-1), evidence = record?.evidence;
+  if (record?.platform === 'x' && ['failed', 'unknown'].includes(record.state) && !record.url && !record.publication &&
+    operation?.kind === 'publish' && operation.state === record.state && operation.finishedAt &&
+    evidence?.submitted === false && evidence.mayHaveSent === false &&
+    (evidence.editorClosed === true || evidence.editorCreated === false || record.code === 'X_EDITOR_OCCUPIED')) return operation.finishedAt;
+}
+
 // Legacy duplicate checks could link one manuscript to an older preparation.
 export function earlierXPreparation(post, platform, record) {
   return platform === 'x' && record && Number.isFinite(Date.parse(record.createdAt)) &&

@@ -511,7 +511,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       evidence.submitted=null;
       record();
       const clicked = await evaluate(clickXPublish,[editorSelector]);
-      if (!clicked) {Object.assign(evidence,{mayHaveSent:false,submitted:false});record();throw new Error('没有找到 X 发布按钮，结果未确认；请本人核对页面');}
+      if (!clicked) {Object.assign(evidence,{mayHaveSent:false,submitted:false});record();throw new Error('未找到可用的 X 发布按钮，本次未提交');}
       evidence.stage='verifying';record();
       try{
         const proof=await confirmXPublication({
@@ -609,8 +609,10 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     handedOff=true;
     return { submitted: false, editorFilled: true, imageCount: after.imageCount, screenshot: evidence.after };
   } catch(error){
-    if(publish&&evidence.submissionIntentAt&&!error.publicationEvidence){
-      error.publicationEvidence={submitted:evidence.submitted,mayHaveSent:evidence.mayHaveSent,submissionIntentAt:evidence.submissionIntentAt,publicVerified:false};
+    if(publish&&!error.publicationEvidence){
+      error.publicationEvidence=evidence.submissionIntentAt
+        ?{submitted:evidence.submitted,mayHaveSent:evidence.mayHaveSent,submissionIntentAt:evidence.submissionIntentAt,publicVerified:false}
+        :{submitted:false,mayHaveSent:false,publicVerified:false,editorCreated:!!editorTarget};
     }
     failure=error;evidence.error=error.message;throw error;
   } finally {

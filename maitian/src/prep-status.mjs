@@ -3,7 +3,7 @@ import {PLATFORM_CATALOG} from './platform-registry.mjs';
 import {redactSkillValue,skillText,stderrTail} from './prep-skill-errors.mjs';
 import {redactL1} from './l1-web.mjs';
 import {prepColumns,readPrepColumns} from './prep-columns.mjs';
-import {earlierXPreparation,preparationForPost} from './prep-owner.mjs';
+import {earlierXPreparation,preparationForPost,xPublishResumeAfter} from './prep-owner.mjs';
 
 export const STATUS_LABELS=Object.freeze({
   prepared:'已生成',generated:'已生成',checked:'检查通过',awaiting_user:'已填好待你点',
@@ -46,7 +46,7 @@ export function prepStatus({posts=[],records=[],xAccountId,columns=prepColumns,c
       hint:clean(failure.hint),stderrTail:clean(stderrTail(failure.stderrTail)),
       screenshot:clean(failure.screenshot??record?.evidence?.screenshot),
     }):null;
-    return {platform,name:names.get(platform)??clean(platform),state,label:statusLabel(state),recordId:record?.id??null,
+    return {platform,name:names.get(platform)??clean(platform),state,label:xPublishResumeAfter(record)?'未提交':statusLabel(state),recordId:record?.id??null,
       accountId:platform==='x'?(record?.accountId||extra.accountId||'default'):null,account:record?.account??record?.publication?.account??null,
       canActivate:platform==='xhs'&&state==='awaiting_user'&&!record?.windowReleased&&!!record?.id,publicUrl:publicRecordUrl(record,state),detail};
   }

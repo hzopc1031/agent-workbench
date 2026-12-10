@@ -13,7 +13,7 @@ import { fillXEditor, isDedicatedXProfile } from './x-draft-editor.mjs';
 import { normalizePrepAgent } from './prep-agent.mjs';
 import {prepColumn,initPrepColumns,readPrepColumns} from './prep-columns.mjs';
 import { finishXhsDraft } from './prep-xhs-draft.mjs';
-import {duplicateContentMessage} from './prep-owner.mjs';
+import {duplicateContentMessage,xPublishResumeAfter} from './prep-owner.mjs';
 import {validateEdition,xEditionText} from './platform-rules.mjs';
 import {wechatRichJob} from './prep-wechat.mjs';
 import {skillText,skillError,stderrTail} from './prep-skill-errors.mjs';
@@ -260,11 +260,14 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     save(r); return r;
   }
   const jobFile = id => { get(id); return path.join(home, 'data', 'publish-prep', id, 'job.json'); };
-  function startX(r, kind, cap, actor, scoped) {
+  function startX(r, kind, cap, actor, scoped, resumeAfter) {
     if (!['execute','draft','publish'].includes(kind)) throw new Error('X 文图任务不运行本地 skill 离线检查');
     if (kind==='draft' && !cap.draft?.supported) throw new Error(cap.draft?.label||'X 草稿未启用');
     if (r.state === 'awaiting_user'||r.state === 'draft_saved'||r.state === 'published') return r;
-    if (r.state !== 'prepared') throw new Error('X 编辑器结果需本人核对，禁止直接重跑');
+    if (resumeAfter !== undefined) {
+      if (kind !== 'publish' || !resumeAfter || resumeAfter !== xPublishResumeAfter(r))
+        throw new Error('原 X 发布操作未确认未提交，或回执已变更');
+    } else if (r.state !== 'prepared') throw new Error('X 编辑器结果需本人核对，禁止直接重跑');
     if (!cap.browserEnabled) throw new Error(cap.reason);
     const file = jobFile(r.id), job = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (job.submit !== false || contentDigestFor({ platform: r.platform,...(r.accountId?{accountId:r.accountId}:{}), job, episodeId: r.episodeId, test: r.test }) !== r.contentDigest) {
@@ -276,6 +279,12 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     const profile = scoped.publishPrep.x.browserProfile, port=scoped.publishPrep.x.browserPort??9336;
     r.state = 'running';
     r.kind = kind;
+    if (resumeAfter) {
+      Object.assign(r.operations.at(-1), { evidence:r.evidence, error:r.error });
+      delete r.evidence;
+      delete r.error;
+      delete r.code;
+    }
     const operation={kind,actor,...(r.accountId?{accountId:r.accountId,account}:{}),startedAt:new Date().toISOString()};
     r.operations=[...(r.operations??[]),operation];
     save(r);
@@ -328,9 +337,10 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
           r.note='X 编辑器没有提供保存草稿选项。';
           Object.assign(operation,{code:r.code,stage:r.evidence.stage,mayHaveSent:false});
         }else if(error.publicationEvidence){
-          r.state='unknown';
           r.evidence=JSON.parse(redactL1(JSON.stringify(error.publicationEvidence),secrets));
-          r.note=r.evidence.submitted===true?'已收到平台发送提示；公开文图和链接尚未核实，请勿重发':'已尝试提交，公开结果尚未核实，请勿重发';
+          const notSubmitted=r.evidence.submitted===false&&r.evidence.mayHaveSent===false;
+          r.state=notSubmitted?'failed':'unknown';
+          r.note=notSubmitted?'本次未提交 X 帖子。':r.evidence.submitted===true?'已收到平台发送提示；公开文图和链接尚未核实，请勿重发':'已尝试提交，公开结果尚未核实，请勿重发';
         }else r.state='unknown';
         if(error.xCleanup){
           r.evidence={...r.evidence,...JSON.parse(redactL1(JSON.stringify(error.xCleanup),secrets))};
@@ -344,7 +354,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     })();
     return get(r.id);
   }
-  function start(id, kind, caller, approval, selectedAccountId) {
+  function start(id, kind, caller, approval, selectedAccountId, resumeAfter) {
     const actor=caller===undefined?null:normalizePrepAgent(caller);
     if(db.prepare("SELECT 1 FROM publish_preparations WHERE json_extract(record,'$.state')='running'").get()) throw new Error('已有准备操作在运行');
     if (!['check', 'execute','draft','publish'].includes(kind)) throw new Error('不支持的动作');
@@ -364,7 +374,8 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
       else if(!cap.draft?.supported)throw new Error(cap.draft?.label||'此平台存草稿未启用');
     }
     if (r.readOnlyReceipt) throw new Error('历史回执只读；不能重新检查或上传');
-    if (r.platform === 'x') return startX(r, kind, cap, actor,scoped);
+    if (r.platform === 'x') return startX(r, kind, cap, actor,scoped,resumeAfter);
+    if (resumeAfter !== undefined) throw new Error('仅 X 发布支持沿原记录继续');
     if (kind === 'execute' && ['awaiting_user','draft_saved'].includes(r.state)) {
       const current = jobDigest(jobFile(id));
       if (current === r.checkedDigest) return r;
