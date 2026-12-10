@@ -35,23 +35,33 @@ async function readPage(page, selector, argument, message) {
     await delay(1000);
   }
   // What X showed instead of the rows, so a refused timeline can be told from a slow one.
-  const shown = await page.evaluate(() => ({ path: location.pathname, tweets: document.querySelectorAll('article[data-testid="tweet"]').length,
+  const shown = await page.evaluate(() => ({ path: location.pathname, tweets: document.querySelectorAll('article').length,
     notice: [...document.querySelectorAll('[data-testid="emptyState"],[role="alert"]')].map(el => el.innerText).join(' ').replace(/\s+/g, ' ').slice(0, 120) }));
   throw Error(message + '（页面：' + JSON.stringify(shown) + '）');
 }
 
 function postRows(handle) {
   if (location.pathname.toLowerCase() !== '/' + handle.toLowerCase()) return null;
-  const rows = [...document.querySelectorAll('article[data-testid="tweet"]')].flatMap(article => {
+  const prefix = '/' + handle.toLowerCase() + '/status/';
+  const rows = [...document.querySelectorAll('article')].flatMap(article => {
     const time = article.querySelector('time[datetime]');
-    const link = time?.closest('a[href]');
-    const prefix = '/' + handle.toLowerCase() + '/status/';
-    if (!link?.pathname.toLowerCase().startsWith(prefix)) return [];
-    const text = article.querySelector('[data-testid="tweetText"]')?.innerText;
+    if (time) {
+      const link = time.closest('a[href]');
+      if (!link?.pathname.toLowerCase().startsWith(prefix)) return [];
+      const text = article.querySelector('[data-testid="tweetText"]')?.innerText;
+      if (!text) return [];
+      const sources = [...article.querySelectorAll('[data-testid="tweetText"] a[href]')]
+        .map(a => a.href).filter(url => url.startsWith('https://')).slice(0, 5);
+      return [{ url: link.href, at: time.dateTime, preview: text.trim().slice(0, 220), sources }];
+    }
+    // 新版前端没有 data-testid 和 <time>：链接取 status 地址，正文取头三行之后的几行。
+    const link = [...article.querySelectorAll('a[href*="/status/"]')].map(a => new URL(a.href, location.href))
+      .find(u => u.pathname.toLowerCase().startsWith(prefix));
+    if (!link) return [];
+    const lines = (article.innerText || '').split('\n').map(line => line.trim()).filter(Boolean);
+    const text = lines.slice(3).filter(line => !/^\d+(?:[.,]\d+)?[万KM]?$/.test(line) && !/^回复\s*@/.test(line)).join('\n');
     if (!text) return [];
-    const sources = [...article.querySelectorAll('[data-testid="tweetText"] a[href]')]
-      .map(a => a.href).filter(url => url.startsWith('https://')).slice(0, 5);
-    return [{ url: link.href, at: time.dateTime, preview: text.trim().slice(0, 220), sources }];
+    return [{ url: link.href, at: '', preview: text.trim().slice(0, 220), sources: [] }];
   });
   return rows.length ? { rows } : null;
 }
@@ -68,7 +78,16 @@ function draftRows() {
       /草稿|draft/i.test(description ?? '')) return { rows: [], explicitEmpty: true };
   const items = [...dialog.querySelectorAll('button[role="button"]')].filter(row =>
     row.getClientRects().length && row.innerText.trim().length >= 12 && getComputedStyle(row).visibility === 'visible');
-  if (!items.length) return null;
+  if (!items.length) {
+    // 新版前端没有 testid：草稿页把整页文字当一个整体读，只要出现草稿就算有。
+    const text = (dialog.innerText || '').trim();
+    if (!text) return null;
+    if (/还没有草稿|暂无草稿|No drafts/i.test(text)) return { rows: [], explicitEmpty: true };
+    const body = text.split('\n').map(line => line.trim())
+      .filter(line => line && !/^(草稿|未发送的帖子|预排期|Drafts|Unscheduled|Scheduled)$/.test(line)).join('\n');
+    if (!body) return null;
+    return { explicitEmpty: false, rows: [{ preview: body.slice(0, 4000) }] };
+  }
   return { explicitEmpty: false, rows: items.map(row => ({ preview: row.innerText.trim().slice(0, 220) })) };
 }
 
