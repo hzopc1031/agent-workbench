@@ -1,10 +1,29 @@
 // First-party offline acceptance: no Chrome, network, real config or submission.
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {confirmXPublication,publicationMatches,xStatusUrl} from '../src/x-publication-proof.mjs';
-import {fillXEditor} from '../src/x-draft-editor.mjs';
+import {fillXEditor,openXDraftSavePrompt} from '../src/x-draft-editor.mjs';
 import {xDraftList} from '../src/x-draft-list.mjs';
 import {xPageExpression} from '../src/x-rendered-text.mjs';
 import vm from 'node:vm';
+
+{
+ const clicks=[];
+ const button=(name,innerText='')=>({innerText,disabled:false,getClientRects:()=>[{}],
+  getAttribute:k=>k==='aria-label'&&name==='close'?'关闭':null,matches:()=>name==='close',click:()=>clicks.push(name)});
+ const drafts=button('drafts','草稿'),close=button('close'),post=button('post','发帖');
+ const composer={querySelectorAll:()=>[drafts,close,post]};
+ const editor={tagName:'TEXTAREA',getClientRects:()=>[{}],closest:()=>composer};
+ const globals={location:new URL('https://x.com/compose/post'),getComputedStyle:()=>({visibility:'visible'}),
+  document:{querySelectorAll:()=>[editor]}};
+ const open=images=>vm.runInNewContext(xPageExpression(openXDraftSavePrompt,['fixture',images]),globals);
+ assert.equal(open(1),'drafts-button');
+ assert.equal(open(0),'close-button');
+ editor.tagName='DIV';
+ assert.equal(open(1),'close-button');
+ editor.tagName='TEXTAREA';drafts.disabled=true;
+ assert.equal(open(1),false);
+ assert.deepEqual(clicks,['drafts','close','close']);
+}
 
 {
  const createRow=innerText=>{
@@ -134,7 +153,7 @@ function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
    else if(e.includes('function xPublishedCards('))value=session==='editor-session'||deleted?[]:[{...card,createdAt:new Date().toISOString()}];
    else if(e.includes('function xSubmissionSignal('))value={url:'https://x.com/home',success:true,message:'Your post was sent. You have 1 hour to make any edits.',links:[]};
    else if(draft&&session==='reader-session')value={matches:1,point:{x:30,y:40},previewLength:expected.text.length};
-   else if(draft&&e.includes('app-bar-close'))value=true;
+   else if(draft&&e.includes('function openXDraftSavePrompt('))value='close-button';
    else if(draft&&e.includes('discard-only')){if(e.includes('...[true]'))clicks++;value=true;}
    else if(e.includes('function clickXPublish(')){clicks++;value=true;const evidence=JSON.parse(fs.readFileSync(path.join(root,deleted?'deleted':'success','x-editor.json')));assert.equal(evidence.mayHaveSent,true);assert.ok(evidence.submissionIntentAt);}
    else assert.fail('unexpected browser evaluation');return {result:{value}};

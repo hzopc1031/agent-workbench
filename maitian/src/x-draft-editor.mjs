@@ -12,6 +12,7 @@ import {closeOwnedXTarget,watchXBeforeUnload} from './x-owned-target.mjs';
 import {xDraftList,xDraftsUrl} from './x-draft-list.mjs';
 
 const port = 9336;
+const xHome = 'https://x.com/home';
 const compose = 'https://x.com/compose/post';
 // 新版前端的编辑框是 textarea，旧版是 contentEditable 的 div，两者都认。
 export const editorSelector = '[data-testid="tweetTextarea_0"], textarea[aria-multiline="true"]';
@@ -226,7 +227,7 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
   const r = composer.getBoundingClientRect();
   const ready = actual === expectedText && removers.length === expectedImages && images.length === expectedImages &&
     images.every(image => image.complete && image.naturalWidth > 0) && !busy && !errors;
-  return { empty, ready, textMatches:actual===expectedText, removeCount:removers.length, busy,errors,imageCount: images.length,
+  return { empty, ready, modern, textMatches:actual===expectedText, removeCount:removers.length, busy,errors,imageCount: images.length,
     ...(reopened ? { draftId, draftUrl:location.href } : {}), clip: {
     x: Math.max(0, r.x) + scrollX, y: Math.max(0, r.y) + scrollY,
     width: Math.min(innerWidth, r.right) - Math.max(0, r.x),
@@ -246,6 +247,24 @@ export function clickXPublish(editorSelector) {
   if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
   buttons[0].click();
   return true;
+}
+
+export function openXDraftSavePrompt(editorSelector, imageCount) {
+  if (location.href !== 'https://x.com/compose/post') return false;
+  const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+  const editors = [...document.querySelectorAll(editorSelector)].filter(editor => visible(editor) && editor.closest('[role="dialog"]'));
+  if (editors.length !== 1) return false;
+  const [editor] = editors;
+  const composer = editor.closest('[role="dialog"]');
+  const fromDrafts = editor.tagName === 'TEXTAREA' && imageCount > 0;
+  const buttons = [...composer.querySelectorAll('button, [role="button"]')].filter(button => {
+    if (!visible(button) || button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
+    if (fromDrafts) return /^(草稿|Drafts)$/i.test((button.getAttribute('aria-label') || button.innerText).trim());
+    return button.matches('[data-testid="app-bar-close"], button[aria-label="关闭"], button[aria-label="Close"]');
+  });
+  if (buttons.length !== 1) return false;
+  buttons[0].click();
+  return fromDrafts ? 'drafts-button' : 'close-button';
 }
 
 function existingXEditor(url) {
@@ -406,9 +425,10 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       record();
     }
     const text = job.content.replace(/\r\n?/g, '\n');
+    const mediaDraft = saveDraft && job.images.length > 0;
     evidence.stage = 'open-new-editor';
     record();
-    const { targetId } = await send('Target.createTarget', { url: compose, background: false,newWindow:true });
+    const { targetId } = await send('Target.createTarget', { url: mediaDraft ? xHome : compose, background: false,newWindow:true });
     if (!targetId || oldTabs.some(target => target.targetId === targetId)) throw new Error('没有确认新建独立 X 标签');
     editorTarget=targetId;
     evidence.targetId=targetId;record();
@@ -416,9 +436,9 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     if (!editorSession) throw new Error('没有确认独立 X 标签调试会话');
     const command = (method, params) => send(method, params, editorSession);
     if(browser.acceptBeforeUnload)await command('Page.enable');
-    const evaluate = async (fn, args = [], byValue = true) => {
+    const evaluate = async (fn, args = [], byValue = true, userGesture = false) => {
       const result = await command('Runtime.evaluate', {
-        expression: xPageExpression(fn,args), returnByValue: byValue,
+        expression: xPageExpression(fn,args), returnByValue: byValue, userGesture,
       });
       if (result.exceptionDetails) throw new Error('X 编辑器可见控件检查失败');
       return byValue ? result.result.value : result.result.objectId;
@@ -432,13 +452,19 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       }
       throw new Error(message);
     };
-    const identity = async () => {
+    const identity = async (url = compose) => {
       const result = await evaluate(visibleXIdentity);
-      if (result.url !== compose || result.login) return false;
+      if (result.url !== url || result.login) return false;
       if (!result.handle) return false;
       if (result.handle.replace(/^@/, '').toLowerCase() !== account.toLowerCase()) throw new Error('X 可见账号与预期不符');
       return true;
     };
+    if (mediaDraft) {
+      await command('Page.bringToFront');
+      await waitFor(() => identity(xHome), '未核实 X 首页登录账号');
+      const navigation = await command('Page.navigate',{url:compose});
+      if (navigation.errorText) throw Error('X 发帖编辑器导航失败');
+    }
     const before = await waitFor(async () => (await identity()) && await view(), '未核实 X 登录身份或唯一编辑框');
     if (!before.empty) throw new Error('新 X 编辑框已有内容或附件，请本人核对，停止填写');
     const shot = async (name, clip) => {
@@ -525,19 +551,19 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     if (saveDraft) {
       evidence.stage = 'save-draft';
       record();
-      // 关闭编辑框 → 确认弹窗「保存 / Save」。
-      const closed = await evaluate(() => {
-        const buttons = [...document.querySelectorAll('[role="dialog"] [data-testid="app-bar-close"], [role="dialog"] button[aria-label="关闭"], [role="dialog"] button[aria-label="Close"]')]
-          .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
-        if (buttons.length !== 1) return false;
-        buttons[0].click();
-        return true;
-      });
-      if (!closed) {
+      if (mediaDraft && after.modern) {
+        // A decoded image preview can precede the draft save option.
+        await delay(5000);
+        if (!await identity() || !(await view())?.ready) throw Error('保存前 X 账号、正文或图片未核实');
+      }
+      const entry = await evaluate(openXDraftSavePrompt,[editorSelector,after.imageCount],true,true);
+      if (!entry) {
         evidence.draftSaved = false;
         record();
-        throw new Error('没有找到 X 编辑框关闭按钮，结果未确认；请到草稿箱核对');
+        throw new Error('没有找到当前 X 编辑器的草稿保存入口');
       }
+      evidence.draftEntry=entry;
+      record();
       const confirmDraft = click => evaluate(click => {
         const buttons = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [role="alertdialog"] button, [role="alertdialog"] [role="button"]')]
           .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible' &&
@@ -549,7 +575,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         if (buttons.length !== 1) return false;
         if (click) buttons[0].click();
         return true;
-      },[click]);
+      },[click],true,click);
       const confirmation = await waitFor(() => confirmDraft(false), '等待 X 保存草稿确认超时').catch(async error => {
         const result=await command('Page.captureScreenshot',{format:'png'});
         evidence.saveDialogScreenshot=path.join(folder,'x-draft-confirmation.png');
