@@ -1,5 +1,5 @@
 // Serialized into the owned X tab. Read only visible public content and controls.
-import {renderedXText, modernPage, modernTime, modernArticle} from './x-rendered-text.mjs';
+import {renderedXText, modernPage, modernArticle, modernReplyLabel} from './x-rendered-text.mjs';
 export function commentPageView(){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  if(modernPage()){
@@ -26,14 +26,16 @@ export function commentPageView(){
 }
 export function openCommentTarget(targetId,targetHandle){
  if(modernPage()){
-  const seen=e=>e.getClientRects().length>0;
+  const seen=e=>e?.getClientRects().length>0;
   const target=String(targetHandle).toLowerCase();
-  const article=[...(document.querySelector('main')?.querySelectorAll('article')||[])].filter(seen).find(a=>{
+  const articles=[...(document.querySelector('main')?.querySelectorAll('article')||[])].filter(seen).filter(a=>{
    const m=modernArticle(a);return m&&m.id===String(targetId)&&m.handle.toLowerCase()===target;
   });
-  if(!article)return false;
-  const button=[...article.querySelectorAll('button[aria-label]')].find(b=>/回复/.test(b.getAttribute('aria-label')||''));
-  if(!button)return false;
+  if(articles.length!==1)return false;
+  const [article]=articles;
+  const buttons=[...article.querySelectorAll('button[aria-label]')].filter(b=>seen(b)&&b.closest('article')===article&&modernReplyLabel(b.getAttribute('aria-label')));
+  if(buttons.length!==1||buttons[0].disabled||buttons[0].getAttribute('aria-disabled')==='true')return false;
+  const [button]=buttons;
   button.scrollIntoView({block:'center'});button.click();return true;
  }
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
@@ -49,13 +51,13 @@ export function openCommentTarget(targetId,targetHandle){
 }
 export function commentComposer(targetId,targetHandle,account,content,action,expectedTarget,submitBy){
  if(modernPage()){
-  const seen=e=>e.getClientRects().length>0;
+  const seen=e=>e?.getClientRects().length>0;
   const no=reason=>action==='diagnose'?{ready:false,reason}:null;
-  const menu=document.querySelector('button[aria-label="账号菜单"]');
+  const menu=document.querySelector('button[aria-label="账号菜单"],button[aria-label="Account menu"]');
   if(!seen(menu))return no('account_menu_missing');
   const handles=[...new Set((menu.innerText.match(/@[A-Za-z0-9_]{1,15}/g)||[]).map(h=>h.slice(1).toLowerCase()))];
   if(handles.length!==1||handles[0]!==account.toLowerCase())return no('account_mismatch');
-  const editors=[...document.querySelectorAll('[role="dialog"] textarea')].filter(e=>seen(e)&&/回复|发布/.test(e.getAttribute('aria-label')||''));
+  const editors=[...document.querySelectorAll('[role="dialog"] textarea')].filter(e=>seen(e)&&/回复|发布|Reply/i.test(e.getAttribute('aria-label')||''));
   if(editors.length!==1)return no(editors.length>1?'multiple_editors':'editor_missing');
   const editor=editors[0],dialog=editor.closest('[role="dialog"]');
   const expectedUrl=('https://x.com/'+targetHandle+'/status/'+targetId).toLowerCase();
@@ -69,8 +71,9 @@ export function commentComposer(targetId,targetHandle,account,content,action,exp
    if(background.length!==1||background[0].handle.toLowerCase()!==String(targetHandle).toLowerCase()||!background[0].content.startsWith(expectedBody))return no('background_target_unverified');
   }
   const text=editor.value||'';
-  const button=[...dialog.querySelectorAll('button')].filter(seen).find(b=>/^(回复|发布|Reply|Post)$/.test((b.innerText||'').trim()));
-  const ready=text===content&&!!button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true';
+  const buttons=[...dialog.querySelectorAll('button')].filter(b=>seen(b)&&/^(回复|发布|发帖|Reply|Post)$/.test((b.innerText||'').trim()));
+  const [button]=buttons;
+  const ready=text===content&&buttons.length===1&&!button.disabled&&button.getAttribute('aria-disabled')!=='true';
   if(action==='diagnose')return text.trim()?no('existing_draft'):{ready:true,reason:'focus_not_confirmed'};
   if(action==='focus'){if(text.trim())return null;editor.focus();return document.activeElement===editor;}
   if(action==='submit'){if(!ready)return null;if(submitBy&&Date.now()>Date.parse(submitBy))return 'expired';button.click();return true;}

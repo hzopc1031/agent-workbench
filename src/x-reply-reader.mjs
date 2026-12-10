@@ -16,12 +16,12 @@ function permittedReplies() {
   if (!document.querySelector('[data-testid="tweetText"]')) {
     for (const card of column?.querySelectorAll('article') ?? []) {
       if (!visible(card)) continue;
-      const link = [...card.querySelectorAll('a[href*="/status/"]')].map(node => node.href)
-        .find(href => /^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/status\/[1-9]\d{9,19}$/.test(href));
-      if (!link) continue;
-      const reply = [...card.querySelectorAll('button[aria-label]')].find(node => /回复/.test(node.getAttribute('aria-label') || ''));
+      const post = modernArticle(card);
+      if (!post) continue;
+      const reply = [...card.querySelectorAll('button[aria-label]')].find(node => node.closest('article')===card && visible(node) &&
+        modernReplyLabel(node.getAttribute('aria-label')));
       if (!reply || reply.disabled || reply.getAttribute('aria-disabled') === 'true') continue;
-      links.push([link.toLowerCase(), true]);
+      links.push([post.url.toLowerCase(), true]);
     }
     return links;
   }
@@ -88,7 +88,7 @@ export async function collectXReplyCandidates({ accountKey, queries, cutoff, exc
         const permitted = new Map(await page.evaluate(permittedReplies));
         for (const card of cards) {
           const date = Date.parse(card.created_at);
-          if (card.kind !== 'original' || !card.url || !permitted.has(card.url.toLowerCase()) ||
+          if (!['original','quote'].includes(card.kind) || !card.url || !permitted.has(card.url.toLowerCase()) ||
             card.permalinkAuthor?.toLowerCase() === route.handle.toLowerCase() || excluded.has(card.id) || date < minimum || date > cutoff ||
             !Number.isFinite(date) || !card.text?.trim() || card.text.length > 4000) continue;
           const candidate = { id:card.id, url:card.url, author:card.permalinkAuthor, at:card.created_at, text:card.text, language:card.language };

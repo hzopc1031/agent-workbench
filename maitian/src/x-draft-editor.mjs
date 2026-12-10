@@ -9,13 +9,14 @@ import {confirmXPublication,xSubmissionSignal,xPublishedCards,expandXPost} from 
 import {visiblePostTokens} from './x-publication-text.mjs';
 import {renderedXEditorText,renderedXText,xPageExpression} from './x-rendered-text.mjs';
 import {closeOwnedXTarget,watchXBeforeUnload} from './x-owned-target.mjs';
+import {xDraftList,xDraftsUrl} from './x-draft-list.mjs';
 
 const port = 9336;
 const compose = 'https://x.com/compose/post';
 // 新版前端的编辑框是 textarea，旧版是 contentEditable 的 div，两者都认。
-const editorSelector = '[data-testid="tweetTextarea_0"], [role="dialog"] textarea';
+export const editorSelector = '[data-testid="tweetTextarea_0"], textarea[aria-multiline="true"]';
 const humanDelay = () => delay(1000 + Math.floor(Math.random() * 4000));
-const fileSelector = 'input[type="file"][data-testid="fileInput"], input[type="file"]';
+export const fileSelector = 'input[type="file"][data-testid="fileInput"], input[type="file"][accept*="image/"]';
 
 export function isDedicatedXProfile(value, browserPort=9336) {
   if(matchesSharedXRoute(value,browserPort))return true;
@@ -176,7 +177,10 @@ export async function connectDedicatedBrowser(expectedProfile,browserPort=9336) 
 
 // 序列化到新建编辑页，用可见控件定位正文和附件。
 export function editorView(editorSelector, fileSelector, action, expectedText, expectedImages) {
-  if (location.href !== 'https://x.com/compose/post') return null;
+  const draftId = action === 'reopened' && location.origin === 'https://x.com' && location.pathname === '/compose/post' &&
+    !location.hash && /^\?draft_tweet_id=([A-Za-z0-9_-]{1,128})$/.exec(location.search)?.[1];
+  const reopened = Boolean(draftId);
+  if (location.href !== 'https://x.com/compose/post' && !reopened) return null;
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
   const editors = [...document.querySelectorAll(editorSelector)].filter(el => (el.isContentEditable || el.tagName === 'TEXTAREA') && visible(el));
   // The home inline editor can also be rendered behind the compose dialog.
@@ -184,14 +188,17 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
     .filter(({ composer }) => composer && visible(composer));
   if (dialogEditors.length !== 1) return null;
   const { editor, composer } = dialogEditors[0];
-  if (editors.some(other => other !== editor && other.innerText.trim())) return null;
+  if (editors.some(other => other !== editor && (other.value ?? other.innerText).trim())) return null;
   const inputs = composer?.querySelectorAll(fileSelector);
   if (inputs?.length !== 1) return null;
-  const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label], [data-testid="attachments"] [role="button"][aria-label]')]
-    .filter(el=>visible(el)&&(el.getAttribute('data-testid')==='removeMedia'||/^(?:Remove media|移除媒体)$/i.test(el.getAttribute('aria-label')||'')));
-  const images = [...composer.querySelectorAll('[data-testid="attachments"] img')].filter(visible);
+  const modern = editor.tagName === 'TEXTAREA';
+  const removers = [...composer.querySelectorAll(modern ? 'button[aria-label]' : '[data-testid="removeMedia"], [data-testid="attachments"] [aria-label]')]
+    .filter(el=>visible(el)&&(el.getAttribute('data-testid')==='removeMedia'||/^(?:Remove |移除(?:\s|媒体$))/i.test(el.getAttribute('aria-label')||'')));
+  const images = modern
+    ? [...new Set(removers.flatMap(button => [...(button.closest('.isolate.overflow-hidden')?.querySelectorAll('img') ?? [])]))].filter(visible)
+    : [...composer.querySelectorAll('[data-testid="attachments"] img')].filter(visible);
   // 新版前端的进度条其实是字数计数器，只能看 aria-busy。
-  const busy = editor.tagName === 'TEXTAREA'
+  const busy = modern
     ? [...composer.querySelectorAll('[aria-busy="true"]')].some(visible)
     : [...composer.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(el => {
     if (!visible(el)) return false;
@@ -206,8 +213,8 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
       el.querySelector('[data-testid="progressBar-bar"]')?.getBoundingClientRect().width===0;
     return el.getAttribute('aria-busy') === 'true' || !textCounter&&!idleNavigationBar;
   });
-  const errors = [...composer.querySelectorAll('[role="alert"]')].some(visible);
-  const actual = (editor.tagName === 'TEXTAREA' ? editor.value : renderedXEditorText(editor)).replace(/\r\n?/g, '\n');
+  const errors = [...composer.querySelectorAll('[role="alert"], button[aria-label^="重试 "], button[aria-label^="Retry "]')].some(visible);
+  const actual = (modern ? editor.value : renderedXEditorText(editor)).replace(/\r\n?/g, '\n');
   const empty = !actual.trim() && !removers.length && !images.length && !inputs[0].files.length && !busy && !errors;
   if (action === 'focus') {
     if (!empty) return false;
@@ -219,23 +226,38 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
   const r = composer.getBoundingClientRect();
   const ready = actual === expectedText && removers.length === expectedImages && images.length === expectedImages &&
     images.every(image => image.complete && image.naturalWidth > 0) && !busy && !errors;
-  return { empty, ready, textMatches:actual===expectedText, removeCount:removers.length, busy,errors,imageCount: images.length, clip: {
+  return { empty, ready, textMatches:actual===expectedText, removeCount:removers.length, busy,errors,imageCount: images.length,
+    ...(reopened ? { draftId, draftUrl:location.href } : {}), clip: {
     x: Math.max(0, r.x) + scrollX, y: Math.max(0, r.y) + scrollY,
     width: Math.min(innerWidth, r.right) - Math.max(0, r.x),
     height: Math.min(innerHeight, r.bottom) - Math.max(0, r.y), scale: 1,
   } };
 }
 
+export function clickXPublish(editorSelector) {
+  if (location.href !== 'https://x.com/compose/post') return false;
+  const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+  const editors = [...document.querySelectorAll(editorSelector)].filter(editor => visible(editor) && editor.closest('[role="dialog"]'));
+  if (editors.length !== 1) return false;
+  const composer = editors[0].closest('[role="dialog"]');
+  const buttons = [...composer.querySelectorAll('button, [role="button"]')].filter(button =>
+    visible(button) && (button.matches('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]') ||
+      /^(发帖|Post)$/i.test(button.innerText.trim())));
+  if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
+  buttons[0].click();
+  return true;
+}
+
 function existingXEditor(url) {
   try {
     const u = new URL(url);
-    return /(^|\.)(x|twitter)\.com$/i.test(u.hostname) && /^\/compose(?:\/|$)/.test(u.pathname);
+    return /(^|\.)(x|twitter)\.com$/i.test(u.hostname) && /^\/compose\/post\/?$/.test(u.pathname);
   } catch { return false; }
 }
 
 // 残留编辑页里有没有人写过的字。读不到就当有内容，宁可不关；读的结果记进证据，下次能看出是哪一步。
 async function readEditorState(send, targetId, delay) {
-  const out = { targetId, sessionId: null, text: null, error: null };
+  const out = { targetId, sessionId: null, occupied: null, error: null };
   try {
     const attached = await send('Target.attachToTarget', { targetId, flatten: true });
     out.sessionId = attached?.sessionId ?? null;
@@ -243,11 +265,18 @@ async function readEditorState(send, targetId, delay) {
     await send('Runtime.enable', {}, out.sessionId).catch(() => {});
     for (let i = 0; i < 6; i++) {
       const result = await send('Runtime.evaluate', {
-        expression: `(() => { const ed = document.querySelector('[data-testid="tweetTextarea_0"]'); return ed ? (ed.innerText || ed.textContent || '').trim() : ''; })()`,
+        expression: xPageExpression((selector) => {
+          if (location.href !== 'https://x.com/compose/post') return null;
+          const editors = [...document.querySelectorAll(selector)].filter(el => el.closest('[role="dialog"]') && el.getClientRects().length);
+          if (editors.length !== 1) return null;
+          const [editor] = editors;
+          if (editor.closest('[role="dialog"]').querySelector('[data-testid="removeMedia"],button[aria-label^="移除 "],button[aria-label^="Remove "]')) return null;
+          return Boolean((editor.value ?? editor.innerText).trim());
+        }, [editorSelector]),
         returnByValue: true,
       }, out.sessionId);
-      if (!result?.exceptionDetails) { out.text = String(result?.result?.value ?? ''); return out; }
-      out.error = result.exceptionDetails.text ?? '页面脚本异常';
+      if (typeof result?.result?.value === 'boolean') { out.occupied = result.result.value; return out; }
+      out.error = result?.exceptionDetails?.text ?? '未确认编辑框状态';
       if (delay) await delay(300);
     }
     return out;
@@ -258,8 +287,8 @@ async function readEditorState(send, targetId, delay) {
 
 // Read the saved draft in a separate window. A stale or unresponsive composer
 // after Save must not be navigated, cleared or submitted a second time.
-export async function verifySavedXDraft(browser,{account,text,imageCount,folder,onCleanup=()=>{}}){
-  const {targetId}=await browser.send('Target.createTarget',{url:'about:blank',newWindow:true});
+export async function verifySavedXDraft(browser,{account,text,imageCount=0,folder,retainedOnly=false,onCleanup=()=>{}}){
+  const {targetId}=await browser.send('Target.createTarget',{url:'about:blank',background:false});
   if(!targetId)throw Error('没有取得草稿核验窗口');
   let receipt,sessionId;
   try{
@@ -287,7 +316,7 @@ export async function verifySavedXDraft(browser,{account,text,imageCount,folder,
     const identity=async url=>{
       const value=await read(visibleXIdentity);
       if(value.login||value.handle&&value.handle.replace(/^@/,'').toLowerCase()!==account.toLowerCase())throw Error('草稿核验账号不符或未登录');
-      return !!value.handle&&value.url===url;
+      return !!value.handle&&(!url||value.url===url);
     };
     const click=async({x,y})=>{
       await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',buttons:1,clickCount:1});
@@ -296,45 +325,37 @@ export async function verifySavedXDraft(browser,{account,text,imageCount,folder,
     await send('Page.enable');
     await goto('https://x.com/home');
     await waitFor(()=>identity('https://x.com/home'),'未确认草稿核验窗口的当前账号');
-    await goto(compose);
-    // 直接打开草稿箱：新版从编辑框点「草稿」的路由不稳，草稿箱地址是固定的。
-    // 必须把窗口提到前面，后台标签里 X 不渲染草稿列表。
     await send('Page.bringToFront');
-    await goto('https://x.com/compose/post/unsent/drafts');
-    await send('Page.bringToFront');
-    await delay(3000);
-    const draft=await waitFor(()=>read(expected=>{
-      if(location.href!=='https://x.com/compose/post/unsent/drafts')return null;
-      const visible=el=>el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
-      const textOf=el=>el.tagName==='TEXTAREA'?el.value:String(renderedXText(el)||'').trim();
-      const rows=[...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"]')].filter(visible);
-      const matches=rows.filter(el=>{
-        const preview=textOf(el);
-        if(preview===expected.trim())return true;
-        const prefix=preview.match(/^([\s\S]{64,}?)(?:…|\.{3})$/u)?.[1]?.trimEnd();
-        return prefix&&expected.trim().startsWith(prefix);
-      });
-      // 新版草稿列表不是按钮：取最里层含正文开头的那块，点它或它里面的编辑按钮。
-      const flat=s=>String(s||'').replace(/\s+/g,' ').trim();
-      const needle=flat(expected).slice(0,20);
-      const blocks=[...document.querySelectorAll('[role="dialog"] *')].filter(el=>visible(el)&&flat(textOf(el)).includes(needle)
-        &&![...el.children].some(child=>flat(textOf(child)).includes(needle)));
-      const target=matches[0]||blocks[0];
-      if((matches.length?matches:blocks).length!==1)return null;
-      const clickable=target.closest('button,[role="button"]')||target.querySelector('button,[role="button"]')||target;
-      const rect=clickable.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
-      return clickable.contains(document.elementFromPoint(x,y))?{x,y}:null;
-    },[text]), '草稿列表未读到唯一匹配的全文或长文预览');
-    await click(draft);
-    const proof=await waitFor(async()=>{
-      if(!await identity(compose))return null;
-      const view=await read(editorView,[editorSelector,fileSelector,null,text,imageCount]);
-      return view?.ready?{textMatches:view.textMatches,imageCount:view.imageCount}:null;
-    },'重开草稿后未核实完整正文和附件');
-    const shot=await send('Page.captureScreenshot',{format:'png'});
-    const screenshot=path.join(folder,'x-draft-after.png');
-    fs.writeFileSync(screenshot,Buffer.from(shot.data,'base64'));
-    receipt={...proof,screenshot,checkedAt:new Date().toISOString()};
+    await goto(xDraftsUrl);
+    const draft=await waitFor(async()=>{
+      if(!await identity(xDraftsUrl))return null;
+      const matched=await read(xDraftList,[text,!retainedOnly]);
+      if(matched?.matches>1)throw Error('X 草稿箱有多条相同预览，无法唯一定位本篇');
+      return (retainedOnly?matched?.matches===1:matched?.point)&&matched;
+    },'草稿列表未读到唯一匹配的全文或长文预览');
+    if(retainedOnly){receipt={account,retained:true,checkedAt:new Date().toISOString()};return receipt;}
+    await click(draft.point);
+    let proof;
+    try{
+      proof=await waitFor(async()=>{
+        if(!await identity())return null;
+        const view=await read(editorView,[editorSelector,fileSelector,'reopened',text,imageCount]);
+        return view?.ready?{textMatches:view.textMatches,imageCount:view.imageCount,
+          ...(view.draftId?{draftId:view.draftId,draftUrl:view.draftUrl}:{})}:null;
+      },'重开草稿后未核实完整正文和附件');
+    }catch(error){
+      const state=await read((text,selector)=>({path:location.pathname,query:[...new URLSearchParams(location.search).keys()],
+        inputs:document.querySelectorAll('[role="dialog"] '+selector.split(', ').join(', [role="dialog"] ')).length,
+        dialogs:document.querySelectorAll('[role="dialog"]').length,alerts:document.querySelectorAll('[role="dialog"] [role="alert"]').length,
+        editors:[...document.querySelectorAll('[role="dialog"] textarea')].map(el=>({length:el.value.length,textMatches:el.value===text,label:el.getAttribute('aria-label')}))}),[text,fileSelector]);
+      throw Error(error.message+'（'+JSON.stringify(state)+'）',{cause:error});
+    }
+    receipt={...proof,account,previewLength:draft.previewLength,checkedAt:new Date().toISOString()};
+    if(folder){
+      const shot=await send('Page.captureScreenshot',{format:'png'});
+      receipt.screenshot=path.join(folder,'x-draft-after.png');
+      fs.writeFileSync(receipt.screenshot,Buffer.from(shot.data,'base64'));
+    }
     return receipt;
   }finally{
     try{
@@ -358,10 +379,9 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
   const record = () => fs.writeFileSync(path.join(folder, 'x-editor.json'), JSON.stringify(evidence, null, 2));
   record();
   let browser,editorTarget,editorSession,receipt,failure;
-  let closedEmpty = new Set();
   let handedOff=false;
   try {
-    browser = await connect(profile);
+    browser = await connect(profile,browserPort);
     const send = (...args) => browser.send(...args);
     const processes = await send('SystemInfo.getProcessInfo');
     if (!processes.processInfo.some(p => p.type === 'browser' && p.id === browser.pid)) {
@@ -373,11 +393,9 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     evidence.existingTabs = oldTabs.length;
     const occupied = oldTabs.filter(target => existingXEditor(target.url));
     if (occupied.length) {
-      // 2026-12-09：失败的填写和被杀掉的回复进程会留下没人用的编辑页，下一次填写就被挡住（当天 4 次）。
-      // 空编辑页没有内容可保，直接关掉再填；有字或读不到的照旧停下，等人核对。
       const checks = [];
       for (const target of occupied) checks.push(await readEditorState(send, target.targetId, ms=>new Promise(r=>setTimeout(r,ms))));
-      const kept = checks.filter(check => check.text === null || check.text !== '').map(check => check.targetId);
+      const kept = checks.filter(check => check.occupied !== false).map(check => check.targetId);
       evidence.editorChecks = checks;
       if (kept.length) {
         evidence.code='X_EDITOR_OCCUPIED';
@@ -385,9 +403,6 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         evidence.occupiedTargets=kept;
         throw Object.assign(Error('专用 Chrome 已有 X 编辑页，本次未填写、未发送；请先核对该页'),{code:evidence.code});
       }
-      for (const target of occupied) await send('Target.closeTarget', { targetId: target.targetId });
-      evidence.closedEmptyEditors = occupied.map(target => target.targetId);
-      closedEmpty = new Set(evidence.closedEmptyEditors);
       record();
     }
     const text = job.content.replace(/\r\n?/g, '\n');
@@ -455,11 +470,6 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       return state?.ready && state;
     }, '未读回完整 X 正文及已载入的全部图片，请本人核对新标签');
     if (!await identity()) throw new Error('读回时 X 身份已变化');
-    const currentTabs = await tabs();
-    // 本次主动关掉的空编辑页不算“旧标签消失”。
-    if (oldTabs.some(target => !closedEmpty.has(target.targetId) && !currentTabs.some(current => current.targetId === target.targetId))) {
-      throw new Error('旧标签集合已变化，请本人核对');
-    }
     evidence.after = await shot('x-editor-after', after.clip);
     evidence.stage = 'editor-filled';
     evidence.imageCount = after.imageCount;
@@ -467,20 +477,14 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     record();
     if (publish) {
       await waitHuman();
-      if (!await identity()) throw new Error('发布前 X 身份已变化');
+      if (!await identity() || !(await view())?.ready) throw new Error('发布前 X 账户、正文或附件未核实');
       const beforeIds=(await evaluate(xPublishedCards)).map(c=>c.id);
       evidence.stage = 'submitting';
       evidence.submissionIntentAt=new Date().toISOString();
       evidence.mayHaveSent=true;
       evidence.submitted=null;
       record();
-      const clicked = await evaluate(() => {
-        const visible = el => el.getClientRects().length > 0;
-        const button = [...document.querySelectorAll('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]')].filter(visible)[0];
-        if (!button) return false;
-        button.click();
-        return true;
-      });
+      const clicked = await evaluate(clickXPublish,[editorSelector]);
       if (!clicked) {Object.assign(evidence,{mayHaveSent:false,submitted:false});record();throw new Error('没有找到 X 发布按钮，结果未确认；请本人核对页面');}
       evidence.stage='verifying';record();
       try{
@@ -523,10 +527,10 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       record();
       // 关闭编辑框 → 确认弹窗「保存 / Save」。
       const closed = await evaluate(() => {
-        const visible = el => el.getClientRects().length > 0;
-        const close = [...document.querySelectorAll('[data-testid="app-bar-close"], [role="dialog"] button[aria-label*="关闭"], [role="dialog"] button[aria-label*="Close"]')].filter(visible)[0];
-        if (!close) return false;
-        close.click();
+        const buttons = [...document.querySelectorAll('[role="dialog"] [data-testid="app-bar-close"], [role="dialog"] button[aria-label="关闭"], [role="dialog"] button[aria-label="Close"]')]
+          .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+        if (buttons.length !== 1) return false;
+        buttons[0].click();
         return true;
       });
       if (!closed) {
@@ -534,20 +538,29 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
         record();
         throw new Error('没有找到 X 编辑框关闭按钮，结果未确认；请到草稿箱核对');
       }
-      await delay(1200);
+      const confirmDraft = click => evaluate(click => {
+        const buttons = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"], [role="alertdialog"] button, [role="alertdialog"] [role="button"]')]
+          .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible' &&
+            !el.disabled && el.getAttribute('aria-disabled') !== 'true' &&
+            /^(?:save(?: draft)?|保存(?:为?草稿)?)$/i.test(el.innerText.trim()));
+        if (!click && buttons.length === 0 && [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(dialog =>
+          dialog.getClientRects().length && /^(?:丢弃帖子[?？]|Discard post[?？])/i.test(dialog.innerText.trim()) &&
+          [...dialog.querySelectorAll('button')].some(button => /^(放弃|Discard)$/i.test(button.innerText.trim())))) return 'discard-only';
+        if (buttons.length !== 1) return false;
+        if (click) buttons[0].click();
+        return true;
+      },[click]);
+      const confirmation = await waitFor(() => confirmDraft(false), '等待 X 保存草稿确认超时').catch(async error => {
+        const result=await command('Page.captureScreenshot',{format:'png'});
+        evidence.saveDialogScreenshot=path.join(folder,'x-draft-confirmation.png');
+        fs.writeFileSync(evidence.saveDialogScreenshot,Buffer.from(result.data,'base64'));
+        throw error;
+      });
+      if (confirmation === 'discard-only') throw Object.assign(Error('当前 X 编辑器只提供「放弃」，没有保存草稿选项'), { code:'X_DRAFT_SAVE_UNAVAILABLE' });
       evidence.draftSaveIntentAt=new Date().toISOString();
       record();
       let saved;
-      try{saved=await evaluate(() => {
-        const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
-        const confirm = document.querySelector('[data-testid="confirmationSheetConfirm"]');
-        if (confirm && visible(confirm)) { confirm.click(); return true; }
-        const buttons = [...document.querySelectorAll('[role="dialog"] [role="button"], [role="dialog"] button')].filter(visible);
-        const target = buttons.find(el => /^(save|保存)$/i.test((el.innerText || '').trim()));
-        if (!target) return false;
-        target.click();
-        return true;
-      });}catch(error){evidence.draftSaveClickError=error.message;}
+      try{saved=await confirmDraft(true);}catch(error){evidence.draftSaveClickError=error.message;}
       if (saved===false) {
         evidence.draftSaved = false;
         record();
@@ -556,15 +569,15 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       evidence.stage='verify-saved-draft';
       evidence.draftSaveClickConfirmed=saved===true;
       record();
-      // 草稿箱要过几秒才把刚存进去的那条列出来。
-      await delay(8000);
+      await waitFor(async()=>!await view(),'点击保存后 X 编辑器尚未关闭，草稿结果待核验');
       const proof=await verifySavedXDraft(browser,{account,text,imageCount:after.imageCount,folder,onCleanup:result=>Object.assign(evidence,result)});
       evidence.stage = 'draft-saved';
       evidence.draftSaved=true;
       evidence.draftCheckedBy='reopened-draft';
       evidence.draftProof=proof;
       record();
-      receipt={ submitted: false, editorFilled: true, draftSaved: true, imageCount: after.imageCount, screenshot: proof.screenshot };
+      receipt={ submitted: false, editorFilled: true, draftSaved: true, imageCount: after.imageCount, screenshot: proof.screenshot,
+        ...(proof.draftId?{draftId:proof.draftId,draftUrl:proof.draftUrl}:{}) };
       return receipt;
     }
     handedOff=true;

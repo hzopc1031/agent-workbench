@@ -2,6 +2,30 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {confirmXPublication,publicationMatches,xStatusUrl} from '../src/x-publication-proof.mjs';
 import {fillXEditor} from '../src/x-draft-editor.mjs';
+import {xDraftList} from '../src/x-draft-list.mjs';
+import {xPageExpression} from '../src/x-rendered-text.mjs';
+import vm from 'node:vm';
+
+{
+ const createRow=innerText=>{
+  const body={innerText,getClientRects:()=>[{}],querySelectorAll:()=>[]};
+  const button={getClientRects:()=>[{}],scrollIntoView(){},getBoundingClientRect:()=>({x:10,y:20,width:100,height:50}),contains:n=>n===button};
+  const row={matches:s=>s==='li',getClientRects:()=>[{}],querySelector:s=>s.startsWith(':scope')?button:body};
+  return {row,button};
+ };
+ const text='Exact draft body\n\nWith a second paragraph.';
+ const first=createRow(text), similar=createRow('Exact draft body\n\nWith another paragraph.');
+ let rows=[first.row,similar.row];
+ const dialog={getClientRects:()=>[{}],querySelector:s=>s.startsWith('a[')?{}:null,querySelectorAll:()=>rows,innerText:''};
+ const globals={location:new URL('https://x.com/compose/post/unsent/drafts'),getComputedStyle:()=>({visibility:'visible'}),
+  document:{querySelectorAll:()=>[dialog],elementFromPoint:()=>first.button}};
+ const read=(...args)=>JSON.parse(JSON.stringify(vm.runInNewContext(xPageExpression(xDraftList,args),globals)));
+ assert.deepEqual(read(text,true),{matches:1,rows:2,previewLength:text.length,point:{x:60,y:45}});
+ assert.deepEqual(read('Exact draft body',true),{matches:0,rows:2});
+ rows.push(createRow(text).row);
+ assert.deepEqual(read(text,true),{matches:2,rows:3});
+ assert.equal(read().rows.length,3);
+}
 import {watchXBeforeUnload} from '../src/x-owned-target.mjs';
 import {DatabaseSync} from 'node:sqlite';import {createPrepService} from '../src/publish-prep.mjs';
 import {writePreparationLink} from '../src/l1-inspect.mjs';
@@ -106,13 +130,13 @@ function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
   if(method==='Runtime.evaluate'){
    const e=p.expression;let value;
    if(e.includes('function visibleXIdentity('))value={handle:'Example',url:session==='reader-session'?readerUrl:'https://x.com/compose/post'};
-   else if(e.includes('function editorView('))value=e.includes('"focus"')?true:{empty:!typed,ready:typed,textMatches:typed,imageCount:0,clip:{x:0,y:0,width:300,height:300}};
+   else if(e.includes('function editorView('))value=draft&&clicks&&session==='editor-session'?null:e.includes('"focus"')?true:{empty:!typed,ready:typed,textMatches:typed,imageCount:0,clip:{x:0,y:0,width:300,height:300}};
    else if(e.includes('function xPublishedCards('))value=session==='editor-session'||deleted?[]:[{...card,createdAt:new Date().toISOString()}];
    else if(e.includes('function xSubmissionSignal('))value={url:'https://x.com/home',success:true,message:'Your post was sent. You have 1 hour to make any edits.',links:[]};
-   else if(draft&&session==='reader-session')value={x:30,y:40};
+   else if(draft&&session==='reader-session')value={matches:1,point:{x:30,y:40},previewLength:expected.text.length};
    else if(draft&&e.includes('app-bar-close'))value=true;
-   else if(draft&&e.includes('confirmationSheetConfirm')){clicks++;value=true;}
-   else if(e.includes('button.click()')){clicks++;value=true;const evidence=JSON.parse(fs.readFileSync(path.join(root,deleted?'deleted':'success','x-editor.json')));assert.equal(evidence.mayHaveSent,true);assert.ok(evidence.submissionIntentAt);}
+   else if(draft&&e.includes('discard-only')){if(e.includes('...[true]'))clicks++;value=true;}
+   else if(e.includes('function clickXPublish(')){clicks++;value=true;const evidence=JSON.parse(fs.readFileSync(path.join(root,deleted?'deleted':'success','x-editor.json')));assert.equal(evidence.mayHaveSent,true);assert.ok(evidence.submissionIntentAt);}
    else assert.fail('unexpected browser evaluation');return {result:{value}};
   }
   assert.fail('Unexpected operation '+method);

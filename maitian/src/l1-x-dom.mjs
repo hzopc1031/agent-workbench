@@ -1,11 +1,11 @@
 import {inDayWindow} from './l1-collection-window.mjs';
-import {renderedXText} from './x-rendered-text.mjs';
+import {renderedXText,modernArticle} from './x-rendered-text.mjs';
 // 序列化到 Runtime.evaluate 的函数只读取已渲染 DOM；不读取 storage/框架状态或调用 X 接口。
 export function visibleXIdentity() {
   const visible = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
   // 只认当前账号切换器，不把正在浏览的主页作者当作登录账号。
   // 旧版是 SideNav_AccountSwitcher_Button；新版没有 testid，只有 aria-label「账号菜单」。
-  const controls = [...document.querySelectorAll('[data-testid="SideNav_AccountSwitcher_Button"], button[aria-label="账号菜单"]')].filter(visible);
+  const controls = [...document.querySelectorAll('[data-testid="SideNav_AccountSwitcher_Button"], button[aria-label="账号菜单"], button[aria-label="Account menu"]')].filter(visible);
   const signals = controls.flatMap(el => {
     const tagged = (el.innerText || '').match(/@[A-Za-z0-9_]+/g) || [];
     const names = [...el.querySelectorAll('[data-testid="UserScreenName"]')].filter(visible)
@@ -39,46 +39,15 @@ export function visibleXFollowers(account) {
 export function visibleXPosts() {
   const visible = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
   const result = [];
-  // 2026-12 起 X 给部分账号发了新版前端：没有 data-testid，正文没有标记，时间只有「8秒」「3小时」这种相对文本。
-  // 这里按结构读：作者链接、status 链接、头三行（名字/@账号/时间）、其余当正文。
-  if (!document.querySelector('[data-testid="tweetText"]')) {
-    const relative = text => {
-      const m = /^(\d+)\s*(秒|分钟|小时|天|周|个月|月)/.exec(text);
-      if (m) {
-        const unit = { 秒: 1e3, 分钟: 60e3, 小时: 3600e3, 天: 86400e3, 周: 7 * 86400e3, 个月: 30 * 86400e3, 月: 30 * 86400e3 }[m[2]];
-        return new Date(Date.now() - Number(m[1]) * unit).toISOString();
-      }
-      const md = /^(\d{1,2})月(\d{1,2})日/.exec(text);
-      if (md) {
-        const now = new Date();
-        let at = new Date(now.getFullYear(), Number(md[1]) - 1, Number(md[2]));
-        if (at > now) at = new Date(now.getFullYear() - 1, Number(md[1]) - 1, Number(md[2]));
-        return at.toISOString();
-      }
-      return null;
-    };
-    for (const article of document.querySelectorAll('article')) {
-      if (!visible(article)) continue;
-      const link = [...article.querySelectorAll('a[href*="/status/"]')]
-        .map(node => new URL(node.href, location.href)).find(u => /^\/[A-Za-z0-9_]+\/status\/\d+$/.test(u.pathname));
-      if (!link) continue;
-      const author = [...article.querySelectorAll('a[href]')].map(node => new URL(node.href, location.href).pathname)
-        .map(path => path.match(/^\/([A-Za-z0-9_]+)$/)?.[1]).find(Boolean) || null;
-      const lines = (article.innerText || '').split('\n').map(line => line.trim()).filter(Boolean);
-      const head = lines.slice(0, 3);
-      const rest = lines.slice(3).filter(line => !/^\d+(?:[.,]\d+)?[万KM]?$/.test(line) && !/^(置顶|已置顶|Pinned)$/i.test(line));
-      const repost = /转帖了|已转帖|转推了|reposted|retweeted/i.test(head.join(' '));
-      const reply = /^回复\s*@/.test(rest[0] || '');
-      const body = rest.filter(line => !/^回复\s*@/.test(line));
-      const [, author2, , id] = link.pathname.split('/');
-      result.push({ id, author, permalinkAuthor: author2, url: `https://x.com/${author2}/status/${id}`,
-        created_at: relative(head[2] || ''), text: body.join('\n'), language: null,
-        pinned: false, kind: repost ? 'repost' : reply ? 'reply' : 'original' });
-    }
-    return result;
-  }
   for (const article of document.querySelectorAll('article')) {
     if (!visible(article)) continue;
+    const modern = modernArticle(article);
+    if (modern) {
+      result.push({ id:modern.id, author:modern.author, permalinkAuthor:modern.handle, url:modern.url,
+        created_at:modern.createdAt, text:modern.content, language:modern.body.getAttribute('lang') || null,
+        pinned:modern.pinned, kind:modern.repost?'repost':modern.reply?'reply':'original' });
+      continue;
+    }
     const owned = el => el.closest('article') === article && !el.closest('[data-testid="quoteTweet"],div[role="link"]');
     const header = [...article.querySelectorAll('[data-testid="User-Name"]')].find(el => visible(el) && owned(el));
     const authorLinks = header ? [...header.querySelectorAll('a[href]')].filter(visible) : [];

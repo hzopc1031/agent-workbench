@@ -1,5 +1,5 @@
 // Rendered public proof only. This module has no submit, typing or platform API.
-import {renderedXText} from './x-rendered-text.mjs';
+import {renderedXText,modernArticle} from './x-rendered-text.mjs';
 import {canonicalPostText} from './x-publication-text.mjs';
 export function xStatusUrl(value,account){
  try{const u=new URL(value,'https://x.com');if(u.origin!=='https://x.com'||u.username||u.password)return null;
@@ -20,7 +20,16 @@ export function xPublishedCards(){
   if(!visible(article))continue;
   const own=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
   const time=[...article.querySelectorAll('time')].find(e=>visible(e)&&own(e)),link=time?.closest('a[href]');
-  if(!link)continue;const u=new URL(link.href,location.href),m=u.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?$/);
+  if(!link){
+   const post=modernArticle(article);
+   if(post){
+    const links=[...post.body.querySelectorAll('a[href]')].filter(visible).map(a=>({href:a.href,label:renderedXText(a)}));
+    cards.push({id:post.id,url:post.url,author:post.author,permalinkAuthor:post.handle,text:post.content,links,
+     truncated:!!post.showMore,imageCount:post.imageCount,createdAt:post.createdAt,minutePrecision:post.minutePrecision,repost:post.repost,reply:post.reply});
+   }
+   continue;
+  }
+  const u=new URL(link.href,location.href),m=u.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?$/);
   if(u.origin!=='https://x.com'||!m)continue;
   const header=[...article.querySelectorAll('[data-testid="User-Name"]')].find(e=>visible(e)&&own(e));
   const author=header?[...header.querySelectorAll('a[href]')].filter(visible).map(e=>new URL(e.href,location.href).pathname.match(/^\/([A-Za-z0-9_]{1,15})$/)?.[1]).find(Boolean):null;
@@ -42,7 +51,11 @@ export function expandXPost(postUrl){
  const matches=[];
  for(const article of document.querySelectorAll('article')){
   const own=e=>e.closest('article')===article&&!e.closest('[data-testid="quoteTweet"],div[role="link"]');
-  if(![...article.querySelectorAll('time')].some(e=>visible(e)&&own(e)&&isPost(e.closest('a[href]'))))continue;
+  if(![...article.querySelectorAll('time')].some(e=>visible(e)&&own(e)&&isPost(e.closest('a[href]')))){
+   const post=modernArticle(article);
+   if(post?.url.toLowerCase()===postUrl.toLowerCase()&&post.showMore?.tagName==='BUTTON'&&visible(post.showMore))matches.push(post.showMore);
+   continue;
+  }
   matches.push(...[...article.querySelectorAll('[data-testid="tweet-text-show-more-link"]')].filter(e=>{
    const link=e.closest('a[href]');
    return visible(e)&&own(e)&&(link?isPost(link):e.matches('button,[role="button"]'));
@@ -63,7 +76,7 @@ function publicationMismatches(c,expected,now,candidateOnly){
   [c.author?.toLowerCase()!==account||c.permalinkAuthor?.toLowerCase()!==account,'author'],
   [c.repost||c.reply,'reply_or_repost'],
   [c.imageCount!==expected.imageCount,'image_count'],
-  [!Number.isFinite(time)||time<start-10000||time>now+30000,'timestamp'],
+  [!Number.isFinite(time)||time+(c.minutePrecision?59999:0)<start-10000||time>now+30000,'timestamp'],
   [c.truncated&&!candidateOnly,'collapsed_text'],
   [body!==wanted&&!(candidateOnly&&body?.length>=64&&body.slice(0,64)===wanted?.slice(0,64)),'full_text']
  ].filter(([failed])=>failed).map(([,reason])=>reason);

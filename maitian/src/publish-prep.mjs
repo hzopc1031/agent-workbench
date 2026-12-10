@@ -298,7 +298,8 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
         } else if (kind === 'draft') {
           if (receipt.draftSaved !== true) throw new Error('未读到 X 草稿保存确认，结果未确认；请到草稿箱核对');
           r.state = 'draft_saved';
-          r.evidence = { submitted: false, savedAsDraft: true, imageCount: receipt.imageCount, screenshot: receipt.screenshot };
+          r.evidence = { submitted: false, savedAsDraft: true, imageCount: receipt.imageCount, screenshot: receipt.screenshot,
+            ...(receipt.draftId?{draftId:receipt.draftId,draftUrl:receipt.draftUrl}:{}) };
           r.note = '已存 X 草稿箱（未发布）；请到 X 草稿箱核对，不要重复填写';
         } else {
           r.state = 'awaiting_user';
@@ -319,6 +320,12 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
           r.code=error.code;
           r.evidence={stage:'verify-browser',submitted:false,mayHaveSent:false};
           r.note='已有 X 编辑页，本次在填写前停止，未发送或存草稿。';
+          Object.assign(operation,{code:r.code,stage:r.evidence.stage,mayHaveSent:false});
+        }else if(error.code==='X_DRAFT_SAVE_UNAVAILABLE'){
+          r.state='failed';
+          r.code=error.code;
+          r.evidence={stage:'save-draft',submitted:false,savedAsDraft:false};
+          r.note='X 编辑器没有提供保存草稿选项。';
           Object.assign(operation,{code:r.code,stage:r.evidence.stage,mayHaveSent:false});
         }else if(error.publicationEvidence){
           r.state='unknown';
