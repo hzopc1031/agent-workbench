@@ -235,7 +235,7 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
   } };
 }
 
-export function clickXPublish(editorSelector) {
+export function clickXPublish(editorSelector, click = true) {
   if (location.href !== 'https://x.com/compose/post') return false;
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
   const editors = [...document.querySelectorAll(editorSelector)].filter(editor => visible(editor) && editor.closest('[role="dialog"]'));
@@ -245,7 +245,7 @@ export function clickXPublish(editorSelector) {
     visible(button) && (button.matches('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]') ||
       /^(发帖|Post)$/i.test(button.innerText.trim())));
   if (buttons.length !== 1 || buttons[0].disabled || buttons[0].getAttribute('aria-disabled') === 'true') return false;
-  buttons[0].click();
+  if (click) buttons[0].click();
   return true;
 }
 
@@ -425,10 +425,10 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       record();
     }
     const text = job.content.replace(/\r\n?/g, '\n');
-    const mediaDraft = saveDraft && job.images.length > 0;
+    const mediaAction = job.images.length > 0 && (saveDraft || publish);
     evidence.stage = 'open-new-editor';
     record();
-    const { targetId } = await send('Target.createTarget', { url: mediaDraft ? xHome : compose, background: false,newWindow:true });
+    const { targetId } = await send('Target.createTarget', { url: mediaAction ? xHome : compose, background: false,newWindow:true });
     if (!targetId || oldTabs.some(target => target.targetId === targetId)) throw new Error('没有确认新建独立 X 标签');
     editorTarget=targetId;
     evidence.targetId=targetId;record();
@@ -444,11 +444,11 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       return byValue ? result.result.value : result.result.objectId;
     };
     const view = (action, byValue) => evaluate(editorView, [editorSelector, fileSelector, action, text, job.images.length], byValue);
-    const waitFor = async (check, message) => {
-      for (let i = 0; i < 40; i++) {
+    const waitFor = async (check, message, rounds = 40, interval = 250) => {
+      for (let i = 0; i < rounds; i++) {
         const value = await check();
         if (value) return value;
-        await delay(250);
+        await delay(interval);
       }
       throw new Error(message);
     };
@@ -459,7 +459,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       if (result.handle.replace(/^@/, '').toLowerCase() !== account.toLowerCase()) throw new Error('X 可见账号与预期不符');
       return true;
     };
-    if (mediaDraft) {
+    if (mediaAction) {
       await command('Page.bringToFront');
       await waitFor(() => identity(xHome), '未核实 X 首页登录账号');
       const navigation = await command('Page.navigate',{url:compose});
@@ -503,14 +503,17 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     record();
     if (publish) {
       await waitHuman();
-      if (!await identity() || !(await view())?.ready) throw new Error('发布前 X 账户、正文或附件未核实');
+      // Local media previews can finish before X enables its publish control.
+      await waitFor(async () => (await identity()) && (await view())?.ready &&
+        await evaluate(clickXPublish,[editorSelector,false]),
+      'X 未启用发帖按钮，原稿未提交', mediaAction ? 60 : 20, 500);
       const beforeIds=(await evaluate(xPublishedCards)).map(c=>c.id);
       evidence.stage = 'submitting';
       evidence.submissionIntentAt=new Date().toISOString();
       evidence.mayHaveSent=true;
       evidence.submitted=null;
       record();
-      const clicked = await evaluate(clickXPublish,[editorSelector]);
+      const clicked = await evaluate(clickXPublish,[editorSelector,true]);
       if (!clicked) {Object.assign(evidence,{mayHaveSent:false,submitted:false});record();throw new Error('未找到可用的 X 发布按钮，本次未提交');}
       evidence.stage='verifying';record();
       try{
@@ -551,7 +554,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
     if (saveDraft) {
       evidence.stage = 'save-draft';
       record();
-      if (mediaDraft && after.modern) {
+      if (mediaAction && after.modern) {
         // A decoded image preview can precede the draft save option.
         await delay(5000);
         if (!await identity() || !(await view())?.ready) throw Error('保存前 X 账号、正文或图片未核实');

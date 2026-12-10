@@ -118,8 +118,8 @@ assert.equal(await dialogs.accept(sendDialog,'ours'),true);assert.deepEqual(hand
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6WQAAAABJRU5ErkJggg==','base64');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'maitian-publish-proof-'));
 function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
-  const events=[];let created=0,typed=false,readerUrl='about:blank',clicks=0,editorClosed=false,readerClosed=false,broughtToFront=0;
-  return {events,get clicks(){return clicks;},get broughtToFront(){return broughtToFront;},pid:123,close(){events.push(['disconnect']);},async send(method,p={},session){
+  const events=[];let created=0,typed=false,readerUrl='about:blank',clicks=0,readinessChecks=0,editorClosed=false,readerClosed=false,broughtToFront=0;
+  return {events,get clicks(){return clicks;},get readinessChecks(){return readinessChecks;},get broughtToFront(){return broughtToFront;},pid:123,close(){events.push(['disconnect']);},async send(method,p={},session){
   events.push([method,p,session]);
   if(method==='SystemInfo.getProcessInfo')return {processInfo:[{type:'browser',id:123}]};
   if(method==='Target.getTargets')return {targetInfos:[
@@ -156,7 +156,20 @@ function fakeBrowser(deleted,{draft=false,failCleanup=false}={}){
    else if(draft&&session==='reader-session')value={matches:1,point:{x:30,y:40},previewLength:expected.text.length};
    else if(draft&&e.includes('function openXDraftSavePrompt('))value='close-button';
    else if(draft&&e.includes('discard-only')){if(e.includes('...[true]'))clicks++;value=true;}
-   else if(e.includes('function clickXPublish(')){clicks++;value=true;const evidence=JSON.parse(fs.readFileSync(path.join(root,deleted?'deleted':'success','x-editor.json')));assert.equal(evidence.mayHaveSent,true);assert.ok(evidence.submissionIntentAt);}
+   else if(e.includes('function clickXPublish(')){
+    const evidence=JSON.parse(fs.readFileSync(path.join(root,deleted?'deleted':'success','x-editor.json')));
+    if(e.endsWith(',false]);})()')){
+     assert.equal(evidence.submissionIntentAt,undefined);
+     value=++readinessChecks>2;
+    }else{
+     assert.ok(e.endsWith(',true]);})()'));
+     assert.ok(readinessChecks>2);
+     assert.equal(evidence.mayHaveSent,true);
+     assert.ok(evidence.submissionIntentAt);
+     clicks++;
+     value=true;
+    }
+   }
    else assert.fail('unexpected browser evaluation');return {result:{value}};
   }
   assert.fail('Unexpected operation '+method);
@@ -168,6 +181,7 @@ for(const deleted of [false,true]){
  if(deleted)await assert.rejects(action,e=>e.publicationEvidence?.submitted===true&&e.publicationEvidence?.publicVerified===false&&e.xCleanup?.editorClosed===true&&e.xCleanup?.readerClosed===true);
  else {const receipt=await action;assert.equal(receipt.url,card.url);assert.equal(receipt.publicVerified,true);assert.equal(receipt.editorClosed,true);assert.equal(receipt.readerClosed,true);assert.ok(browser.broughtToFront>=1,'核验页每次打开都要置到最前，X 才加载图片');}
  assert.equal(browser.clicks,1);
+ assert.equal(browser.readinessChecks,3);
  assert.deepEqual(browser.events.filter(([m])=>m==='Target.closeTarget').map(([,p])=>p.targetId),['reader','editor']);
  assert.ok(!browser.events.some(([m])=>m==='Browser.close'));
  const evidence=JSON.parse(fs.readFileSync(path.join(folder,'x-editor.json')));assert.equal(evidence.submitted,true);assert.equal(evidence.mayHaveSent,true);assert.ok(!evidence.publishToast);assert.equal(evidence.publicVerified,!deleted);
