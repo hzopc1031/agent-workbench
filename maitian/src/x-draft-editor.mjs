@@ -12,9 +12,10 @@ import {closeOwnedXTarget,watchXBeforeUnload} from './x-owned-target.mjs';
 
 const port = 9336;
 const compose = 'https://x.com/compose/post';
-const editorSelector = '[data-testid="tweetTextarea_0"]';
+// 新版前端的编辑框是 textarea，旧版是 contentEditable 的 div，两者都认。
+const editorSelector = '[data-testid="tweetTextarea_0"], [role="dialog"] textarea';
 const humanDelay = () => delay(1000 + Math.floor(Math.random() * 4000));
-const fileSelector = 'input[type="file"][data-testid="fileInput"]';
+const fileSelector = 'input[type="file"][data-testid="fileInput"], input[type="file"]';
 
 export function isDedicatedXProfile(value, browserPort=9336) {
   if(matchesSharedXRoute(value,browserPort))return true;
@@ -177,7 +178,7 @@ export async function connectDedicatedBrowser(expectedProfile,browserPort=9336) 
 export function editorView(editorSelector, fileSelector, action, expectedText, expectedImages) {
   if (location.href !== 'https://x.com/compose/post') return null;
   const visible = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
-  const editors = [...document.querySelectorAll(editorSelector)].filter(el => el.isContentEditable && visible(el));
+  const editors = [...document.querySelectorAll(editorSelector)].filter(el => (el.isContentEditable || el.tagName === 'TEXTAREA') && visible(el));
   // The home inline editor can also be rendered behind the compose dialog.
   const dialogEditors = editors.map(editor => ({ editor, composer: editor.closest('[role="dialog"]') }))
     .filter(({ composer }) => composer && visible(composer));
@@ -189,7 +190,10 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
   const removers = [...composer.querySelectorAll('[data-testid="removeMedia"], [data-testid="attachments"] button[aria-label], [data-testid="attachments"] [role="button"][aria-label]')]
     .filter(el=>visible(el)&&(el.getAttribute('data-testid')==='removeMedia'||/^(?:Remove media|移除媒体)$/i.test(el.getAttribute('aria-label')||'')));
   const images = [...composer.querySelectorAll('[data-testid="attachments"] img')].filter(visible);
-  const busy = [...composer.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(el => {
+  // 新版前端的进度条其实是字数计数器，只能看 aria-busy。
+  const busy = editor.tagName === 'TEXTAREA'
+    ? [...composer.querySelectorAll('[aria-busy="true"]')].some(visible)
+    : [...composer.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(el => {
     if (!visible(el)) return false;
     // X renders determinate counters in the composer footer before any upload starts.
     const footer = el.parentElement?.querySelector('[data-testid="tweetButton"]');
@@ -203,7 +207,7 @@ export function editorView(editorSelector, fileSelector, action, expectedText, e
     return el.getAttribute('aria-busy') === 'true' || !textCounter&&!idleNavigationBar;
   });
   const errors = [...composer.querySelectorAll('[role="alert"]')].some(visible);
-  const actual = renderedXEditorText(editor).replace(/\r\n?/g, '\n');
+  const actual = (editor.tagName === 'TEXTAREA' ? editor.value : renderedXEditorText(editor)).replace(/\r\n?/g, '\n');
   const empty = !actual.trim() && !removers.length && !images.length && !inputs[0].files.length && !busy && !errors;
   if (action === 'focus') {
     if (!empty) return false;
@@ -294,28 +298,38 @@ export async function verifySavedXDraft(browser,{account,text,imageCount,folder,
     await waitFor(()=>identity('https://x.com/home'),'未确认草稿核验窗口的当前账号');
     await goto(compose);
     const open=await waitFor(async()=>await identity(compose)&&read(()=>{
-      const trigger=document.querySelector('[role="dialog"] [data-testid="unsentButton"]');
+      // 新版前端的草稿入口是个写着「草稿」的按钮，编辑框是 textarea。
+      const trigger=document.querySelector('[role="dialog"] [data-testid="unsentButton"]')
+        ||[...document.querySelectorAll('[role="dialog"] button')].find(b=>/^(草稿|Drafts)$/.test((b.innerText||'').trim()));
       if(!trigger)return null;
       const box=trigger.closest('[role="dialog"]');
-      const editor=box.querySelector('[data-testid="tweetTextarea_0"]');
-      if(!editor||renderedXEditorText(editor).trim()||box.querySelector('[data-testid="attachments"] img'))return null;
+      const editor=box.querySelector('[data-testid="tweetTextarea_0"], [role="dialog"] textarea');
+      const text=editor?(editor.tagName==='TEXTAREA'?editor.value:renderedXEditorText(editor)):'';
+      if(!editor||text.trim()||box.querySelector('[data-testid="attachments"] img'))return null;
       const rect=trigger.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
       return trigger.contains(document.elementFromPoint(x,y))?{x,y}:null;
     }), '没有核实空白编辑器中的草稿箱入口');
     await click(open);
     const draft=await waitFor(()=>read(expected=>{
       if(location.href!=='https://x.com/compose/post/unsent/drafts')return null;
-      const rows=[...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"]')]
-        .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility==='visible');
+      const visible=el=>el.getClientRects().length&&getComputedStyle(el).visibility==='visible';
+      const textOf=el=>el.tagName==='TEXTAREA'?el.value:renderedXText(el).trim();
+      const rows=[...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"]')].filter(visible);
       const matches=rows.filter(el=>{
-        const preview=renderedXText(el).trim();
+        const preview=textOf(el);
         if(preview===expected.trim())return true;
         const prefix=preview.match(/^([\s\S]{64,}?)(?:…|\.{3})$/u)?.[1]?.trimEnd();
         return prefix&&expected.trim().startsWith(prefix);
       });
-      if(matches.length!==1)return null;
-      const candidate=matches[0],rect=candidate.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
-      return candidate.contains(document.elementFromPoint(x,y))?{x,y}:null;
+      // 新版草稿列表不是按钮：取最里层含正文开头的那块，点它或它里面的编辑按钮。
+      const needle=expected.trim().slice(0,60);
+      const blocks=[...document.querySelectorAll('[role="dialog"] *')].filter(el=>visible(el)&&textOf(el).includes(needle)
+        &&![...el.children].some(child=>textOf(child).includes(needle)));
+      const target=matches[0]||blocks[0];
+      if((matches.length?matches:blocks).length!==1)return null;
+      const clickable=target.closest('button,[role="button"]')||target.querySelector('button,[role="button"]')||target;
+      const rect=clickable.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+      return clickable.contains(document.elementFromPoint(x,y))?{x,y}:null;
     },[text]), '草稿列表未读到唯一匹配的全文或长文预览');
     await click(draft);
     const proof=await waitFor(async()=>{
@@ -516,7 +530,7 @@ export async function fillXEditor({ account, profile, port:browserPort=9336, job
       // 关闭编辑框 → 确认弹窗「保存 / Save」。
       const closed = await evaluate(() => {
         const visible = el => el.getClientRects().length > 0;
-        const close = [...document.querySelectorAll('[data-testid="app-bar-close"]')].filter(visible)[0];
+        const close = [...document.querySelectorAll('[data-testid="app-bar-close"], [role="dialog"] button[aria-label*="关闭"], [role="dialog"] button[aria-label*="Close"]')].filter(visible)[0];
         if (!close) return false;
         close.click();
         return true;
