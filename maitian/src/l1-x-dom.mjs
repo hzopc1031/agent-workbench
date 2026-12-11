@@ -80,12 +80,15 @@ export function visibleXMetricLabel(id, account) {
     // 目标必须是主帖时间链接，不能仅因引用卡片含目标 permalink 而选中别的 article。
     const owned = el => visible(el) && el.closest('article') === article && !el.closest('[data-testid="quoteTweet"],div[role="link"]');
     const targetPath = `/${account}/status/${id}`.toLowerCase();
-    const ownPermalink = link => {
+    const ownPermalink = (link, allowEditHistory = false) => {
       if (!link || !owned(link) || link.closest('[data-testid="tweetText"], .whitespace-pre-wrap.letterforms-chirp')) return false;
       const url = new URL(link.href, location.href);
-      return ['x.com', 'www.x.com', 'twitter.com'].includes(url.hostname) && url.pathname.toLowerCase() === targetPath;
+      const path = url.pathname.toLowerCase();
+      return ['x.com', 'www.x.com', 'twitter.com'].includes(url.hostname) &&
+        (path === targetPath || allowEditHistory && path === `${targetPath}/history`);
     };
-    const datedLink = [...article.querySelectorAll('time')].some(el => owned(el) && ownPermalink(el.closest('a[href]')));
+    // X links the timestamp of an edited post to that same post's edit history.
+    const datedLink = [...article.querySelectorAll('time')].some(el => owned(el) && ownPermalink(el.closest('a[href]'), true));
     const renderedDateLink = !datedLink && [...article.querySelectorAll('a[href]')].some(link =>
       ownPermalink(link) && modernTime(link.innerText));
     if (!datedLink && !renderedDateLink) continue;

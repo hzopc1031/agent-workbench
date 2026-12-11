@@ -88,6 +88,11 @@ try {
   assert.equal(read(dom.visibleXIdentity,repeated).handle,'@PeanutPair');
   log('PASS 1 粉丝：已渲染 verified_followers 链接 → 2503。');
   assert.deepEqual(dom.parseXLabel(read(dom.visibleXMetricLabel, doc, '101', 'PeanutPair')), { views: 1234, likes: 12, comments: 3, favorites: 2, shares: 1 });
+  const edited = article('508', { label:'4 回复、4 点赞、194 次观看' });
+  edited.children[1].attrs.href += '/history';
+  assert.equal(dom.parseXLabel(read(dom.visibleXMetricLabel, documentFor([edited]), '508', 'PeanutPair')).views,194);
+  edited.children[1].attrs.href = '/PeanutPair/status/508/analytics';
+  assert.equal(read(dom.visibleXMetricLabel, documentFor([edited]), '508', 'PeanutPair'),null);
   assert.deepEqual(dom.parseXLabel('2.5K views, 0 likes'), { views: 2500, likes: 0, comments: null, favorites: null, shares: null });
   assert.deepEqual(dom.parseXLabel(null), { views: null, likes: null, comments: null, favorites: null, shares: null });
   assert.deepEqual(dom.parseXLabel('2 条回复、3 次转帖、7 次点赞、4 个书签、734 次查看'),
