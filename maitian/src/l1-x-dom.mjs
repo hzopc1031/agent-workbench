@@ -78,18 +78,22 @@ export function visibleXMetricLabel(id, account) {
   for (const article of document.querySelectorAll('article')) {
     if (!visible(article)) continue;
     // 目标必须是主帖时间链接，不能仅因引用卡片含目标 permalink 而选中别的 article。
-    const times = [...article.querySelectorAll('time')].filter(el => visible(el) && el.closest('article') === article && !el.closest('[data-testid="quoteTweet"],div[role="link"]'));
-    const matched = times.some(el => {
-      const a = el.closest('a[href]'); if (!a) return false;
-      const u = new URL(a.href, location.href);
-      return ['x.com', 'www.x.com', 'twitter.com'].includes(u.hostname) && u.pathname.toLowerCase() === `/${account}/status/${id}`.toLowerCase();
-    });
-    if (!matched) continue;
     const owned = el => visible(el) && el.closest('article') === article && !el.closest('[data-testid="quoteTweet"],div[role="link"]');
+    const targetPath = `/${account}/status/${id}`.toLowerCase();
+    const ownPermalink = link => {
+      if (!link || !owned(link) || link.closest('[data-testid="tweetText"], .whitespace-pre-wrap.letterforms-chirp')) return false;
+      const url = new URL(link.href, location.href);
+      return ['x.com', 'www.x.com', 'twitter.com'].includes(url.hostname) && url.pathname.toLowerCase() === targetPath;
+    };
+    const datedLink = [...article.querySelectorAll('time')].some(el => owned(el) && ownPermalink(el.closest('a[href]')));
+    const renderedDateLink = !datedLink && [...article.querySelectorAll('a[href]')].some(link =>
+      ownPermalink(link) && modernTime(link.innerText));
+    if (!datedLink && !renderedDateLink) continue;
     const group = [...article.querySelectorAll('[role="group"][aria-label]')].find(owned);
     const metricButtons = ['reply','retweet','unretweet','like','unlike','bookmark','removeBookmark'];
-    const buttons = [...article.querySelectorAll('button[data-testid][aria-label]')]
-      .filter(el => owned(el) && metricButtons.includes(el.getAttribute('data-testid')));
+    const buttons = [...article.querySelectorAll('button[aria-label]')]
+      .filter(el => owned(el) && (metricButtons.includes(el.getAttribute('data-testid')) ||
+        el.getAttribute('data-testid') === null && /^\d/.test(el.getAttribute('aria-label'))));
     // Keep the aggregate label first. Visible action labels supply fields that it omits.
     return [group, ...buttons].map(el => el?.getAttribute('aria-label')).filter(Boolean).join('，') || null;
   }
@@ -113,9 +117,9 @@ export function xNumber(value) {
 export function parseXLabel(label) {
   const fields = {
     views: 'views?|次观看|次查看|次浏览',
-    likes: 'likes?|个赞|次点赞|喜欢(?:次数)?',
+    likes: 'likes?|个赞|(?:次)?点赞|喜欢(?:次数)?',
     comments: 'repl(?:y|ies)|(?:条|次)?回复',
-    favorites: 'bookmarks?|(?:次|个)?书签',
+    favorites: 'bookmarks?|(?:次|个)?(?:加入)?书签',
     shares: 'reposts?|retweets?|次转帖|次转推',
   };
   return Object.fromEntries(Object.entries(fields).map(([key, names]) => [key, xNumber((String(label || '').match(new RegExp(`([\\d,.]+\\s*[KMW万亿]?)\\s*(?:${names})(?=\\b|[\\p{P}\\s]|$)`, 'iu')) || [])[1])]));

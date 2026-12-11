@@ -49,7 +49,11 @@ export async function runMidnight({base='http://127.0.0.1:8787', now=new Date(),
       }
       if(!record.done)throw new Error('等待回执超时；现有任务未被终止，请查看工作台');
       const registeredOnly=record.collection?.coverage==='registered-only',incomplete=record.collection?.complete===false&&!registeredOnly;
-      results.platforms[key]={ok:!!record.ok&&!incomplete,...(accountId?{accountId}:{}),account:identity.account,profile:identity.profile,startedAt,endedAt:record.endedAt,coverage:registeredOnly?'registered-only':'discovered-day',warning:registeredOnly?'仅已登记作品，不代表平台当日全量':'',error:incomplete?'存在日期未知作品，未确认当日完整覆盖':record.ok?'':`采集失败：${record.error||'请查看工作台系统页的本次错误'}`};
+      const {count,metricCoverage}=record.collection??{};
+      const missingXMetrics=platform==='x'&&count>0&&metricCoverage&&Object.values(metricCoverage).some(n=>n<count);
+      const metricWarning=missingXMetrics?`已入库 ${count} 篇，浏览量 ${metricCoverage.views}/${count}，点赞数 ${metricCoverage.likes}/${count}`:'';
+      const noXMetrics=missingXMetrics&&metricCoverage.views===0&&metricCoverage.likes===0;
+      results.platforms[key]={ok:!!record.ok&&!incomplete&&!noXMetrics,...(accountId?{accountId}:{}),account:identity.account,profile:identity.profile,startedAt,endedAt:record.endedAt,coverage:registeredOnly?'registered-only':'discovered-day',warning:[registeredOnly?'仅已登记作品，不代表平台当日全量':'',metricWarning].filter(Boolean).join('。'),error:incomplete?'存在日期未知作品，未确认当日完整覆盖':!record.ok?`采集失败：${record.error||'请查看工作台系统页的本次错误'}`:noXMetrics?'未读到任何作品的浏览量和点赞数':''};
     }catch(error){results.platforms[key]={...results.platforms[key],state:'failed',ok:false,error:error.message};}
     onProgress(results);
   }

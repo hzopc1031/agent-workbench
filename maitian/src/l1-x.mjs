@@ -172,10 +172,16 @@ export async function collectX(config, { withBrowser = withL1Browser, wait = pau
     const selected = select([...cards.values()], started);
     const posts = new Map(registered.map(p => [p.id, p]));
     for (const post of selected.posts) posts.set(post.id, { ...posts.get(post.id), ...post });
-    await readMetrics(page,[...posts.values()]);
+    const collectedPosts = [...posts.values()];
+    await readMetrics(page,collectedPosts);
+    const metricCoverage = Object.fromEntries(['views','likes'].map(key =>
+      [key,collectedPosts.filter(post => Number.isFinite(post[key])).length]));
+    if (collectedPosts.length && Object.values(metricCoverage).some(count=>count<collectedPosts.length)) {
+      console.warn(`X ${account} 指标覆盖：浏览量 ${metricCoverage.views}/${collectedPosts.length}，点赞数 ${metricCoverage.likes}/${collectedPosts.length}`);
+    }
     await wait(); await page.goto(PROFILE); await assertXAccount(page, account, wait);
     console.log(`X ${account}：${window ? window.date+'（北京时间）' : '历史近30天'} ${selected.posts.length} 篇；日期未知跳过 ${selected.skipped.unknownTime}；补读 ${posts.size} 篇；粉丝 ${followers ?? 'NULL'}`);
-    return { platform: 'x', account, accountId:config._xAccountRoute?.id, captured_at: now().toISOString(), source: 'chrome/page', followers, posts: [...posts.values()], ...(window ? {collection:{...window, complete:selected.skipped.unknownTime===0,unknownDates:selected.skipped.unknownTime}} : {}) };
+    return { platform: 'x', account, accountId:config._xAccountRoute?.id, captured_at: now().toISOString(), source: 'chrome/page', followers, posts: collectedPosts, ...(window ? {collection:{...window, metricCoverage, complete:selected.skipped.unknownTime===0,unknownDates:selected.skipped.unknownTime}} : {}) };
   }, 'x', {sharedWindow:true}));
   // 浏览器阶段与最终账号校验全部成功、关闭本次 Chrome 后才打开可写数据库。
   reportL1Progress('saving');

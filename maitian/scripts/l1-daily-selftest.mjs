@@ -65,6 +65,20 @@ try{
   };
   const failed=await runMidnight({now:new Date('2026-11-17T16:03:00Z'),request:failedRequest,sleep:async()=>{}});
   assert.equal(failed.ok,false);assert.match(failed.platforms.x.error,/采集失败/);
+  const identity={confirmedAt:'checked',account:'Fixture',profile:'fixture-profile'};
+  const completed=[];
+  const coverage=await runMidnight({now:new Date('2026-11-17T16:04:00Z'),services:{
+    getStatus:async()=>({platforms:{x:{identity},wechat:{identity}}}),
+    startCollection:async action=>{
+      completed.push(action.platform);
+      const collection=action.platform==='x'?{count:2,metricCoverage:{views:0,likes:0}}:{count:1};
+      return {...action,startedAt:'2026-11-17T16:04:00Z',done:true,ok:true,collection};
+    },
+  }});
+  assert.deepEqual(completed,['x','wechat']);
+  assert.equal(coverage.platforms.x.ok,false);
+  assert.match(coverage.platforms.x.warning,/浏览量 0\/2，点赞数 0\/2/);
+  assert.equal(coverage.platforms.wechat.ok,true);
   const skipped=await runMidnight({request:async()=>({ok:true,json:async()=>({platforms:{x:{selected:false},bilibili:{selected:false}},actions:[]})})});
   assert.equal(skipped.ok,true);assert.equal(skipped.skipped,true);
   const loggedOut=await runMidnight({request:async(_url,options={})=>{

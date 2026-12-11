@@ -28,6 +28,7 @@ class Element {
       const tokens = part.trim().split(/\s+/), own = tokens.pop();
       const tag = own.match(/^[\w-]+/)?.[0];
       if (tag && tag !== this.tag) return false;
+      if ([...own.matchAll(/\.([\w-]+)/g)].some(([, name]) => !(this.attrs.class || '').split(/\s+/).includes(name))) return false;
       const attributes = [...own.matchAll(/\[([\w-]+)(?:([\^$]?=)["']?([^\]"']+)["']?)?\]/g)];
       if (!attributes.every(([, key, op, value]) => key in this.attrs && (!op || (op === '$=' ? this.attrs[key].endsWith(value) : op === '^=' ? this.attrs[key].startsWith(value) : this.attrs[key] === value)))) return false;
       if (!tokens.length) return true;
@@ -114,6 +115,18 @@ try {
   const unrelated = documentFor([article('201', { quote: true, label: '500 likes' }), article('999', { label: '7 likes' })]);
   assert.equal(read(dom.visibleXMetricLabel, unrelated, '999', 'PeanutPair'), '7 likes');
   assert.equal(read(dom.visibleXMetricLabel, unrelated, '777', 'PeanutPair'), null);
+  const newLayout = el('article', {}, '', [
+    el('a', {href:'/PeanutPair/status/912'}, '16:50 · 2026年12月10日'),
+    el('button', {'aria-label':'0 次加入书签。加入书签'}),
+    el('div', {role:'group','aria-label':'1 回复、2 点赞、211 次观看'}),
+    el('div', {role:'link'}, '', [
+      el('a', {href:'/PeanutPair/status/913'}, '16:51 · 2026年12月10日'),
+      el('button', {'aria-label':'70 次转帖。转帖'}),
+    ]),
+  ]);
+  assert.deepEqual(dom.parseXLabel(read(dom.visibleXMetricLabel, documentFor([newLayout]), '912', 'PeanutPair')),
+    {views:211,likes:2,comments:1,favorites:0,shares:null});
+  assert.equal(read(dom.visibleXMetricLabel, documentFor([newLayout]), '913', 'PeanutPair'), null);
   log('PASS 2 目标 permalink 精确匹配；五项 aria-label 正确；缺项 NULL，明确的 0 保留，排除引用卡片指标。');
   const cards = read(dom.visibleXPosts, doc);
   assert.deepEqual(Array.from(cards.slice(0, 4), card => card.kind), ['original', 'quote', 'repost', 'reply']);
