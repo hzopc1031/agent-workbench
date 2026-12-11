@@ -133,8 +133,13 @@ export async function runZcode({ cwd, prompt, directory, model, sessionId, onInv
     const args = shim ? ['/d', '/v:off', '/s', '/c', '""%WORKBENCH_BACKGROUND_CLI%" '
       + values.map(arg => /\s/.test(arg) ? '"' + arg + '"' : arg).join(' ') + '"'] : [...head, ...values];
     // A workbench started from a ZCode session must not hand its desktop endpoint to the unattended CLI.
+    // Proxy env vars go too: the zcode API and its token endpoint are domestic (open.bigmodel.cn / bigmodel.cn);
+    // through the local system proxy their connections were cut mid-run (12-11 evening, "other side closed",
+    // retries until the node timeout), and the token request ignores no_proxy, so the child gets no proxy at all.
+    // Foreign pages it fetches (GitHub, arXiv, HF) were verified reachable direct.
     const env = Object.fromEntries(Object.entries(process.env)
-      .filter(([key]) => !/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$|ZCODE_(?!DATA_BASE_DIR$))/i.test(key)));
+      .filter(([key]) => !/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$|ZCODE_(?!DATA_BASE_DIR$))/i.test(key)
+        && !/^(HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)$/i.test(key)));
     env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE = config;
     prepareZcodeCatalog(program,scratch,env);
     if (shim) env.WORKBENCH_BACKGROUND_CLI = program;

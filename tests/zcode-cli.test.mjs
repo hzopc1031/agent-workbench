@@ -32,7 +32,8 @@ const fake = `
     activePath: process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? null,
     builtin: process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ? read(process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE).config : null,
     bundledPath: process.env.ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE ?? null,
-    env: Object.keys(process.env).filter(key => /^ZCODE_/.test(key)).sort() }) + '\\n');
+    env: Object.keys(process.env).filter(key => /^ZCODE_/.test(key)).sort(),
+    proxyEnv: Object.keys(process.env).filter(key => /^(HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)$/i.test(key)).sort() }) + '\\n');
   console.log(JSON.stringify({ sessionId: 'sess-fixture', traceId: 'trace-fixture',
     response: 'zcode:' + (attach ? 'attached:' + body.length : at('--resume') ? 'resume' : 'first') }));
 `;
@@ -111,6 +112,12 @@ test('the model list follows the signed-in provider and each run pins provider, 
 test('a run passes the selection in a personal provider config, keeps desktop host settings out and reads the JSON result', async t => {
   const { app, home, calls } = await fixture(t);
   Object.assign(process.env, { ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: 'desktop-host-personal', ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: 'desktop-host-builtin' });
+  // The zcode API and its token endpoint are domestic; the run must reach them direct,
+  // never through a system proxy handed down in the environment (12-11 outage).
+  const proxyNames = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY'];
+  const proxyBefore = Object.fromEntries(proxyNames.map(name => [name, process.env[name]]));
+  Object.assign(process.env, { HTTP_PROXY: 'http://127.0.0.1:12334', HTTPS_PROXY: 'http://127.0.0.1:12334', NO_PROXY: 'localhost', NODE_USE_ENV_PROXY: '1' });
+  t.after(() => { for (const name of proxyNames) proxyBefore[name] === undefined ? delete process.env[name] : (process.env[name] = proxyBefore[name]); });
   const cwd = await mkdtemp(path.join(tmpdir(), 'agent-workbench-zcode-cwd-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const program = findZcode(app);
@@ -121,6 +128,7 @@ test('a run passes the selection in a personal provider config, keeps desktop ho
   assert.deepEqual(first.selection, selection(zai, 'GLM-5.4', 'high'));
   assert.deepEqual(first.args, ['-p', '只回复两个字', '--disallowedTools', 'Bash,Edit,Write,mcp__node_repl__js', '--json', '--resume', 'sess-fixture']);
   assert.deepEqual(first.env, ['ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE', 'ZCODE_BUILTIN_PROVIDER_CONFIG_FILE', 'ZCODE_DATA_BASE_DIR', 'ZCODE_PERSONAL_PROVIDER_CONFIG_FILE']);
+  assert.deepEqual(first.proxyEnv, [], 'proxy env vars never reach the zcode child');
   // Without a cached catalog the CLI gets a scratch copy of the bundled one that it may refresh.
   assert.deepEqual(first.builtin, catalog.config);
   assert.equal(first.bundledPath, path.join(app, bundled));
