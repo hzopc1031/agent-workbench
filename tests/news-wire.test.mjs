@@ -122,7 +122,7 @@ test('08:00 截止按调度时间，旧稿和缺发布时间的网页不入选�
   assert.equal(articlePublishedAt('<meta name="pubdate" content="2026-12-08">','+08:00'), null);
 });
 
-test('已经存过稿的链接整簇不再进候选，并带出最近写过的标题', async () => {
+test('已确认发布的链接整簇不再进候选，并带出已发布标题', async () => {
   const request = async url => {
     if (url.includes('qbitai.com/feed'))
       return new Response(feed, { status: 200, headers: { 'content-type': 'application/rss+xml' } });
@@ -137,17 +137,27 @@ test('已经存过稿的链接整簇不再进候选，并带出最近写过的�
   assert.match(result.text, /最近 24 小时没有核实到新的候选报道/);
 });
 
-test('已撤下的返工旧稿不会占用新闻选题，其他稿件仍查重', async () => {
+test('只有窗口内已发布的正式版本占用新闻选题', async () => {
   const at = new Date('2026-12-08T04:00:00Z');
-  const shared = { column: 'AI热点新闻', createdAt: '2026-12-08T02:00:00Z' };
+  const shared = { column: 'AI热点新闻', createdAt: '2026-12-01T02:00:00Z',
+    master: { title: '未公开的原稿', content: 'https://example.org/master' } };
+  const edition = (state, record = {}) => ({ state, record: { finishedAt: '2026-12-08T02:00:00Z', ...record },
+    title: `稿件 ${state}`, content: `https://example.org/${state}` });
   const posts = [
-    { ...shared, note: 'ai-news-brief:2026-12-08/08:00 | Agent 工作台 | 返工旧稿，不参与去重',
-      master: { title: '前一版草稿', content: '1. 本期仍可选的新闻\nhttps://example.org/rework' } },
-    { ...shared, master: { title: '仍有效的稿件', content: '1. 已用过的新闻\nhttps://example.org/active' } }
+    ...['draft_saved', 'unknown', 'failed', 'submitted', 'already_exists'].map(state => ({ ...shared, editions: { x: edition(state) } })),
+    { ...shared },
+    { ...shared, column: 'AI干货', editions: { x: edition('published') } },
+    { ...shared, editions: { x: edition('published', { test: true }) } },
+    { ...shared, editions: { x: edition('published', { publishedAt: '2026-12-08T04:00:00Z' }) } },
+    { ...shared, editions: { x: edition('published', { publishedAt: '2026-12-05T03:59:59Z' }) } },
+    { ...shared, editions: { x: { ...edition('published'), title: '已发早报',
+      content: '1. 已报道的新闻\nhttps://example.org/published-news' }, xhs: edition('draft_saved') } },
+    { ...shared, editions: { x: { ...edition('published', { publishedAt: '2026-12-05T04:00:00Z' }),
+      title: '窗口起点的已发稿', content: 'https://example.org/at-start' } } }
   ];
   const result = await recentPosts(at, async () => Response.json({ posts }));
-  assert.deepEqual(result.urls, new Set(['https://example.org/active']));
-  assert.deepEqual(result.titles, ['仍有效的稿件', '已用过的新闻']);
+  assert.deepEqual(result.urls, new Set(['https://example.org/published-news', 'https://example.org/at-start']));
+  assert.deepEqual(result.titles, ['已发早报', '已报道的新闻', '窗口起点的已发稿']);
 });
 
 test('新增媒体、独立作者与官方博客使用各自的原始发布时间', async () => {

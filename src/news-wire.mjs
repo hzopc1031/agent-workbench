@@ -205,19 +205,23 @@ export async function collectNews({ at = new Date(), request = fetch, detailLimi
 const maitian = process.env.MAITIAN_ORIGIN || 'http://127.0.0.1:8787';
 const urlPattern = /https?:\/\/[^\s，。；）)\]】]+/g;
 
-// 带出近三天的来源链接、单条稿和早报内的新闻小标题。
+// 带出近三天已发布版本的来源链接、标题和早报内的小标题。
 export async function recentPosts(at = new Date(), request = fetch) {
   const response = await request(maitian + '/api/prep/posts', { signal: AbortSignal.timeout(10000) });
-  if (!response.ok) throw Error('读不到已存草稿：HTTP ' + response.status);
+  if (!response.ok) throw Error('读不到已发布新闻历史：HTTP ' + response.status);
   const { posts = [] } = await response.json();
-  const cutoff = at.getTime() - 3 * dayMs;
-  const recent = posts.filter(post => post.column === 'AI热点新闻' &&
-    !post.note?.endsWith(' | 返工旧稿，不参与去重') &&
-    Date.parse(post.createdAt) >= cutoff && Date.parse(post.createdAt) < at.getTime());
+  const end = at.getTime();
+  const cutoff = end - 3 * dayMs;
+  const recent = posts.filter(post => post.column === 'AI热点新闻')
+    .flatMap(post => Object.values(post.editions ?? {}))
+    .filter(({ state, record }) => {
+      const publishedAt = Date.parse(record?.publishedAt ?? record?.finishedAt);
+      return state === 'published' && record && !record.test && publishedAt >= cutoff && publishedAt < end;
+    });
   return {
-    urls: new Set(recent.flatMap(post => [...String(post.master?.content ?? '').matchAll(urlPattern)].map(match => match[0]))),
-    titles: recent.flatMap(post => [post.master?.title,
-      ...[...String(post.master?.content ?? '').matchAll(/^\d{1,2}(?:｜|\. )(.+)$/gm)].map(([, title]) => title)]).filter(Boolean)
+    urls: new Set(recent.flatMap(({ content }) => [...String(content ?? '').matchAll(urlPattern)].map(match => match[0]))),
+    titles: [...new Set(recent.flatMap(({ title, content }) => [title,
+      ...[...String(content ?? '').matchAll(/^\d{1,2}(?:｜|\. )(.+)$/gm)].map(([, heading]) => heading)]).filter(Boolean))]
   };
 }
 

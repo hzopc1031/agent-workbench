@@ -28,7 +28,7 @@ export const builtinTools = [{
   description:'读取指定的过去 24 小时 AI 新闻，返回有时间证据的事件候选、查重资料及采集缺口。',
   inputs:[],inputSpecs:[],outputs:['candidates','recentlyWritten','window','issues'],
   outputSpecs:[{name:'candidates',type:'json',required:true,description:'候选事件：标题、来源列表、原文链接、时间、正文摘要'},
-    {name:'recentlyWritten',type:'json',required:true,description:'近三天已写的新闻标题及简报小标题'},
+    {name:'recentlyWritten',type:'json',required:true,description:'近三天已确认发布的新闻标题及简报小标题'},
     {name:'window',type:'json',required:true,description:'覆盖区间：from 包含，until 不含，均为带时区的 ISO 时间'},
     {name:'issues',type:'json',required:true,description:'抓取失败或发布时间未核实的独立条目和原因'}]
 }, {
