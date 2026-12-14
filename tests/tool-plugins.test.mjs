@@ -76,7 +76,8 @@ test('registration needs --confirm and records the whole-package digest', () => 
 });
 
 test('Node 插件异常保留实际原因，通知不以版本号结尾', async () => {
-  await assert.rejects(runPluginTool({tool:entry('demo.make'),runId:'throw-case',logDir:path.join(root,'failure-logs')}),e=>e.message.endsWith('Error: 回复预览未通过核验')&&!e.message.includes('Node.js v'));
+  await assert.rejects(runPluginTool({tool:entry('demo.make'),runId:'throw-case',logDir:path.join(root,'failure-logs')}),
+    e=>e.message.endsWith('Error: 回复预览未通过核验')&&!e.message.includes('Node.js v')&&e.message.split('\n')[0].includes('Error: 回复预览未通过核验'));
 });
 
 test('runs in a child process and returns declared fields', async () => {

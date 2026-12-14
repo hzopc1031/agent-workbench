@@ -109,8 +109,8 @@ export async function runPluginTool({ tool, inputs = {}, inputSources = {}, runI
   let result = null;
   try { result = JSON.parse(outcome.stdout.trim()); } catch { result = null; }
   // A structured failure is reported even when the process exits non-zero.
-  if (outcome.code !== 0 && result?.ok !== false) finish(fail('插件进程退出码 ' + outcome.code + (tail ? '：\n' + tail : '')));
-  if (!result || typeof result !== 'object' || Array.isArray(result)) finish(fail('插件没有按协议返回 JSON' + (tail ? '：\n' + tail : '')));
+  if (outcome.code !== 0 && result?.ok !== false) finish(fail('插件进程退出码 ' + outcome.code + (tail ? '：' + tail : '')));
+  if (!result || typeof result !== 'object' || Array.isArray(result)) finish(fail('插件没有按协议返回 JSON' + (tail ? '：' + tail : '')));
   const fields = result.fields && typeof result.fields === 'object' && !Array.isArray(result.fields) ? result.fields : {};
   if (result.ok !== true) {
     const code = result.error?.code ? '[' + result.error.code + '] ' : '';
