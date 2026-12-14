@@ -1507,9 +1507,21 @@ function sequencePositions(nodes, edges) {
   return places;
 }
 
+function stopSummary(stage) {
+  if (stage?.state !== 'finished' || !stage.stop) return '';
+  if (/^质量未达标/.test(stage.output || '')) return '复核未通过';
+  const { urls, scores } = stage.fields ?? {};
+  if (Array.isArray(scores) && scores.length) {
+    if (!scores.every(row => row?.action === 'skip')) return '';
+    return scores.length === 1 && Number.isFinite(scores[0].total)
+      ? scores[0].total + ' 分未入选' : scores.length + ' 条未入选';
+  }
+  if (Array.isArray(urls) && !urls.length && /没有新链接/.test(stage.output)) return '无新链接';
+  return '';
+}
+
 function nodeOutcome(stage) {
-  if (stage?.state === 'finished' && stage.stop)
-    return /^质量未达标/.test(stage.output || '') ? '复核未通过' : '本轮不继续';
+  if (stage?.state === 'finished' && stage.stop) return stopSummary(stage) || '本轮不继续';
   return workflowNodeState(stage?.state);
 }
 
@@ -2700,9 +2712,9 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         if (!current()) return;
         const snapshot = detail ?? latest;
         const total = runDurationLabel(snapshot, stages);
-        const unmetReview = stages.find(st => st.state === 'finished' && st.stop && /^质量未达标/.test(st.output || ''));
-        runStatus.title = unmetReview ? String(unmetReview.output).split('\n')[0] : '';
-        runStatus.textContent = snapshot.label + ' · ' + (unmetReview ? '复核未通过' : workflowRunLabel(snapshot.state)) + (total ? ' · ' + total : '');
+        const stopped = ['finished', 'nothing'].includes(snapshot.state) && stages.find(stopSummary);
+        runStatus.title = stopped ? String(stopped.output || '').split('\n')[0] : '';
+        runStatus.textContent = [snapshot.label, workflowRunLabel(snapshot.state), stopped && stopSummary(stopped), total].filter(Boolean).join(' · ');
         nodeRunStates.clear(); stages.forEach(st => nodeRunStates.set(st.id, st));
         statusElements.forEach((_, id) => showNodeStatus(id));
         drawEdges();
