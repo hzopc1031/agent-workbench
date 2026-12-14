@@ -1512,12 +1512,40 @@ function stopSummary(stage) {
   if (/^质量未达标/.test(stage.output || '')) return '复核未通过';
   const { urls, scores } = stage.fields ?? {};
   if (Array.isArray(scores) && scores.length) {
+    if (scores.some(row => row?.action === 'invalid')) return '评分结果异常';
+    if (scores.some(row => row?.action === 'blocked')) return '有原帖无法判断';
     if (!scores.every(row => row?.action === 'skip')) return '';
     return scores.length === 1 && Number.isFinite(scores[0].total)
       ? scores[0].total + ' 分未入选' : scores.length + ' 条未入选';
   }
   if (Array.isArray(urls) && !urls.length && /没有新链接/.test(stage.output)) return '无新链接';
   return '';
+}
+
+// Keep the reason visible on touch screens, including when reopening an older run.
+function showRunReasons(box, steps) {
+  const rows = [];
+  for (const step of steps) {
+    if (step.state === 'failed') {
+      rows.push(node('div', {}, node('strong', {}, step.name + '失败 '), step.output));
+      continue;
+    }
+    if (step.state !== 'finished' || !step.stop) continue;
+    const scores = step.fields?.scores;
+    if (!Array.isArray(scores) || !scores.length) {
+      if (step.output) rows.push(node('div', {}, step.output));
+      continue;
+    }
+    for (const item of scores) {
+      if (!item || item.action === 'write') continue;
+      const link = /^https:\/\//i.test(item.url) && node('a',
+        { href: item.url, target: '_blank', rel: 'noopener noreferrer' }, '查看原帖 ↗');
+      const label = item.action === 'invalid' ? '评分异常' : item.action === 'blocked' ? '无法判断'
+        : Number.isFinite(item.total) ? item.total + '/10 · 未入选' : '未入选';
+      rows.push(node('div', {}, node('strong', {}, label), '　', link, node('div', {}, item.reason)));
+    }
+  }
+  box.replaceChildren(...rows);
 }
 
 function nodeOutcome(stage) {
@@ -2647,6 +2675,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       field('工作流名称', name), field('说明', description), field('分类', category)));
   const statusElements = new Map(), durationElements = new Map(), nodeRunStates = new Map();
   const runStatus = node('span', { id: 'graph-run-status', class: 'muted', role: 'status' });
+  const reasons = node('div', { class: 'run-reasons' });
   const activeStates = new Set(['running', 'queued', 'claimed']);
   let selectedRun, retryId, activeRun = false, submitting = false, runTimer, refreshSequence = 0;
   const visible = () => workflowDialog.open && $('#graph-run-status') === runStatus;
@@ -2654,6 +2683,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
     if (runButton.disabled) return;
     const id = retryId ?? newId();
     submitting = true; updateRunButton();
+    reasons.replaceChildren();
     runStatus.textContent = '正在启动…';
     try {
       const receipt = await api('/api/studio/workflow-run', { botId: workflow.id, id, revision: workflow.updated_at });
@@ -2715,6 +2745,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
         const stopped = ['finished', 'nothing'].includes(snapshot.state) && stages.find(stopSummary);
         runStatus.title = stopped ? String(stopped.output || '').split('\n')[0] : '';
         runStatus.textContent = [snapshot.label, workflowRunLabel(snapshot.state), stopped && stopSummary(stopped), total].filter(Boolean).join(' · ');
+        showRunReasons(reasons, stages);
         nodeRunStates.clear(); stages.forEach(st => nodeRunStates.set(st.id, st));
         statusElements.forEach((_, id) => showNodeStatus(id));
         drawEdges();
@@ -2904,7 +2935,7 @@ function openWorkflowGraph(workflow, showSettings = true, initialNodeId) {
       workflow && runStatus,
       node('div', { class: 'workflow-actions' }, workflow && button('运行记录', () => openWorkflowRunLog(workflow)),
         workflow && model.desk.autoloop && button('定时规则', () => botRulesDialog('workflow', workflow)),
-        save, closeGraphBtn)),
+        save, closeGraphBtn), workflow && reasons),
     error, node('div', { class: 'graph-editor wf-studio-body' },
       node('section', { class: 'graph-workspace wf-workspace', 'aria-label': '工作流编排画布' },
         paletteDock,
@@ -3185,7 +3216,7 @@ function workflowNodeExchange(item, verify, { key = item.id, compact = false } =
 
 function workflowRunDetail(run, steps, verify) {
   const stateOf = item => item.stop === true && item.state === 'finished' ? 'nothing' : item.state;
-  const labelOf = item => item.stop === true && item.state === 'finished' ? '无新结果' : workflowNodeState(item.state);
+  const labelOf = item => stopSummary(item) || (item.stop && item.state === 'finished' ? '无新结果' : workflowNodeState(item.state));
   const progress = node('div', { class: 'run-record-progress' });
   const reader = node('article', { class: 'run-record-reader', 'aria-label': '选中步骤的输入输出' });
   const nav = node('ol', { class: 'run-record-steps', 'aria-label': '本轮步骤' });
@@ -3275,7 +3306,9 @@ function openWorkflowRunLog(workflow, selected) {
   const state = selected && node('span', {}, stateBadge(workflowRunLabel(selected.state), selected.state));
   const timing = node('span', { class: 'muted' });
   const note = node('p', { class: 'muted', hidden: true });
+  const reasons = node('div', { class: 'run-reasons' });
   function showRun(run, steps) {
+    if (steps) showRunReasons(reasons, steps);
     state.replaceChildren(stateBadge(workflowRunLabel(run.state), run.state));
     const at = run.retryAt || run.startedAt || run.at;
     timing.replaceChildren(...(at ? [node('time', { datetime: at }, (run.retryAt ? '最早重试 ' : run.startedAt ? '开始 ' : '记录 ') + date(at))] : []));
@@ -3285,7 +3318,7 @@ function openWorkflowRunLog(workflow, selected) {
   }
   if (selected) showRun(selected);
   openDialog(workflow.name + (selected ? ' · 本轮详情' : ' · 运行记录'), selected && node('div', { class: 'run-record-header' },
-    button('返回运行记录', () => openWorkflowRunLog(workflow)), node('strong', {}, selected.label), state, timing, total), selected && note, list);
+    button('返回运行记录', () => openWorkflowRunLog(workflow)), node('strong', {}, selected.label), state, timing, total), selected && note, selected && reasons, list);
   if (selected) {
     let reader, lastSnapshot;
     const current = () => dialog.open && $('#workflow-run-log') === list;

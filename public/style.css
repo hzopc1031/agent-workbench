@@ -2429,6 +2429,33 @@ dialog.workflow-dialog {
   padding: 8px 16px;
   min-height: 54px;
 }
+.run-reasons:not(:empty) {
+  flex: 0 0 auto;
+  width: 100%;
+  max-height: min(12em, 32dvh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 7px 10px;
+  background: var(--surface-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.run-reasons:empty { display: none; }
+.run-reasons a { color: var(--accent-dark); text-decoration: underline; }
+.run-reasons > div + div { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px; }
+@media (max-width: 760px) {
+  .wf-studio-form:has(.run-reasons:not(:empty)) {
+    overflow-y: auto;
+    grid-template-rows: max-content minmax(440px, 1fr);
+  }
+  .wf-topbar:has(.run-reasons:not(:empty)) .workflow-actions { gap: 5px; }
+  .wf-topbar:has(.run-reasons:not(:empty)) .workflow-actions .button { padding-inline: 7px; }
+  #dialog:has(.run-record-shell) #dialog-content:has(.run-reasons:not(:empty)) { overflow-y: auto; }
+  .run-reasons:not(:empty) + .run-record-shell { min-height: 420px; }
+}
 .wf-top-icon { width: 30px; height: 30px; border-radius: 8px; }
 .wf-run-btn {
   background: #059669;
