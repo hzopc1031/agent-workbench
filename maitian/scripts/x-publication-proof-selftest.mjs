@@ -9,7 +9,7 @@ import vm from 'node:vm';
 
 {
  const clicks=[];
- const button=(name,innerText='')=>({innerText,disabled:false,getClientRects:()=>[{}],
+ const button=(name,innerText='')=>({innerText,disabled:false,getClientRects:()=>[{}],closest:()=>null,
   getAttribute:k=>k==='aria-label'&&name==='close'?'关闭':null,matches:()=>name==='close',click:()=>clicks.push(name)});
  const drafts=button('drafts','草稿'),close=button('close'),post=button('post','发帖');
  const composer={querySelectorAll:()=>[drafts,close,post]};
@@ -21,9 +21,14 @@ import vm from 'node:vm';
  assert.equal(open(0),'close-button');
  editor.tagName='DIV';
  assert.equal(open(1),'close-button');
+ const tip={...close,closest:selector=>selector==='[data-testid="tooltip-content"]'?{}:null,click:()=>assert.fail('closed tooltip')};
+ composer.querySelectorAll=()=>[drafts,tip,close,post];
+ assert.equal(open(0),'close-button');
+ composer.querySelectorAll=()=>[drafts,tip,post];
+ assert.equal(open(0),false);
  editor.tagName='TEXTAREA';drafts.disabled=true;
  assert.equal(open(1),false);
- assert.deepEqual(clicks,['drafts','close','close']);
+ assert.deepEqual(clicks,['drafts','close','close','close']);
 }
 
 {

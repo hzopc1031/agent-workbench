@@ -261,7 +261,9 @@ export function openXDraftSavePrompt(editorSelector, imageCount) {
   const buttons = [...composer.querySelectorAll('button, [role="button"]')].filter(button => {
     if (!visible(button) || button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
     if (fromDrafts) return /^(草稿|Drafts)$/i.test((button.getAttribute('aria-label') || button.innerText).trim());
-    return button.matches('[data-testid="app-bar-close"], button[aria-label="关闭"], button[aria-label="Close"]');
+    // Long posts can also show a tooltip with its own Close button.
+    return !button.closest('[data-testid="tooltip-content"]') &&
+      button.matches('[data-testid="app-bar-close"], button[aria-label="关闭"], button[aria-label="Close"]');
   });
   if (buttons.length !== 1) return false;
   buttons[0].click();
