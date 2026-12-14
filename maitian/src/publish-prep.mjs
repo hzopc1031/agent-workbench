@@ -13,7 +13,7 @@ import { fillXEditor, isDedicatedXProfile } from './x-draft-editor.mjs';
 import { normalizePrepAgent } from './prep-agent.mjs';
 import {prepColumn,initPrepColumns,readPrepColumns} from './prep-columns.mjs';
 import { finishXhsDraft } from './prep-xhs-draft.mjs';
-import {duplicateContentMessage,xPublishResumeAfter} from './prep-owner.mjs';
+import {duplicateContentMessage,xPublishResumeAfter,xDraftResumeAfter} from './prep-owner.mjs';
 import {validateEdition,xEditionText} from './platform-rules.mjs';
 import {wechatRichJob} from './prep-wechat.mjs';
 import {skillText,skillError,stderrTail} from './prep-skill-errors.mjs';
@@ -265,8 +265,11 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     if (kind==='draft' && !cap.draft?.supported) throw new Error(cap.draft?.label||'X 草稿未启用');
     if (r.state === 'awaiting_user'||r.state === 'draft_saved'||r.state === 'published') return r;
     if (resumeAfter !== undefined) {
-      if (kind !== 'publish' || !resumeAfter || resumeAfter !== xPublishResumeAfter(r))
-        throw new Error('原 X 发布操作未确认未提交，或回执已变更');
+      const expected = kind === 'draft'
+        ? xDraftResumeAfter(r, JSON.parse(fs.readFileSync(path.join(path.dirname(jobFile(r.id)), 'x-editor.json'), 'utf8')))
+        : kind === 'publish' ? xPublishResumeAfter(r) : undefined;
+      if (!resumeAfter || resumeAfter !== expected)
+        throw new Error('原 X 操作未确认未提交，或回执已变更');
     } else if (r.state !== 'prepared') throw new Error('X 编辑器结果需本人核对，禁止直接重跑');
     if (!cap.browserEnabled) throw new Error(cap.reason);
     const file = jobFile(r.id), job = JSON.parse(fs.readFileSync(file, 'utf8'));

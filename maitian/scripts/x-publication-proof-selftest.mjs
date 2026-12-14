@@ -2,10 +2,25 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {confirmXPublication,publicationMatches,xStatusUrl} from '../src/x-publication-proof.mjs';
 import {fillXEditor,openXDraftSavePrompt} from '../src/x-draft-editor.mjs';
-import {xPublishResumeAfter} from '../src/prep-owner.mjs';
+import {xPublishResumeAfter,xDraftResumeAfter} from '../src/prep-owner.mjs';
 import {xDraftList} from '../src/x-draft-list.mjs';
 import {xPageExpression} from '../src/x-rendered-text.mjs';
 import vm from 'node:vm';
+
+{
+ const error='没有找到当前 X 编辑器的草稿保存入口';
+ const op={kind:'draft',state:'unknown',startedAt:'2026-01-01T00:00:00Z',finishedAt:'2026-01-01T00:00:10Z'};
+ const r={platform:'x',kind:'draft',state:'unknown',error,evidence:{editorClosed:true},operations:[op]};
+ const editor={stage:'save-draft',error,at:'2026-01-01T00:00:01Z',finishedAt:'2026-01-01T00:00:09Z',
+   submitted:false,draftSaved:false,editorClosed:true};
+ assert.equal(xDraftResumeAfter(r,editor),op.finishedAt);
+ for(const patch of [{draftSaveIntentAt:op.finishedAt},{draftEntry:'close-button'},{submitted:true},{draftSaved:true},
+   {editorClosed:false},{at:'2025-01-01T00:00:00Z'},{error:'unknown'}])
+   assert.equal(xDraftResumeAfter(r,{...editor,...patch}),undefined);
+ for(const patch of [{state:'draft_saved'},{kind:'publish'},{operations:[op,op]},{operations:[]}])
+   assert.equal(xDraftResumeAfter({...r,...patch},editor),undefined);
+ assert.equal(xPublishResumeAfter(r),undefined);
+}
 
 {
  const clicks=[];

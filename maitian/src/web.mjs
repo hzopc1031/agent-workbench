@@ -453,7 +453,7 @@ export async function handle(req, res, { agentRoute } = {}) {
         if(['publish','submit'].includes(a.type))return send(res,403,{code:'PUBLISH_DISABLED',error:'Liu要求最后一步由本人操作；接口只填写，不发布'});
         if(actions.some(a=>!a.done)||prep.busy()||comments.busy()||posts.busy())return send(res,409,{code:'BUSY',error:'另一个操作正在运行，请先查状态'});
         if(a.accountId!==undefined&&!['create','fill','select-x-account'].includes(a.type))throw Object.assign(Error('X账户只能在建稿、选择账号或执行时指定'),{code:'INVALID_INPUT'});
-        if(a.resumeAfter!==undefined&&(a.type!=='fill'||a.platform!=='x'||a.mode!=='publish'||typeof a.resumeAfter!=='string'))throw Object.assign(Error('仅 X 发布可指定原操作回执继续'),{code:'INVALID_INPUT'});
+        if(a.resumeAfter!==undefined&&(a.type!=='fill'||a.platform!=='x'||!['publish','draft'].includes(a.mode)||typeof a.resumeAfter!=='string'))throw Object.assign(Error('仅 X 发布或存稿可指定原操作回执继续'),{code:'INVALID_INPUT'});
         if(a.type==='columns')return send(res,200,reclassifyColumns(db,a.assignments,a.actor));
         if(a.type==='create')return send(res,200,{ok:true,post:posts.create(a.input,a.actor,{column:a.column,scheduledAt:a.scheduledAt,note:a.note,accountId:a.accountId})});
         if(a.type==='meta')return send(res,200,{ok:true,post:posts.meta(a.id,{column:a.column,scheduledAt:a.scheduledAt,note:a.note},a.actor)});
