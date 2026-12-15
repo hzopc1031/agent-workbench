@@ -1,19 +1,19 @@
-﻿// 自检：每个有投递节点的流程，写稿节点必须独立（textOnly、有写作技能、吃研究字段）；
-// 再扫一遍全部流程，要写稿却没挂任何技能的节点点名。新建工作流或改了节点之后跑一次。
+// 自检：走标准结构（研究→写稿→投递）的流程，写稿节点必须独立（textOnly、有写作技能、吃研究字段）；
+// 再扫一遍全部流程，要写稿却没挂任何技能的节点点名。专用技能的合并流程（搬运工）不设 write 节点，经 Liu 同意，不按标准结构检查。
 // 用法：node scripts/check-write-nodes.mjs [工作台数据库]
 import {DatabaseSync} from 'node:sqlite';
 
 const db = new DatabaseSync(process.argv[2] || '.local/live-20261204/merged.db', {readOnly: true});
-const fields = ['material', 'sourceUrls', 'keyDetails', 'boundaries', 'work', 'dedup'];
 let bad = 0;
 for (const w of db.prepare('SELECT id,name FROM studio_workflows').all()) {
   const g = JSON.parse(db.prepare('SELECT definition FROM workflow_graphs WHERE workflow_id=?').get(w.id).definition);
   const delivers = g.nodes.some(n => n.localAgent?.execution?.toolId === 'editorial.deliver');
   if (!delivers) continue;
-  // 当前图以 write 标记写稿节点，旧图仍可由通用写作技能识别。
+  // 当前图以 write 标记写稿节点，旧图仍可由通用写作技能识别；没有 write 节点的不走标准结构，跳过。
   const writes = g.nodes.filter(n => n.id === 'write' || n.localAgent?.execution?.skills?.includes('post-writing'));
+  if (!writes.length) continue;
   const problems = [];
-  if (writes.length !== 1) problems.push('写稿节点数=' + writes.length + '（合并需 Liu 审核）');
+  if (writes.length > 1) problems.push('写稿节点数=' + writes.length + '（合并需 Liu 审核）');
   for (const n of writes) {
     const e = n.localAgent?.execution;
     if (e?.textOnly !== true) problems.push(n.id + ' 未设 textOnly');
