@@ -17,6 +17,7 @@ function executeCodex(cwd, prompt, cliDirectory, { schemaFile, ephemeral, sessio
   const args = ['exec', ...(sessionId ? ['resume'] : []), '--json', '--skip-git-repo-check',
     ...(ephemeral ? ['--ephemeral'] : []), '--ignore-user-config',
     '-c', 'sandbox_mode="read-only"', '--model', chosenModel, '-c', 'web_search="disabled"',
+    '-c', 'skills.include_instructions=false',
     ...(classification ? ['-c', 'model_reasoning_effort="low"'] : schemaFile ? ['-c', 'model_reasoning_effort="medium"'] : []),
     ...['shell_tool', 'unified_exec', 'hooks', 'plugins'].flatMap(feature => ['--disable', feature]),
     ...(schemaFile ? ['--output-schema', schemaFile] : []), ...(sessionId ? [sessionId] : []), '-'];

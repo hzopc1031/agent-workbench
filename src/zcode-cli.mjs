@@ -13,7 +13,8 @@ const label = backgroundClis.zcode;
 const defaultProvider = 'account:bigmodel-individual-coding-plan';
 const officialModels = ['GLM-5.4', 'GLM-5.3', 'GLM-5.3-Flash'];
 const levels = ['max', 'high', 'low'];
-const disallowedTools = 'Bash,Edit,Write,mcp__node_repl__js';
+// 节点技能由工作台拼进提示词；禁掉 Skill 工具同时移除启动时扫描到的全库清单（2026-12-15 实测 118 个 → 无）。
+const disallowedTools = 'Bash,Edit,Write,mcp__node_repl__js,Skill';
 const attachedPrompt = '附件 prompt.md 是本轮的完整任务说明。请阅读它，按其中的要求作答，只输出它要求的结果。';
 const readJson = file => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 const isFile = file => { try { return statSync(file).isFile(); } catch { return false; } };

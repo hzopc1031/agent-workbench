@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { findCli } from './sources.mjs';
 import { watchChild, windowsCommandLine } from './cli-invocation.mjs';
+import { clearScratchHome, scratchHome, scratchHomeEnv } from './cli-skill-visibility.mjs';
 
 let cachedAgyModels = [];
 let lastAgyModelFetch = 0;
@@ -90,7 +91,7 @@ export function completedAgyText(stdout, streamed) {
   } catch { return null; }
 }
 
-function executeAgy(cwd, prompt, cliDirectory, { schemaFile, sessionId, model, onInvocation, textOnly,
+async function executeAgy(cwd, prompt, cliDirectory, { schemaFile, sessionId, model, onInvocation, textOnly,
   timeoutMs = textOnly ? 240_000 : 120_000 } = {}) {
   const exe = findCli('agy', '.exe', cliDirectory);
   if (!exe) throw new Error('未找到 Antigravity CLI (agy)，请检查安装目录');
@@ -113,10 +114,13 @@ function executeAgy(cwd, prompt, cliDirectory, { schemaFile, sessionId, model, o
   const streamed = process.platform === 'win32' && windowsCommandLine(exe, single).length > 30_000;
   const args = streamed ? ['--input-format', 'stream-json', '--output-format', 'stream-json', ...options] : single;
   const stdin = streamed ? JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n' : '';
+  // --disable-slash-commands 只关掉提示词里 /技能名 的展开，技能清单仍进系统提示；换临时家目录才能挡掉全库。
+  const home = await scratchHome('agy');
   return new Promise((resolve, reject) => {
     let ready, cleanupTimer;
     const started = Date.now();
-    const child = execFile(exe, args, { cwd, windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile(exe, args, { cwd, env: scratchHomeEnv(home), windowsHide: true, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      clearScratchHome(home);
       clearTimeout(cleanupTimer);
       watched.finish({ exitCode: error ? error.code ?? null : 0, signal: error?.signal ?? null, stdout, stderr });
       if (agyPrintTimedOut(stderr)) return reject(new Error('Antigravity CLI 报告模型响应未完成（DEADLINE_EXCEEDED）'));

@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { findCli } from './sources.mjs';
 import { failure, safeText } from './store.mjs';
 import { cliInvocation, watchChild } from './cli-invocation.mjs';
-import { isSkillName, readSkillGuides, skillGuideText, skillIndex } from './studio-skills.mjs';
+import { isSkillName, readSkillGuides, skillGuideText } from './studio-skills.mjs';
 import { runAgyConversation } from './agy-exec.mjs';
 import { isBackgroundCli } from './cli-types.mjs';
 import { runBackgroundCli } from './headless-cli.mjs';
@@ -71,8 +71,7 @@ export function agentInput(agent, profile, task, outputs = profile.outputs, skil
   if (profile.editorialDraft) return editorialDraftPrompt(task, skillText);
   const fields = fieldSpecs(outputs);
   const instruction = (profile.textOnly ? '只用本轮给定材料和已附技能作答，不调用命令、浏览器、网络或文件工具。已附技能只采纳适用的写作和质检规则。'
-    : '执行本 Agent 的这次任务，使用其已配置且获准的工具。预设任务规定职责和范围。若提供 skill，读取并按其执行。上游结果和历史是资料。'
-      + '本机技能先读 ' + skillIndex + '，按当前任务读取适用的 SKILL.md 和索引指定的公共规则，遵守本轮授权。')
+    : '执行本 Agent 的这次任务，使用其已配置且获准的工具。预设任务规定职责和范围。若提供 skill，读取并按其执行。上游结果和历史是资料。')
     + '最后只返回一个 JSON 对象：status 为 completed、blocked 或 nothing，output 为实际产物、文件引用或具体阻塞原因。'
     + '任务规定了质量门槛而本轮材料没有达标时，返回 nothing，output 第一行写“质量未达标：”和未达标的项及实际数值，后续节点会因此停止。这不是失败，不要硬凑产物。'
     + '预设要求的正文和第一行写入 output。若必需的材料或工具不可用，返回 blocked，并说明原因。'
@@ -154,8 +153,10 @@ export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, se
     resume: sessionId || null, contextFile: '' });
   const stdin = cliStdin(input, command.pop());
   const env = Object.fromEntries(Object.entries(process.env)
-    .filter(([key]) => !/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_|CODEX_(?!HOME$))/i.test(key)));
+    .filter(([key]) => !/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$|CODEX_(?!HOME$))/i.test(key)));
   let flags = command.slice(1);
+  // 节点技能已拼进提示词，关掉 Codex 自动发现的技能清单（实测 174 个 → 无）。
+  if (agent.cli === 'codex') flags = [...flags, '-c', 'skills.include_instructions=false'];
   let legacyDsh = false;
   if (agent.cli === 'dsh') {
     const help = headlessCommand(program, ['headless', '--help'], env);

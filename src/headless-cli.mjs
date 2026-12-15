@@ -5,6 +5,7 @@ import path from 'node:path';
 import { findCli } from './sources.mjs';
 import { backgroundClis } from './cli-types.mjs';
 import { watchChild } from './cli-invocation.mjs';
+import { clearScratchHome, scratchHome, scratchHomeEnv } from './cli-skill-visibility.mjs';
 import { findZcode, runZcode, zcodeModels } from './zcode-cli.mjs';
 
 export function findBackgroundCli(cli, directory) {
@@ -53,19 +54,28 @@ function readResult(cli, stdout) {
   return { text: typeof text === 'string' ? text.trim() : JSON.stringify(text), sessionId: sessionId ?? null };
 }
 
-export function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId, onInvocation, timeoutMs }) {
+export function backgroundFlags({ cli, model, sessionId, textOnly = false }) {
+  // Grok research/write nodes need web fetch in headless; plan mode cannot approve tools.
+  // Text-only calls must not touch tools: grok otherwise reads skills or writes files
+  // and returns an intermediate sentence instead of the JSON the caller asked for.
+  if (cli === 'grok') return ['-p', '--output-format', 'json', '--permission-mode', 'bypassPermissions', '--always-approve',
+    ...(textOnly ? ['--max-turns', '2', '--disable-web-search', '--disallowed-tools', 'Shell,Execute,StrReplace,AskQuestion'] : []),
+    ...(model ? ['--model', model] : []), ...(sessionId ? ['--resume', sessionId] : [])];
+  return ['--print', '--input-format', 'text', '--output-format', 'json', '--permission-mode', 'plan',
+    '--disallowedTools', 'Bash,Edit,Write,MultiEdit,NotebookEdit,EnterWorktree,ExitWorktree',
+    ...(model ? ['--model', model] : []), ...(sessionId ? ['--resume', sessionId] : [])];
+}
+
+export async function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId, onInvocation, timeoutMs, textOnly = false }) {
   if (cli === 'zcode') return runZcode({ cwd, prompt, directory, model, sessionId, onInvocation, timeoutMs });
   const program = findBackgroundCli(cli, directory);
   if (!program) throw Error('未找到 ' + backgroundClis[cli] + '，请检查安装目录。');
   if ([model, sessionId].some(value => value && !/^[a-z0-9][\w./:@\[\]-]{0,159}$/i.test(value))) throw Error('模型或会话编号无效');
-  const flags = cli === 'grok'
-    ? ['-p', '--output-format', 'json', '--permission-mode', 'plan',
-      ...(model ? ['--model', model] : []), ...(sessionId ? ['--resume', sessionId] : [])]
-    : ['--print', '--input-format', 'text', '--output-format', 'json', '--permission-mode', 'plan',
-      '--disallowedTools', 'Bash,Edit,Write,MultiEdit,NotebookEdit,EnterWorktree,ExitWorktree',
-      ...(model ? ['--model', model] : []), ...(sessionId ? ['--resume', sessionId] : [])];
+  const flags = backgroundFlags({ cli, model, sessionId, textOnly });
+  // grok 也在启动时扫描用户级技能库，换临时家目录挡掉；zcode、codex 有各自的关闭开关。
+  const home = cli === 'grok' ? await scratchHome('grok') : null;
   const shim = process.platform === 'win32' && /\.cmd$/i.test(program);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$)/i.test(key)));
+  const env = scratchHomeEnv(home, Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(AGENT_AUTOLOOP_|CLAUDECODE$|CLAUDE_CODE_ENTRYPOINT$)/i.test(key))));
   const file = shim ? (process.env.ComSpec || 'cmd.exe') : program;
   const args = shim ? ['/d', '/v:off', '/s', '/c', '""%WORKBENCH_BACKGROUND_CLI%" ' + flags.join(' ') + '"'] : flags;
   if (shim) env.WORKBENCH_BACKGROUND_CLI = program;
@@ -73,6 +83,7 @@ export function runBackgroundCli({ cli, cwd, prompt, directory, model, sessionId
   return new Promise((resolve, reject) => {
     const child = execFile(file, args, { cwd, env, windowsHide: true, windowsVerbatimArguments: shim,
       encoding: 'utf8', timeout: limit, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (home) clearScratchHome(home);
       const invocation = watched.finish({ exitCode: error ? error.code ?? null : 0, signal: error?.signal ?? null, stdout, stderr });
       try {
         if (error) throw Error(backgroundClis[cli] + (error.killed ? ' 执行超时。' : ' 执行失败，请检查安装、登录和运行记录。'));
