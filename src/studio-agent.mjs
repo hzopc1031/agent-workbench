@@ -97,7 +97,18 @@ export function agentResult(raw, expected = []) {
   const source = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
   // Antigravity concatenates its interim progress lines before the final JSON; the receipt is the last object.
   // A ```json fence after those lines leaves its closing fence in the tail, which is not part of the receipt.
-  const json = (source.startsWith('{') ? source : source.slice(source.lastIndexOf('\n{') + 1)).replace(/\s*```$/, '');
+  // 2026-12-15 搬运工轮 2915：模型在完整的 JSON 后面又附了一段读取说明，整段不是合法 JSON 就被判成没有回执，一篇 9 分稿因此丢弃。
+  // 回执是平衡的花括号块，块外前后的文字都不属于它。
+  const start = source.lastIndexOf('\n{') + 1;
+  let depth = 0, end = -1, inString = false, escaped = false;
+  for (let i = start; i < source.length && end < 0; i++) {
+    const ch = source[i];
+    if (inString) { if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === '"') inString = false; }
+    else if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) end = i;
+  }
+  const json = end < 0 ? source : source.slice(start, end + 1);
   let value;
   try { value = JSON.parse(json, (_, item) => typeof item === 'string' ? safeText(item) : item); } catch { /* Report the original reply below. */ }
   // 2026-12-09 娱乐热帖核源连撞两次：一次把命名输出放进 output，一次放在顶层、output 整个没有。

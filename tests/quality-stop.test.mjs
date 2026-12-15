@@ -36,6 +36,10 @@ test('status nothing is a stop, not a failure', () => {
   const fenced = agentResult('事实已从两个来源核实，正在交付。\n\n```json\n{\n  "status": "completed",\n  "output": "正文",\n  "fields": {}\n}\n```');
   assert.notEqual(fenced.failed, true);
   assert.equal(fenced.text, '正文');
+  // 2026-12-15 搬运工轮 2915：完整的 JSON 回执后面又附了一段读取说明，一篇 9 分稿因此被当成没有回执丢掉。块外的文字不属于回执。
+  const suffixed = agentResult('```json\n{"status":"completed","output":"ok","fields":{"ratings":[{"url":"https://x.com/a/status/1","stopPower":4}]}}\n```\n\n读取方式说明（非产物内容）：本会话无 shell 权限，含 "引号" 和 { 花括号 }。', ['ratings']);
+  assert.notEqual(suffixed.failed, true);
+  assert.equal(suffixed.fields.ratings.length, 1);
   // 同一天的娱乐热帖核源：命名输出写进了 output，fields 没给；值算交上来了，缺字段照旧报缺。
   const nested = agentResult('{"status":"completed","output":{"material":"材料","sourceUrls":["https://a.example"]}}', ['material','sourceUrls']);
   assert.notEqual(nested.failed, true);
