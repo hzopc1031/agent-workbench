@@ -44,6 +44,12 @@ test('status nothing is a stop, not a failure', () => {
   const ticked = agentResult('`{"status":"completed","output":"ok","fields":{"ratings":[{"url":"https://x.com/a/status/1","stopPower":4}]}}`', ['ratings']);
   assert.notEqual(ticked.failed, true);
   assert.equal(ticked.fields.ratings.length, 1);
+  // 2026-12-17 搬运工轮 3203：模型把原句里的英文双引号原样写进字符串，JSON 不合法，一整轮连同一篇 8.5 分稿被当成没有回执丢掉。
+  const quoted = agentResult('{"status":"completed","output":"稿","fields":{"ratings":[{"url":"https://x.com/a/status/1","stopPower":2,"material":"原句「传说中的"大睡理论"」，观点。"},{"url":"https://x.com/a/status/2","stopPower":4,"material":"他说 \\"好\\",\\n然后走了"}]}}', ['ratings']);
+  assert.notEqual(quoted.failed, true);
+  assert.equal(quoted.fields.ratings[0].material, '原句「传说中的"大睡理论"」，观点。');
+  assert.equal(quoted.fields.ratings[1].material, '他说 "好",\n然后走了');
+  assert.equal(agentResult('{"status":"completed","output":"只有说明",}', ['ratings']).failed, true);
   // 同一天的娱乐热帖核源：命名输出写进了 output，fields 没给；值算交上来了，缺字段照旧报缺。
   const nested = agentResult('{"status":"completed","output":{"material":"材料","sourceUrls":["https://a.example"]}}', ['material','sourceUrls']);
   assert.notEqual(nested.failed, true);

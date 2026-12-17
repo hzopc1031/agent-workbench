@@ -93,6 +93,27 @@ export function manualAgentInputs(profile, values, text = '') {
   return JSON.parse(JSON.stringify(inputs), (_, value) => typeof value === 'string' ? safeText(value) : value);
 }
 
+// 2026-12-17 搬运工轮 3203：模型把原句里的英文双引号原样写进字符串（传说中的"大睡理论"），JSON 不合法，一整轮被当成没有回执。
+// 字符串里的引号后面不是逗号、冒号、括号或结尾的，当作内容转义掉，再解析一次。
+function escapeInnerQuotes(text) {
+  let out = '', inString = false, escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (!inString) { out += ch; inString = ch === '"'; continue; }
+    if (escaped) { out += ch; escaped = false; continue; }
+    if (ch === '\\') { out += ch; escaped = true; continue; }
+    if (ch === '"') {
+      const next = text.slice(i + 1).match(/^\s*(.?)/)[1];
+      const closes = !next || ',:}]'.includes(next);
+      if (closes) inString = false;
+      out += closes ? ch : '\\"';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 export function agentResult(raw, expected = []) {
   // 2026-12-16 搬运工轮 3112：整份回执被一对反引号包着、只有一行，按行首找 "{" 找不到，一整轮被当成没有回执。
   const source = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1').replace(/^`([\s\S]*)`$/, '$1');
@@ -110,8 +131,10 @@ export function agentResult(raw, expected = []) {
     else if (ch === '}' && --depth === 0) end = i;
   }
   const json = end < 0 ? source : source.slice(start, end + 1);
+  const reviver = (_, item) => typeof item === 'string' ? safeText(item) : item;
   let value;
-  try { value = JSON.parse(json, (_, item) => typeof item === 'string' ? safeText(item) : item); } catch { /* Report the original reply below. */ }
+  try { value = JSON.parse(json, reviver); }
+  catch { try { value = JSON.parse(escapeInnerQuotes(json), reviver); } catch { /* Report the original reply below. */ } }
   // 2026-12-09 娱乐热帖核源连撞两次：一次把命名输出放进 output，一次放在顶层、output 整个没有。
   // 两种都把值交上来了，只是没按 {status, output, fields} 分层；按命名输出收下，缺字段仍照常报缺。
   const named = value?.fields && typeof value.fields === 'object' && !Array.isArray(value.fields) ? value.fields : {};
