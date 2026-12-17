@@ -219,7 +219,7 @@ export async function runAgentCli({ agent, cliDirectory, cwd, input, outputs, se
         execFile('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, timeout: 3500 },
           error => { if (error && child.exitCode === null) child.kill(); });
       } else child.kill();
-    }, 10 * 60 * 1000);
+    }, timeoutMs);
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     lines.on('line', line => {
       let event;
