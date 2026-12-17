@@ -94,7 +94,8 @@ export function manualAgentInputs(profile, values, text = '') {
 }
 
 export function agentResult(raw, expected = []) {
-  const source = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
+  // 2026-12-16 搬运工轮 3112：整份回执被一对反引号包着、只有一行，按行首找 "{" 找不到，一整轮被当成没有回执。
+  const source = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1').replace(/^`([\s\S]*)`$/, '$1');
   // Antigravity concatenates its interim progress lines before the final JSON; the receipt is the last object.
   // A ```json fence after those lines leaves its closing fence in the tail, which is not part of the receipt.
   // 2026-12-15 搬运工轮 2915：模型在完整的 JSON 后面又附了一段读取说明，整段不是合法 JSON 就被判成没有回执，一篇 9 分稿因此丢弃。

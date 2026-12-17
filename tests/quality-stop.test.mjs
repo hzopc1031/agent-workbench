@@ -40,6 +40,10 @@ test('status nothing is a stop, not a failure', () => {
   const suffixed = agentResult('```json\n{"status":"completed","output":"ok","fields":{"ratings":[{"url":"https://x.com/a/status/1","stopPower":4}]}}\n```\n\n读取方式说明（非产物内容）：本会话无 shell 权限，含 "引号" 和 { 花括号 }。', ['ratings']);
   assert.notEqual(suffixed.failed, true);
   assert.equal(suffixed.fields.ratings.length, 1);
+  // 2026-12-16 搬运工轮 3112：整份回执被一对反引号包着、只有一行，按行首找 "{" 找不到，一整轮被当成没有回执。
+  const ticked = agentResult('`{"status":"completed","output":"ok","fields":{"ratings":[{"url":"https://x.com/a/status/1","stopPower":4}]}}`', ['ratings']);
+  assert.notEqual(ticked.failed, true);
+  assert.equal(ticked.fields.ratings.length, 1);
   // 同一天的娱乐热帖核源：命名输出写进了 output，fields 没给；值算交上来了，缺字段照旧报缺。
   const nested = agentResult('{"status":"completed","output":{"material":"材料","sourceUrls":["https://a.example"]}}', ['material','sourceUrls']);
   assert.notEqual(nested.failed, true);
