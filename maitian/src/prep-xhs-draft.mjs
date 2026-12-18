@@ -35,6 +35,22 @@ async function connect(url) {
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+async function clickDraftControl(send, label) {
+  const click = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const name = new RegExp(${JSON.stringify(label)});
+      const visible = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+      const matches = [...document.querySelectorAll('button,div,span,a')].filter(el => visible(el) && name.test(el.innerText.trim()));
+      const control = matches.find(el => !matches.some(child => child !== el && el.contains(child)));
+      if (!control) return false;
+      control.click();
+      return true;
+    })()`,
+    returnByValue: true,
+  });
+  return click.result?.value === true;
+}
+
 export async function finishXhsDraft({ title }) {
   const pages = await listPages();
   const page = pages.find(item => item.type === 'page' && /creator\.xiaohongshu\.com\/publish/.test(item.url));
@@ -49,31 +65,13 @@ export async function finishXhsDraft({ title }) {
     await sleep(5000);
     await send('Page.navigate', { url: 'https://creator.xiaohongshu.com/publish/publish?from=menu&target=image' });
     await sleep(6000);
-    await send('Runtime.evaluate', {
-      expression: `(() => {
-        const visible = el => el.getClientRects().length > 0;
-        const button = [...document.querySelectorAll('button,div,span,a')].filter(visible)
-          .find(el => /^草稿箱/.test((el.innerText || '').trim()));
-        if (!button) return false;
-        button.click();
-        return true;
-      })()`, returnByValue: true,
-    });
+    if (!await clickDraftControl(send, String.raw`^草稿箱\s*[（(]\d+[）)]$`)) throw new Error('未找到小红书草稿箱入口');
     await sleep(2500);
-    await send('Runtime.evaluate', {
-      expression: `(() => {
-        const visible = el => el.getClientRects().length > 0;
-        const tab = [...document.querySelectorAll('div,span,button')].filter(visible)
-          .find(el => /^图文笔记/.test((el.innerText || '').trim()));
-        if (!tab) return false;
-        tab.click();
-        return true;
-      })()`, returnByValue: true,
-    });
+    if (!await clickDraftControl(send, String.raw`^图文笔记\s*[（(]\d+[）)]$`)) throw new Error('草稿箱未显示图文笔记分组');
     await sleep(3000);
     const text = await send('Runtime.evaluate', { expression: 'document.body.innerText', returnByValue: true });
     const body = typeof text?.result?.value === 'string' ? text.result.value : '';
-    verified = Boolean(title && body.includes(String(title).slice(0, 18)));
+    verified = Boolean(title && body.split('\n').some(line => line.trim() === title));
     return { verified, sample: body.slice(0, 500) };
   } finally {
     ws.close();

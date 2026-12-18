@@ -46,6 +46,9 @@ export function manuscript(input) {
   return {title:input.title??'',content:input.content??'',images,cover,topics,video:input.video??null,digest:input.digest??input.caption??'',author:input.author??'',imagePositions:positions,...(input.promotionReview?{promotionReview:input.promotionReview}:{})};
 }
 const editionSchema={type:'object',additionalProperties:false,required:['title','content','topics','digest','author'],properties:{title:{type:'string'},content:{type:'string'},topics:{type:'array',items:{type:'string'}},digest:{type:'string'},author:{type:'string'}}};
+function xhsPreparationInput({cover,images,video,imagePositions,...input}) {
+  return {...input,platform:'xhs',cover,images:cover?[cover,...images.filter(file=>file!==cover)]:images};
+}
 export function createPostService({db,home,config,prep,canUseXAccount=()=>false,spawnChild=spawn,env=process.env,generationTimeout=240000}) {
   initPrepColumns(db);
   db.exec('CREATE TABLE IF NOT EXISTS publish_posts (id TEXT PRIMARY KEY, record TEXT NOT NULL)');
@@ -62,6 +65,14 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
   const get=id=>view(raw(id));
   const busy=()=>!!db.prepare("SELECT 1 FROM publish_posts WHERE json_extract(record,'$.generation.state')='running'").get();
   function unlocked(r,p){if(r.generation?.state==='running')fail('BUSY','正在生成版本，请稍候');const id=r.editions[p]?.preparationId;if(id&&locked.includes(prep.get(id).state))fail('EDITION_LOCKED','此版已填写或结果未确认，禁止改稿或重跑；先人工核对原平台');}
+  function replaceEdition(r, platform, edition) {
+    const previous=r.editions[platform]?.preparationId;
+    if(platform==='xhs'&&previous&&prep.canReviseXhsPreparation(prep.get(previous))){
+      edition.preparationId=previous;
+      edition.needsPreparation=true;
+    }
+    r.editions[platform]=edition;
+  }
   function create(input,caller,meta={}) {
     const master=manuscript(input);if(!master.content.trim())fail('INVALID_INPUT','请填写原稿正文');
     if(caller===undefined)fail('INVALID_INPUT','建稿需要 AI 来源：runtime、sessionId');
@@ -82,8 +93,18 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
     r.operations.push({kind:'meta',fields,actor:actor(caller),at:new Date().toISOString()});r.revision++;save(r);return get(id);
   }
   function update(id,platform,input,caller) {
-    const r=raw(id);if(platform==='master'){for(const p of platforms)unlocked(r,p);r.master=manuscript(input);}else{if(!platforms.includes(platform))fail('INVALID_INPUT','不支持的平台');unlocked(r,platform);const edition=manuscript(input);r.editions[platform]=edition;}
-    r.operations.push({kind:'edit',platform,actor:actor(caller),at:new Date().toISOString()});r.revision++;save(r);return get(id);
+    const r=raw(id);
+    const source=actor(caller);
+    if(platform==='master'){
+      for(const p of platforms)unlocked(r,p);
+      r.master=manuscript(input);
+    }else{
+      if(!platforms.includes(platform))fail('INVALID_INPUT','不支持的平台');
+      unlocked(r,platform);
+      replaceEdition(r,platform,manuscript(input));
+    }
+    r.operations.push({kind:'edit',platform,actor:source,at:new Date().toISOString()});r.revision++;save(r);
+    return get(id);
   }
   function generate(id,requested=platforms,caller) {
     if(!Array.isArray(requested)||!requested.length||new Set(requested).size!==requested.length||requested.some(p=>!platforms.includes(p)))fail('INVALID_INPUT','请选择有效平台');
@@ -102,7 +123,8 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
         if(fs.statSync(resultFile).size>2e6)fail('GENERATION_FAILED','改稿结果过大');const result=JSON.parse(fs.readFileSync(resultFile,'utf8'));
         if(!result||Object.keys(result).length!==requested.length||Object.keys(result).some(p=>!requested.includes(p)))fail('GENERATION_FAILED','改稿结果平台不完整');
         const updates={};for(const p of requested){const value=result[p];if(!value||Object.keys(value).some(k=>!['title','content','topics','digest','author'].includes(k))||typeof value.title!=='string'||typeof value.content!=='string'||typeof value.digest!=='string'||typeof value.author!=='string'||!Array.isArray(value.topics))fail('GENERATION_FAILED','改稿结果字段不完整');if(/^【测试/.test(current.master.title)&&(!/^【测试/.test(value.title)||!value.content.includes('工作台改版测试稿，请勿发布')))fail('GENERATION_FAILED','改稿结果遗失测试标记');updates[p]=manuscript({...current.master,...value,cover:current.master.cover??current.master.images[0]??null});}
-        Object.assign(current.editions,updates);current.revision++;current.generation={...current.generation,state:'done',finishedAt:new Date().toISOString()};
+        for(const [platform,edition] of Object.entries(updates))replaceEdition(current,platform,edition);
+        current.revision++;current.generation={...current.generation,state:'done',finishedAt:new Date().toISOString()};
       }catch(e){current.generation={...current.generation,state:'failed',code:e.code??'GENERATION_FAILED',error:e.code?e.message:'Codex 未返回有效完整 JSON；原稿和已有版本保留',finishedAt:new Date().toISOString()};}
       save(current);
     };
@@ -114,11 +136,22 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
   function check(id,p,caller) {
     if(!platforms.includes(p))fail('INVALID_INPUT','不支持的平台');const r=raw(id),edition=r.editions[p];unlocked(r,p);
     const validation=validateEdition(p,edition,config);if(!validation.ok)return {post:get(id),validation};
-    if(!edition.preparationId){
+    if(p==='xhs'&&edition.needsPreparation){
+      const {preparationId,needsPreparation,...input}=edition;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        prep.reviseXhsPreparation(preparationId,xhsPreparationInput(input));
+        delete edition.needsPreparation;
+        save(r);
+        db.exec('COMMIT');
+      } catch(error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }else if(!edition.preparationId){
       const folder=path.join(home,'data','publish-posts',id,p),{video,imagePositions,...input}=edition;
-      if(p==='xhs'&&input.cover){input.images=[input.cover,...input.images.filter(f=>f!==input.cover)];}
       const rich=p==='wechat'?wechatEditionJob(edition,folder):{};
-      const record=prep.create({...input,...rich,platform:p,...(p==='x'&&r.accountId?{accountId:r.accountId}:{}),test:/^【测试/.test(r.master.title)},{rejectContentReuse:p==='x'});edition.preparationId=record.id;save(r);
+      const record=prep.create({...(p==='xhs'?xhsPreparationInput(edition):input),...rich,platform:p,...(p==='x'&&r.accountId?{accountId:r.accountId}:{}),test:/^【测试/.test(r.master.title)},{rejectContentReuse:p==='x'});edition.preparationId=record.id;save(r);
     }
     if(p!=='x')prep.start(edition.preparationId,'check',caller);
     return {post:get(id),validation};
@@ -134,7 +167,7 @@ export function createPostService({db,home,config,prep,canUseXAccount=()=>false,
   }
   function fill(id,p,caller,mode,selectedAccountId,resumeAfter) {
     if(!['draft','publish'].includes(mode))fail('INVALID_INPUT','mode 必填，只能是 draft（存草稿箱）或 publish（直接发布）');
-    const r=raw(id),e=r.editions[p];if(!e)fail('NOT_FOUND','平台不存在');if(!e?.preparationId)fail('CHECK_REQUIRED','请先检查平台版本');const validation=validateEdition(p,e,config);if(!validation.ok)fail('VALIDATION_FAILED','平台版本校验未通过');
+    const r=raw(id),e=r.editions[p];if(!e)fail('NOT_FOUND','平台不存在');if(!e.preparationId||e.needsPreparation)fail('CHECK_REQUIRED','请先检查平台版本');const validation=validateEdition(p,e,config);if(!validation.ok)fail('VALIDATION_FAILED','平台版本校验未通过');
     if(p==='x'&&earlierXPreparation(r,p,prep.get(e.preparationId)))fail('DUPLICATE_CONTENT',duplicateContentMessage);
     prep.start(e.preparationId,mode, caller,undefined,selectedAccountId,resumeAfter);return get(id);
   }

@@ -148,6 +148,19 @@ export function acceptPrepResult(platform, kind, code, result) {
   throw new Error('缺少填好 / 草稿保存证明，状态保持未确认');
 }
 
+// The XHS skill only reports LOGIN_REQUIRED before it fills or uploads a note.
+// Its browser cleanup can wrap that code in BROWSER_FAILED.
+function xhsFailureBeforeUpload(result) {
+  if (result?.ok !== false || result.platform !== 'xiaohongshu' || result.command !== 'post' ||
+      result.submitted === true || result.submissionAttempted || result.alreadyPublished || result.url) return null;
+  const code = result.code === 'BROWSER_FAILED' && result.operationCode ? result.operationCode : result.code;
+  if (code === 'LOGIN_REQUIRED') return 'login_required';
+  if (result.stage === 'before_upload' && result.submissionAttempted === false && result.submitted === false) return 'blocked_before_upload';
+  return null;
+}
+
+const xhsPreUploadStates = ['login_required','blocked_before_upload'];
+
 function wechatFailureEvidence(code, result, stderr, error) {
   const bool = value => typeof value === 'boolean' ? value : null;
   const knownCode = value => typeof value==='string' && value ? skillText(value,80) : null;
@@ -190,6 +203,11 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
   const save = r => db.prepare('INSERT OR REPLACE INTO publish_preparations VALUES (?,?)').run(r.id, JSON.stringify(r));
   const get = id => { const row = db.prepare('SELECT record FROM publish_preparations WHERE id=?').get(id); if (!row) throw new Error('准备任务不存在'); return JSON.parse(row.record); };
   const list = () => db.prepare('SELECT record FROM publish_preparations ORDER BY rowid DESC LIMIT 30').all().map(row => JSON.parse(row.record));
+  const jobFolder = id => path.join(home, 'data', 'publish-prep', id);
+  const jobFile = id => {
+    const revision = get(id).jobRevision;
+    return path.join(jobFolder(id), revision ? `job-${revision}.json` : 'job.json');
+  };
   const findPublication = db.prepare(`SELECT id FROM publish_preparations WHERE json_extract(record,'$.platform')='x'
     AND (json_extract(record,'$.publication.postId')=? OR lower(json_extract(record,'$.url'))=lower(?))`);
   // 重启时无法证明子进程已结束，标 unknown，禁止盲目重复上传 / 新建草稿。
@@ -199,6 +217,81 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     const op=r.operations?.at(-1);if(op&&!op.finishedAt)Object.assign(op,{state:'unknown',interruptedAt:new Date().toISOString()});
     save(r);
   }
+
+  function archiveXhsPreUploadReceipt(id, operation, receiptFile) {
+    const archive = path.join(jobFolder(id), `receipt-before-upload-${Date.parse(operation.startedAt)}.json`);
+    if (!fs.existsSync(archive)) fs.copyFileSync(receiptFile, archive, fs.constants.COPYFILE_EXCL);
+  }
+
+  function recordXhsPreUploadFailure(record, operation, result, state) {
+    const code = result.operationCode || result.code;
+    const message = state === 'login_required'
+      ? '小红书 AI 号需要登录。此次未上传或提交，登录后可沿原稿重新检查或存草稿。'
+      : `小红书在上传前停止：${redactL1(skillText(result.message),secrets)}`;
+    record.state = state;
+    record.error = message;
+    record.note = message;
+    record.evidence = {submitted:false, account:'ai'};
+    record.failureEvidence = {
+      skillCode:skillText(code,80), stage:'before_upload', message,
+      ...(result.code === 'BROWSER_FAILED' && result.operationCode ? {
+        cleanupFailed:true, cleanupMessage:redactL1(skillText(result.message),secrets),
+      } : {}),
+    };
+    operation.failureEvidence = record.failureEvidence;
+  }
+
+  function legacyXhsStorageStop(op, result) {
+    // The old image-draft path waited 2.5 seconds on the upload page before sending any files.
+    if (op.kind !== 'draft' || Date.parse(op.finishedAt)-Date.parse(op.startedAt) >= 2500 ||
+        Date.parse(op.finishedAt) < Date.parse(op.startedAt) ||
+        result?.ok !== false || result.platform !== 'xiaohongshu' || result.command !== 'post' ||
+        result.code !== 'USAGE' || result.submitted === true || result.submissionAttempted || result.url ||
+        !result.promotionPreflight?.ready || result.promotionPreflight.phase !== 'final' ||
+        (!env.PUBLISH_SKILL_DATA && !env.LOCALAPPDATA)) return null;
+    const dataRoot = env.PUBLISH_SKILL_DATA || path.join(env.LOCALAPPDATA,'agent-publish');
+    return result.message === `UNKNOWN: unknown error, mkdir '${dataRoot}'` ? 'blocked_before_upload' : null;
+  }
+
+  // Recover older rows only when the canonical receipt belongs to the last completed action.
+  for (const {record} of db.prepare("SELECT record FROM publish_preparations WHERE json_extract(record,'$.platform')='xhs' AND json_extract(record,'$.state')='unknown'").all()) {
+    const row = JSON.parse(record);
+    const op = row.operations?.at(-1);
+    if (row.readOnlyReceipt || row.url || !op || op.state !== 'unknown' || !op.finishedAt ||
+        !['execute','draft','publish'].includes(op.kind) || row.kind !== op.kind) continue;
+    const receiptFile = path.join(jobFolder(row.id), 'receipt.json');
+    let result, state;
+    try {
+      const {mtimeMs} = fs.statSync(receiptFile);
+      if (!(mtimeMs >= Date.parse(op.startedAt) && mtimeMs <= Date.parse(op.finishedAt) + 1)) continue;
+      result = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
+      state = xhsFailureBeforeUpload(result) || legacyXhsStorageStop(op,result);
+      if (!state) continue;
+      archiveXhsPreUploadReceipt(row.id, op, receiptFile);
+    } catch { continue; }
+    recordXhsPreUploadFailure(row, op, result, state);
+    op.reconciledState = row.state;
+    save(row);
+  }
+
+  function canReviseXhsPreparation(record) {
+    return record.platform === 'xhs' && [...xhsPreUploadStates,'prepared','checked','check_failed'].includes(record.state) &&
+      record.operations?.some(op => op.failureEvidence?.stage === 'before_upload' || op.failureEvidence?.skillCode === 'LOGIN_REQUIRED');
+  }
+
+  function reviseXhsPreparation(id, input) {
+    const record = get(id);
+    if (!canReviseXhsPreparation(record)) throw new Error('小红书准备记录当前不能更新');
+    const data = normalizePrep(input,config,readPrepColumns(db));
+    const contentDigest = contentDigestFor(data);
+    const revision = crypto.randomUUID();
+    fs.writeFileSync(path.join(jobFolder(id), `job-${revision}.json`), JSON.stringify(data.job,null,2));
+    Object.assign(record,{state:'prepared',title:data.job.title,imageCount:data.job.images.length,
+      jobRevision:revision,contentDigest,note:'已更新原小红书稿件，请重新检查'});
+    for (const key of ['checkedDigest','evidence','failureEvidence','error']) delete record[key];
+    save(record);
+  }
+
   function savePublication(record, publication) {
     const {url, publishedAt} = publication;
     if (record.url && record.url.toLowerCase() !== url.toLowerCase()) throw new Error('此稿已经关联另一条公开原帖');
@@ -243,7 +336,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
       if (['published', 'scheduled', 'filled', 'awaiting_user', 'draft_saved','submitted','already_exists','unknown'].includes(task.state)) throw new Error('此作品已发布 / 已准备或结果未确认，禁止重复准备');
       if (db.prepare("SELECT 1 FROM publish_preparations WHERE json_extract(record,'$.episodeId')=? AND json_extract(record,'$.platform')=?").get(data.episodeId, data.platform)) throw new Error('该作品已有准备记录，请先核对原任务');
     }
-    const id = crypto.randomUUID(), folder = path.join(home, 'data', 'publish-prep', id);
+    const id = crypto.randomUUID(), folder = jobFolder(id);
     if (publication && findPublication.get(publication.postId, publication.url)) throw new Error('该原帖已关联另一条发布记录');
     fs.mkdirSync(folder, { recursive: true });
     if(data.platform==='wechat'){Object.assign(data.job,wechatRichJob(data.job,wechatCover,folder));delete data.job.imagePositions;delete data.job.coverImage;}
@@ -259,7 +352,6 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     if (publication) return savePublication(r, publication);
     save(r); return r;
   }
-  const jobFile = id => { get(id); return path.join(home, 'data', 'publish-prep', id, 'job.json'); };
   function startX(r, kind, cap, actor, scoped, resumeAfter) {
     if (!['execute','draft','publish'].includes(kind)) throw new Error('X 文图任务不运行本地 skill 离线检查');
     if (kind==='draft' && !cap.draft?.supported) throw new Error(cap.draft?.label||'X 草稿未启用');
@@ -386,7 +478,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     }
     if (['running', 'unknown', 'awaiting_user', 'draft_saved', 'published','submitted','already_exists', 'failed'].includes(r.state)) throw new Error('结果未确认或已到位；请人工核对，禁止直接重跑');
     if (kind !== 'check' && !cap.browserEnabled) throw new Error(cap.reason);
-    if (kind !== 'check' && r.state !== 'checked') throw new Error('必须先通过本地 skill 离线检查');
+    if (kind !== 'check' && !['checked',...xhsPreUploadStates].includes(r.state)) throw new Error('必须先通过本地 skill 离线检查');
     if (kind !== 'check' && r.platform === 'xhs' && db.prepare("SELECT 1 FROM publish_preparations WHERE id<>? AND json_extract(record,'$.platform')='xhs' AND json_extract(record,'$.state') IN ('awaiting_user','unknown') AND COALESCE(json_extract(record,'$.windowReleased'),0)=0").get(id)) throw new Error('ai 专用窗口已有待手动发布或结果未知的任务；先核对现稿，禁止覆盖或新建另一份');
     if (!cap.installed) throw new Error(cap.reason);
     const file = jobFile(id), job = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -403,16 +495,19 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     const operation={kind,actor,startedAt:new Date().toISOString()};
     r.operations=[...(r.operations??[]),operation];
     r.state = 'running'; r.kind = kind; r.error = ''; save(r);
+    const receiptFile = path.join(path.dirname(executionFile), 'receipt.json');
     const finish = async (code, error) => {
       if (done) return; done = true;
       let result;
       try {
         if (error) throw error;
 
-        try { fs.writeFileSync(path.join(path.dirname(executionFile), 'receipt.json'), output || ''); } catch {}
+        try { fs.writeFileSync(receiptFile, output || ''); } catch {}
         try { result = JSON.parse(output); } catch { throw new Error('本地 skill 回执不是有效 JSON；结果未确认'); }
+        if (r.platform === 'xhs' && kind !== 'check' && xhsFailureBeforeUpload(result)) archiveXhsPreUploadReceipt(r.id, operation, receiptFile);
         if (kind === 'check' && result?.ok !== true) throw new Error('本地 skill 离线检查未通过；请检查素材、逐图审阅记录和图片哈希，不代表可上传');
         r.state = acceptPrepResult(r.platform, kind, code, result);
+        if (r.platform === 'xhs') delete r.failureEvidence;
         if (kind === 'draft' && r.platform === 'xhs') {
           const draft = await finishXhsDraft({ title: r.title });
           if (!draft.verified) throw new Error('小红书草稿列表没有读到本篇，结果未确认；先核对草稿箱，勿重跑');
@@ -436,6 +531,20 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
       } catch (e) {
         r.state = kind !== 'check' ? 'unknown' : 'check_failed';
         r.error = redactL1(skillText(e.message), secrets);
+        if (r.platform === 'xhs') {
+          delete r.evidence;
+          delete r.failureEvidence;
+          const state = kind === 'check' ? null : xhsFailureBeforeUpload(result);
+          if (state) recordXhsPreUploadFailure(r, operation, result, state);
+          else if (result?.ok === false) {
+            r.failureEvidence = {
+              skillCode:skillText(result.code,80),
+              message:redactL1(skillText(result.message),secrets),
+              ...(result.operationCode ? {operationCode:skillText(result.operationCode,80)} : {}),
+            };
+            operation.failureEvidence = r.failureEvidence;
+          }
+        }
         if (r.platform === 'wechat') {
           r.failureEvidence = wechatFailureEvidence(code, result,redactL1(stderrTail(stderr.toString('utf8'),stderrTruncated),secrets),e);
           for(const key of ['message','hint','screenshot','operationMessage'])if(r.failureEvidence[key])r.failureEvidence[key]=redactL1(r.failureEvidence[key],secrets);
@@ -459,7 +568,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     try {
       const args = prepCommand(r.platform, kind, { script: cap.script, jobFile: executionFile });
       const child = spawnChild(process.execPath, args,
-        { cwd: root, env: { ...env, HUB_NO_WEB: '1', ...(r.platform==='wechat'?{PUBLISH_SKILL_DATA:'D:/AIInfra/agent-publish'}:{}) }, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        { cwd: root, env: { ...env, HUB_NO_WEB: '1', ...(r.platform==='wechat'?{PUBLISH_SKILL_DATA:'D:/AIInfra/agent-publish'}:{PUBLISH_SKILL_ARTIFACTS:path.join(jobFolder(id),'artifacts')}) }, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       child.stdout?.on('data', d => { output += d; if (output.length > 2e6) { output = ''; finish(null, new Error('回执过大，结果未确认')); } });
       child.stderr?.on('data', d => {stderr=Buffer.concat([stderr,Buffer.from(d)]);if(stderr.length>65536){stderr=stderr.subarray(-65536);stderrTruncated=true;}});
       child.once('error', error => finish(null, Object.assign(new Error('本地 skill 进程启动失败：'+skillError(error).message),{code:error.code})));
@@ -477,7 +586,7 @@ export function createPrepService({ db, home, root, config, secrets = [], spawnC
     catch (e) { fs.unlinkSync(file); throw e; }
     return { path:file, sha256:crypto.createHash('sha256').update(bytes).digest('hex') };
   }
-  return { create, get, list, start, jobFile, uploadImage,
+  return { create, get, list, start, jobFile, canReviseXhsPreparation, reviseXhsPreparation, uploadImage,
     releaseWindow: id => {
       const r=get(id);
       if(r.platform!=='xhs'||r.state!=='awaiting_user')throw new Error('仅已填待手动发布的任务可由本人确认解除占用；未知结果不能解除');

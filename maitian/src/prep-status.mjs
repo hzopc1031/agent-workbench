@@ -9,9 +9,10 @@ export const STATUS_LABELS=Object.freeze({
   prepared:'已生成',generated:'已生成',checked:'检查通过',awaiting_user:'已填好待你点',
   draft_saved:'已存草稿',failed:'失败',check_failed:'失败',unknown:'未知',published:'已发布',
   submitted:'未知',already_exists:'平台已有同稿',editing:'未生成',idle:'未生成',running:'处理中',
+  login_required:'待登录 · 未提交',blocked_before_upload:'上传前停止',
 });
 export const statusLabel=state=>STATUS_LABELS[state]??STATUS_LABELS.unknown;
-const problem=state=>['failed','check_failed','unknown','submitted','already_exists'].includes(state)||!Object.hasOwn(STATUS_LABELS,state);
+const problem=state=>['failed','check_failed','unknown','submitted','already_exists','login_required','blocked_before_upload'].includes(state)||!Object.hasOwn(STATUS_LABELS,state);
 function publicRecordUrl(record,state){
   if(state!=='published'||typeof record?.url!=='string')return null;
   try{
