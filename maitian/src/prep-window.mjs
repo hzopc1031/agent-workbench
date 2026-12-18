@@ -1,6 +1,8 @@
 // Only the existing ai skill window. Never launch/navigate/close a browser.
 import { promisify } from 'node:util';
 import path from 'node:path';
+import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 function browserCommand(url,method,params={}) {
   if(!/^ws:\/\/127\.0\.0\.1:9333\/devtools\/(browser|page)\/[A-Za-z0-9-]+$/.test(url))throw new Error('专用窗口调试地址未核实');
   return new Promise((resolve,reject)=>{
@@ -11,11 +13,18 @@ function browserCommand(url,method,params={}) {
     ws.addEventListener('error',()=>finish(true));
   });
 }
+export async function xhsAiProfile(env = process.env) {
+  const root = env.MAITIAN_LOCAL_SKILLS || path.join(os.homedir(), '.dsh', 'skills');
+  const utilPath = path.resolve(root, 'xhs-publish', 'scripts', 'lib', 'util.mjs');
+  const { readAccounts, resolveAccount, profileDir } = await import(pathToFileURL(utilPath).href);
+  return path.resolve(profileDir(resolveAccount(readAccounts(), 'ai'), env));
+}
+
 export async function xhsWindow({ activate = false, expectedTitle, env = process.env } = {}) {
   const { execFile } = await import('node:child_process');
   const exec = promisify(execFile);
   if (process.platform !== 'win32') throw new Error('当前仅支持 Windows 专用窗口切换');
-  const expected = path.resolve(env.PUBLISH_SKILL_DATA || path.join(env.LOCALAPPDATA, 'agent-publish'), 'xhs', 'chrome-profile');
+  const expected = await xhsAiProfile(env);
   const ps = "$c=Get-NetTCPConnection -State Listen -LocalPort 9333 -ErrorAction Stop; $ids=@($c.OwningProcess|Sort-Object -Unique); if($ids.Count -ne 1){throw 'port'}; $p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$ids[0]); $m=[regex]::Match($p.CommandLine,'--user-data-dir=(?:\"([^\"]+)\"|([^ ]+))'); [pscustomobject]@{pid=$p.ProcessId;name=$p.Name;profile=($m.Groups[1].Value+$m.Groups[2].Value)}|ConvertTo-Json -Compress";
   const { stdout } = await exec('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { windowsHide: true });
   const processInfo = JSON.parse(stdout);

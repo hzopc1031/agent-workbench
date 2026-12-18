@@ -139,15 +139,17 @@ request.json 的建稿例子（`column`、`scheduledAt`、`actor` 三项必填�
 | checked/check_failed | 本地离线检查通过／失败；不代表平台审核通过 |
 | running | 正在检查、填写或存草稿；只查状态，不重复执行 |
 | awaiting_user | 小红书已填留窗，由本人发布 |
-| draft_saved | 收到公众号显式保存草稿证明；另看 draftVerified |
+| draft_saved | 收到平台显式保存草稿证明；另看 draftVerified |
 | unknown | 结果未确认；**不得重跑、改稿解除锁或换ID重建**，先人工核对原窗口/草稿箱 |
 | login_required | 小红书未登录，已确认停在上传和提交前。登录后可在原编号改稿、重新检查并明确选择存草稿或发布 |
 | blocked_before_upload | 小红书连接或账号核验阶段已确认停止，保留实际原因。排除阻塞后可沿原编号继续 |
+| submitted/published/already_exists | 历史回执，只读展示；新接口不能提交 |
 
 小红书发布工具返回 LOGIN_REQUIRED 时，麦田保留本次操作的回执和前置阶段。若浏览器收尾另报错，麦田仍以原操作的 LOGIN_REQUIRED 为准，并保留收尾错误。旧的 unknown 记录仅在原回执能够对应最后一次完整操作、且明确记载这个登录失败时修正。登录成功后由调用方明确选择下一步，系统不自动执行。改稿沿用准备编号，新文图必须重新通过检查。
 
 工作台将小红书运行截图写入本次准备记录的素材目录。已运行的浏览器通过专用端口和精确 profile 复用，浏览器与账号校验照常执行。旧版图文存草稿的目录初始化失败，仅在回执明确报数据根目录错误、且操作在进入上传步骤前已退出时对账为上传前停止。
-| submitted/published/already_exists | 历史回执，只读展示；新接口不能提交 |
+
+小红书 AI 号的冷启动、身份核验与工作台窗口核对共用 xhs-publish 的 accounts.json 和目录解析函数。可在该账号设置本机绝对路径 dataRoot。显式设置的 PUBLISH_SKILL_DATA 优先，其他账号和端口不随之变更。
 
 错误返回 `{code,error}`。常见：403 LOCAL_ONLY（来源不符）、403 PUBLISH_DISABLED（禁止发布）、400 INVALID_INPUT、400 VALIDATION_FAILED、400 CHECK_REQUIRED、400 EDITION_LOCKED、404 NOT_FOUND、409 BUSY、413 TOO_LARGE。skill错误保存在关联任务 `failureEvidence`：`skillCode,message,hint,screenshot,stderrTail`（尾部最多4KB）及保存/清理状态；无错误码保留为 `UNKNOWN`，包装器另保留errorName。消息、提示、截图路径和stderr在入库前去除认证参数值、任意token=片段及Cookie/Set-Cookie/Authorization头。状态页的“失败详情”和record接口均可查看；原始stdout/DOM不落库。LOGIN_REQUIRED停止请本人扫码；PAGE_CHANGED/UPLOAD_FAILED停在该平台，不盲目重试。结果未知锁保持，错误信息增加不解除锁。原记录c3b0b6af保持不变。Codex无法启动为CODEX_UNAVAILABLE，超时GENERATION_TIMEOUT，非零或非JSON为GENERATION_FAILED；生成进程不保存stdout/stderr。默认4分钟超时，重启中断标failed。
 

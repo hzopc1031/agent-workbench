@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createPrepService } from '../maitian/src/publish-prep.mjs';
 import { createPostService } from '../maitian/src/publish-posts.mjs';
 import { statusLabel } from '../maitian/src/prep-status.mjs';
+import { xhsAiProfile } from '../maitian/src/prep-window.mjs';
 
 function fixture(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'maitian-xhs-login-'));
@@ -118,4 +119,18 @@ test('小红书浏览器连接的结构化前置失败不冒充登录或提交�
   assert.equal(failed.state,'blocked_before_upload');
   assert.equal(failed.evidence.submitted,false);
   assert.match(failed.error,/专用窗口无法连接/);
+});
+
+test('麦田窗口核验调用技能的 AI 账号目录解析并传递本地配置', async t => {
+  const f=fixture(t);
+  const util=path.join(f.home,'xhs-publish','scripts','lib','util.mjs');
+  fs.mkdirSync(path.dirname(util),{recursive:true});
+  fs.writeFileSync(util,`
+import path from 'node:path';
+export function readAccounts() { return { ai:'configured-ai', house:'configured-house' }; }
+export function resolveAccount(config, alias) { return config[alias]; }
+export function profileDir(account, env) { return path.join(env.PUBLISH_SKILL_DATA,account,'chrome-profile'); }
+`);
+  const result=await xhsAiProfile({MAITIAN_LOCAL_SKILLS:f.home,PUBLISH_SKILL_DATA:f.home});
+  assert.equal(result,path.join(f.home,'configured-ai','chrome-profile'));
 });
