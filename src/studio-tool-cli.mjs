@@ -16,7 +16,7 @@ export async function toolText({ agent, cliDirectory, prompt, chat, sessionId, c
   if (directory) await mkdir(directory, { recursive: true });
   try {
     if (isBackgroundCli(agent.cli)) return await runBackgroundCli({ cli: agent.cli, cwd, prompt, directory: cliDirectory,
-      model: agent.model, sessionId: chat ? sessionId : null, onInvocation });
+      model: agent.model, sessionId: chat ? sessionId : null, onInvocation, timeoutMs });
     if (agent.cli === 'agy') return await runAgyConversation(cwd, prompt, cliDirectory, chat ? sessionId : null, agent.model, onInvocation, textOnly, timeoutMs);
     if (agent.cli === 'dsh') return await runDshTextWithSession(cwd, prompt, cliDirectory, sessionId, onInvocation);
     const run = chat ? runCodexConversation : runCodexTextWithSession;
