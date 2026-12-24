@@ -9,6 +9,7 @@
     python tapered_arrow.py 原图.png 标注后.png --circle 640,360,120,70 --circle-width 6
     python tapered_arrow.py 原图.png 标注后.png --mosaic 370,831,513,853,16
     python tapered_arrow.py 原图.png 标注后.png --text "310,570,点击这里" --text-size 30
+    python tapered_arrow.py 原图.png 标注后.png --text "310,570,点击这里" --text-color "#C62828"
 
 --arrow 格式：x1,y1,x2,y2[,bend]
     x1,y1 = 箭尾（细的一端）
@@ -26,6 +27,7 @@
 --text 格式：x,y,说明文字
     x,y = 文字说明框的左上角，默认字号 30 像素，默认字体为微软雅黑粗体
     可重复使用，--text-size 调字号，--font 可指定支持中文的字体文件
+    --text-color 可指定说明文字颜色，默认 #182439
 
 默认粗细会按箭头长度自动计算（接近你给的那张 #FA5252 截图的风格）；
 也可以手动指定 --tail-width / --base-width / --head-width / --head-length / --notch。
@@ -392,7 +394,8 @@ def draw_mosaics(image: Image.Image, mosaics: Sequence[tuple[PixelBox, int]]) ->
 
 
 def draw_labels(image: Image.Image, labels: Sequence[tuple[int, int, str]],
-                font: ImageFont.FreeTypeFont, outline: str) -> Image.Image:
+                font: ImageFont.FreeTypeFont, outline: str,
+                text_color: str = "#182439") -> Image.Image:
     base = image.convert("RGBA")
     draw = ImageDraw.Draw(base)
     pad_x = max(4, font.size // 3)
@@ -402,7 +405,7 @@ def draw_labels(image: Image.Image, labels: Sequence[tuple[int, int, str]],
         box = (x, y, x + right - left + 2 * pad_x, y + bottom - top + 2 * pad_y)
         draw.rounded_rectangle(box, radius=pad_y, fill="white", outline=outline,
                                width=max(1, font.size // 15))
-        draw.text((x + pad_x - left, y + pad_y - top), text, font=font, fill="#182439")
+        draw.text((x + pad_x - left, y + pad_y - top), text, font=font, fill=text_color)
     return base
 
 
@@ -437,6 +440,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--text", type=parse_text_arg, action="append", default=[],
                    help="x,y,说明文字；说明框左上角，可重复")
     p.add_argument("--text-size", type=int, default=30, help="文字字号，默认 30 像素")
+    p.add_argument("--text-color", default="#182439", help="说明文字颜色，默认 #182439")
     p.add_argument("--font", default="msyhbd.ttc", help="文字字体文件，默认微软雅黑粗体")
     p.add_argument("--spec", help="JSON 箭头配置（可批量、每支单独覆盖样式）")
     p.add_argument("--circle-width", type=float, help="圆圈线条宽度（默认按半径自动）")
@@ -484,7 +488,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         result = draw_arrows(result, arrows, supersample=args.supersample)
         if args.text:
             font = ImageFont.truetype(args.font, args.text_size)
-            result = draw_labels(result, args.text, font, outline=args.color)
+            result = draw_labels(result, args.text, font, outline=args.color,
+                                 text_color=args.text_color)
 
     out = args.output
     ext = out.lower().rsplit(".", 1)[-1] if "." in out else ""
