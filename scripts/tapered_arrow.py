@@ -7,6 +7,7 @@
         --arrow 900,120,300,520 --arrow 760,420,340,560 --color "#FA5252"
     python tapered_arrow.py 原图.png 标注后.png --circle 640,360,80
     python tapered_arrow.py 原图.png 标注后.png --circle 640,360,120,70 --circle-width 6
+    python tapered_arrow.py 原图.png 标注后.png --rect 120,300,760,520,24 --circle-width 6
     python tapered_arrow.py 原图.png 标注后.png --mosaic 370,831,513,853,16
     python tapered_arrow.py 原图.png 标注后.png --text "310,570,点击这里" --text-size 30
     python tapered_arrow.py 原图.png 标注后.png --text "310,570,点击这里" --text-color "#C62828"
@@ -19,6 +20,10 @@
 --circle 格式：cx,cy,r 或 cx,cy,rx,ry
     cx,cy = 椭圆中心；r 为半径；rx,ry 为横向/纵向半径（可画椭圆圈）
     只画空心轮廓，宽度用 --circle-width 调整
+
+--rect 格式：x0,y0,x1,y2[,radius]
+    x0,y0 = 左上角；x1,y1 = 右下角；画空心圆角方框，radius 为圆角半径（默认 0）
+    方形大目标（二维码、整张卡片）用它，椭圆圈方图会切角；宽度同样用 --circle-width 调整
 
 --mosaic 格式：x1,y1,x2,y2[,block]
     左上角和右下角的原图像素坐标（不含右下边界），方块边长默认约 16 像素
@@ -102,6 +107,28 @@ def parse_circle_arg(value: str, style: Style) -> Circle:
     if rx <= 0 or ry <= 0:
         raise argparse.ArgumentTypeError("--circle 半径必须大于 0")
     return Circle((cx, cy), rx, ry, style)
+
+
+@dataclass(frozen=True)
+class Rect:
+    box: tuple[float, float, float, float]   # x0, y0, x1, y1
+    radius: float
+    style: Style
+    stroke_width: float | None = None
+
+
+def parse_rect_arg(value: str, style: Style) -> Rect:
+    parts = [p.strip() for p in value.split(",")]
+    if len(parts) not in (4, 5):
+        raise argparse.ArgumentTypeError("--rect 需要 x0,y0,x1,y2 或 x0,y0,x1,y2,radius")
+    try:
+        x0, y0, x1, y1 = (float(v) for v in parts[:4])
+        radius = float(parts[4]) if len(parts) == 5 else 0.0
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"--rect 不是合法数字: {value}") from exc
+    if x1 <= x0 or y1 <= y0:
+        raise argparse.ArgumentTypeError("--rect 右下角必须在左上角的右下方")
+    return Rect((x0, y0, x1, y1), radius, style)
 
 
 def parse_mosaic_arg(value: str) -> tuple[PixelBox, int]:
@@ -380,6 +407,45 @@ def draw_circles(image: Image.Image, circles: Sequence[Circle],
     return base
 
 
+def draw_rects(image: Image.Image, rects: Sequence[Rect],
+               stroke_width: float | None = None,
+               supersample: int = 4) -> Image.Image:
+    """返回画了空心圆角方框的新 RGBA 图片（不修改原图对象）。"""
+    base = image.convert("RGBA")
+    for rect in rects:
+        x0, y0, x1, y1 = rect.box
+        sw = rect.stroke_width if rect.stroke_width is not None else stroke_width
+        if sw is None:
+            sw = 6.0
+        rgba = ImageColor.getrgb(rect.style.color)
+        if len(rgba) == 3:
+            rgba = (rgba[0], rgba[1], rgba[2], 255)
+        opacity = min(max(rect.style.opacity, 0.0), 1.0)
+        if opacity <= 0:
+            continue
+
+        min_x = max(0, math.floor(x0 - sw) - 2)
+        min_y = max(0, math.floor(y0 - sw) - 2)
+        max_x = min(base.width, math.ceil(x1 + sw) + 2)
+        max_y = min(base.height, math.ceil(y1 + sw) + 2)
+        if max_x <= min_x or max_y <= min_y:
+            continue
+
+        w, h = max_x - min_x, max_y - min_y
+        ss = max(1, supersample)
+        hi = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
+        hi_draw = ImageDraw.Draw(hi)
+        box = [(x0 - min_x) * ss, (y0 - min_y) * ss, (x1 - min_x) * ss, (y1 - min_y) * ss]
+        hi_draw.rounded_rectangle(box, radius=rect.radius * ss, outline=rgba,
+                                  width=max(1, int(round(sw * ss))))
+        patch = hi.resize((w, h), Image.LANCZOS)
+        if opacity < 1.0:
+            alpha = patch.getchannel("A").point(lambda a: int(round(a * opacity)))
+            patch.putalpha(alpha)
+        base.alpha_composite(patch, dest=(min_x, min_y))
+    return base
+
+
 def draw_mosaics(image: Image.Image, mosaics: Sequence[tuple[PixelBox, int]]) -> Image.Image:
     """缩小指定区域再用最近邻放大，得到整块像素的马赛克。"""
     base = image.convert("RGBA")
@@ -427,6 +493,8 @@ def build_parser() -> argparse.ArgumentParser:
             "bend = 可选弯曲程度(0~0.35)\n"
             "--circle 格式: cx,cy,r 或 cx,cy,rx,ry\n"
             "  cx,cy = 中心; r = 半径; rx,ry = 横向/纵向半径（画椭圆圈）\n"
+            "--rect 格式: x0,y0,x1,y2[,radius]\n"
+            "  左上角, 右下角; 画空心圆角方框（二维码等方形大目标用）\n"
         ),
     )
     p.add_argument("input", help="输入图片")
@@ -435,6 +503,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="x1,y1,x2,y2[,bend]；箭尾->箭尖，可重复")
     p.add_argument("--circle", action="append", default=[],
                    help="cx,cy,r 或 cx,cy,rx,ry；画空心椭圆圈，可重复")
+    p.add_argument("--rect", action="append", default=[],
+                   help="x0,y0,x1,y2[,radius]；画空心圆角方框，可重复")
     p.add_argument("--mosaic", type=parse_mosaic_arg, action="append", default=[],
                    help="x1,y1,x2,y2[,block]；矩形马赛克，默认方块约 16 像素，可重复")
     p.add_argument("--text", type=parse_text_arg, action="append", default=[],
@@ -443,7 +513,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--text-color", default="#182439", help="说明文字颜色，默认 #182439")
     p.add_argument("--font", default="msyhbd.ttc", help="文字字体文件，默认微软雅黑粗体")
     p.add_argument("--spec", help="JSON 箭头配置（可批量、每支单独覆盖样式）")
-    p.add_argument("--circle-width", type=float, help="圆圈线条宽度（默认按半径自动）")
+    p.add_argument("--circle-width", type=float, help="圈/方框线条宽度（圈默认按半径自动，方框默认 6）")
     p.add_argument("--tail-width", type=float, help="箭尾杆宽（默认按长度自动）")
     p.add_argument("--base-width", type=float, help="箭头前杆宽（默认按长度自动）")
     p.add_argument("--head-width", type=float, help="箭头总宽（默认按长度自动）")
@@ -473,7 +543,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     if args.spec:
         arrows.extend(load_spec(args.spec, style))
     circles = [parse_circle_arg(c, style) for c in args.circle]
-    if not arrows and not circles and not args.mosaic and not args.text:
+    rects = [parse_rect_arg(r, style) for r in args.rect]
+    if not arrows and not circles and not rects and not args.mosaic and not args.text:
         parser.error("至少给一个 --arrow、--circle、--mosaic、--text 或 --spec")
     if args.text and args.text_size <= 0:
         parser.error("--text-size 必须大于 0")
@@ -485,6 +556,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         result = draw_mosaics(src, args.mosaic) if args.mosaic else src
         result = draw_circles(result, circles, stroke_width=args.circle_width,
                               supersample=args.supersample)
+        result = draw_rects(result, rects, stroke_width=args.circle_width,
+                            supersample=args.supersample)
         result = draw_arrows(result, arrows, supersample=args.supersample)
         if args.text:
             font = ImageFont.truetype(args.font, args.text_size)
@@ -502,6 +575,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         parts.append(f"{len(arrows)} 支箭头")
     if circles:
         parts.append(f"{len(circles)} 个圈")
+    if rects:
+        parts.append(f"{len(rects)} 个方框")
     if args.mosaic:
         parts.append(f"{len(args.mosaic)} 处马赛克")
     if args.text:
